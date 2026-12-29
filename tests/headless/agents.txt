@@ -24,7 +24,9 @@ wait 10
 expect You said: back again
 
 project docs
+click ▾
 click Codex
+key Escape
 say hello Codex
 wait 10
 expect You said: hello Codex
@@ -48,7 +50,9 @@ wait 10
 expect You said: back again
 
 project scripts
+click ▾
 click Antigravity
+key Escape
 say hello Antigravity
 wait 10
 expect You said: hello Antigravity

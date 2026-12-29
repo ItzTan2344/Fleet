@@ -1,6 +1,8 @@
 # An agent that goes on by itself after its reply, also in a chat that is not open.
 project src
+click ▾
 click Antigravity
+key Escape
 say please finish later
 wait 10
 expect left something running
