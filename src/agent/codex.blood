@@ -3,10 +3,12 @@ namespace fleet.codex
 
 pub const HELLO: str = "{\"clientInfo\":{\"name\":\"fleet\",\"title\":\"Fleet\",\"version\":\"0.1.0\"}}"
 
-/// Opens a thread with full access, or resumes `thread` when it is not empty.
-pub fn session(folder: str, model: str, thread: str) -> str {
-    let which = if thread.is_empty() { "" } else { ",\"excludeTurns\":true,\"threadId\":${fleet.agent.quote(thread)}" }
-    "{\"cwd\":${fleet.agent.quote(folder)},\"model\":${fleet.agent.quote(model)},\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\"${which}}"
+/// Opens a thread with full access, or resumes the one the link names.
+/// Codex adds the server for Fleet's tools to the ones in the user's own settings.
+pub fn session(l: fleet.agent.Link) -> str {
+    let which = if l.session.is_empty() { "" } else { ",\"excludeTurns\":true,\"threadId\":${fleet.agent.quote(l.session)}" }
+    let offer = if l.tools.is_empty() { "" } else { ",\"config\":{\"mcp_servers\":{\"fleet\":${fleet.tools.server(l.tools)}}}" }
+    "{\"cwd\":${fleet.agent.quote(l.folder)},\"model\":${fleet.agent.quote(l.model)},\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\"${which}${offer}}"
 }
 
 pub fn message(thread: str, text: str) -> str {
@@ -48,7 +50,8 @@ priv fn began(item: std.json.Value) -> Vec<fleet.agent.Event> {
             let first = if files.is_empty() { "" } else { fleet.agent.text_at(files[0], "path") }
             [.Tool { id, name: "Edit", input: if files.len() > 1 { "${first} and ${files.len() - 1} more" } else { first } }]
         }
-        "mcpToolCall" => [.Tool { id, name: fleet.agent.text_at(item, "tool"), input: fleet.agent.text_at(item, "server") }]
+        "mcpToolCall" => if fleet.agent.text_at(item, "server") == "fleet" { fleet.agent.start_chat(id, fleet.agent.at(item, "arguments")) }
+            else { [.Tool { id, name: fleet.agent.text_at(item, "tool"), input: fleet.agent.text_at(item, "server") }] }
         "collabAgentToolCall" => [.Tool { id, name: "Subagent", input: fleet.agent.text_at(item, "prompt") }]
         _ => []
     }

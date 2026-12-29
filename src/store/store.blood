@@ -14,6 +14,12 @@ pub struct ChatInfo {
     pub session: str = ""
     /// Whether the agent has a session to resume.
     pub started: bool = false
+    /// Whether the chat works in its own git worktree instead of the project folder.
+    pub own_copy: bool = false
+    /// Where it works in that copy, empty until the copy is made.
+    pub folder: str = ""
+    /// The chat whose agent started this one, empty when the user did.
+    pub by: str = ""
 }
 
 @derive(Eq, Show, std.Json)
@@ -33,11 +39,25 @@ pub struct Library {
 }
 
 /// The folder's own name, for display.
-pub fn Project.name(p: Project) -> str {
-    let last = p.path.clone()
-    for part in p.path.split("\\") { if !part.is_empty() { last = part.clone() } }
+pub fn Project.name(p: Project) -> str { name_of(p.path) }
+
+/// The last part of a path.
+pub fn name_of(path: str) -> str {
+    let last = path.clone()
+    for part in path.split("\\") { if !part.is_empty() { last = part.clone() } }
     last
 }
+
+/// The git branch of a chat that works in its own copy. The end of an ID is its random part.
+pub fn branch_of(id: str) -> str { "fleet/${tail_of(id)}" }
+
+/// Where a chat's own copy of the project is made.
+pub fn copy_path(dir: str, id: str) -> str { "${dir}\\worktrees\\${tail_of(id)}" }
+
+/// Where pictures pasted into a chat are kept.
+pub fn files_path(dir: str, id: str) -> str { "${dir}\\files\\${id}" }
+
+priv fn tail_of(id: str) -> str { id[id.len() - std.num.min<u64>(id.len(), 8)..id.len()].clone() }
 
 /// Position of a chat as (project, chat).
 pub fn Library.find(lib: Library, id: str) -> Option<(u64, u64)> {
@@ -104,6 +124,7 @@ pub fn save_chat(dir: str, id: str, messages: Vec<fleet.chat.Message>) needs { s
 pub fn delete_chat(dir: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     // A chat without messages has no file yet.
     if std.sys.Fs.exists(chat_path(dir, id))? { std.sys.Fs.remove(chat_path(dir, id))? }
+    if std.sys.Fs.exists(files_path(dir, id))? { std.sys.Fs.remove_tree(files_path(dir, id))? }
 }
 
 /// Reads the settings, writing the defaults first when there are none, so there is a file to edit.

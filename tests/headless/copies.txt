@@ -1,0 +1,58 @@
+# A chat with its own copy of the project. A folder outside git has nothing to copy.
+project C:\Windows
+click Own copy
+expect Windows is not a git project with a commit
+expect-not ✓ Own copy
+
+# The copy is made with the first message, and a project inside a bigger git project keeps its place in it.
+repo box
+project-in-data box\inner
+click Own copy
+expect ✓ Own copy
+expect fleet/
+say where
+wait 20
+expect \worktrees\
+expect \inner.
+shot copy.png
+# Deleting the chat takes a clean copy along.
+click Delete
+click Delete
+wait 20
+expect-not its copy stays
+expect-missing worktrees
+
+# Commits stay on their branch.
+project-in-data box\inner
+click Own copy
+say commit
+wait 20
+click Delete
+click Delete
+wait 20
+expect stays, because it has commits that are not merged
+expect-missing worktrees
+
+# Unsaved work in a copy is never deleted.
+project-in-data box\inner
+click Own copy
+say litter
+wait 20
+click Delete
+click Delete
+wait 20
+expect its copy stays in
+expect-not litter
+expect-file worktrees
+
+# Stopping before the copy is ready keeps the message from going out.
+project-in-data box\inner
+click Own copy
+say never sent
+click Stop
+wait 20
+expect [Stopped]
+expect-not You said: never sent
+say sent now
+wait 20
+expect You said: sent now

@@ -15,6 +15,8 @@ struct Draft {
     focused: bool = false
     /// Whether the mouse is selecting.
     held: bool = false
+    /// Paths of the files to send along.
+    files: Vec<str> = []
 }
 
 fn Draft.new(text: str) -> Draft {

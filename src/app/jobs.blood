@@ -1,0 +1,140 @@
+/// Programs Fleet waits for while the window keeps going: Windows' own pickers, the clipboard's pictures, and git.
+/// shortcut: Windows is reached through PowerShell, because Blood's `ui.desktop` package does not build on
+/// Windows yet. Use `ui.desktop` once github.com/anomalyco/blood/issues/214 is fixed.
+namespace fleet.app
+
+enum Task {
+    /// Adds the chosen folder as a project.
+    Folder
+    /// Attaches the files it names to this chat's next message.
+    Attach(str)
+    /// Makes the copy of the project that this chat works in, and then sends its first message.
+    Copy(str)
+    /// Removes a deleted chat's copy.
+    Drop { project: str, copy: str, branch: str }
+}
+
+/// A program still running for `task`.
+struct Job {
+    task: Task
+    child: std.sys.PipeChild
+    buf: std.bytes.Bytes
+}
+
+const WINDOWS_FORMS: str = r"[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $front = New-Object Windows.Forms.Form -Property @{ TopMost = $true }; "
+
+const PICK_FOLDER: str = r"$d = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Choose a project folder' }; if ($d.ShowDialog($front) -eq 'OK') { [Console]::Write($d.SelectedPath) }"
+
+const PICK_FILES: str = r"$d = New-Object Windows.Forms.OpenFileDialog -Property @{ Title = 'Attach files'; Multiselect = $true }; if ($d.ShowDialog($front) -eq 'OK') { [Console]::Write($d.FileNames -join [char]10) }"
+
+/// Names the files on the clipboard, or saves its picture in `$to` and names that.
+const READ_CLIPBOARD: str = r"if ([Windows.Forms.Clipboard]::ContainsFileDropList()) { [Console]::Write(@([Windows.Forms.Clipboard]::GetFileDropList()) -join [char]10) } elseif ([Windows.Forms.Clipboard]::ContainsImage()) { $null = New-Item -ItemType Directory -Force $to; $f = Join-Path $to ('Pasted ' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.png'); [Windows.Forms.Clipboard]::GetImage().Save($f, [Drawing.Imaging.ImageFormat]::Png); [Console]::Write($f) }"
+
+fn windows(script: str) -> std.sys.Command {
+    let cmd = std.sys.command("powershell")
+    for a in ["-NoProfile", "-STA", "-Command", "${WINDOWS_FORMS}${script}"] { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+fn git(folder: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("git")
+    cmd.cwd = folder.clone()
+    // Its messages explain what went wrong.
+    cmd.stderr = .MergeStdout
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// Where a folder sits inside its git project, which is empty at the top. `.None` when it is in none, or in one
+/// without a commit to copy.
+fn place_in_git(folder: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = git(folder, ["rev-parse", "--show-prefix", "HEAD"])
+    cmd.timeout_ns = 5000000000
+    let out = std.sys.Process.run(cmd) ?? return .None
+    .Some(out.stdout.split("\n")[0].trim().replace("/", "\\"))
+}
+
+/// Starts a program and remembers what it is for. Returns whether that worked.
+fn start_job(mut s: State, mut jobs: Vec<Job>, task: Task, cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    let child = try { std.sys.spawn_stdin(cmd)? } catch { e => { s.note = "Could not start ${cmd.program}: ${e}"; return false } }
+    jobs.push_linear(Job { task: task.clone(), child, buf: std.bytes.Bytes.new() })
+    s.jobs += 1
+    true
+}
+
+fn pick_folder(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
+    if jobs.find_index({ j => j.task is .Folder }) is .Some(_) { return }
+    let _ = start_job(mut s, mut jobs, .Folder, windows(PICK_FOLDER))
+}
+
+fn is_attaching(jobs: Vec<Job>) -> bool { jobs.find_index({ j => j.task is .Attach(_) }) is .Some(_) }
+
+fn pick_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
+    if is_attaching(jobs) { return }
+    let _ = start_job(mut s, mut jobs, .Attach(s.lib.open.clone()), windows(PICK_FILES))
+}
+
+/// Attaches the files or the picture on the clipboard.
+fn paste_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
+    if is_attaching(jobs) || s.chat_at(s.lib.open) is .None { return }
+    let to = fleet.store.files_path(s.dir, s.lib.open).replace("'", "''")
+    if start_job(mut s, mut jobs, .Attach(s.lib.open.clone()), windows("$$to = '${to}'; ${READ_CLIPBOARD}")) { s.note = "Reading the clipboard..." }
+}
+
+fn attach(mut s: State, path: str) { if !s.draft.files.contains(path) { s.draft.files.push(path.clone()) } }
+
+/// Acts on every program that has ended.
+fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let i: u64 = 0
+    while i < jobs.len_linear() {
+        let running = false
+        loop {
+            let got = try { jobs[i].child.read_within(mut jobs[i].buf, 0)? } catch { e => { running = e.kind is .TimedOut; break } }
+            if got == 0 { break }
+        }
+        if running { i += 1; continue }
+        let Job { task, child, buf } = jobs.remove(i) ?? return
+        s.jobs -= 1
+        let said = (std.text.from_utf8_slice(buf.view_of()) ?? "").trim().clone()
+        let ok = try { child.close_exit()? is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+        match task {
+            .Folder => if !said.is_empty() { add_folder(mut s, said) }
+            .Attach(id) => if s.lib.open == id {
+                s.note = if ok { "" } else { "Could not attach: ${said}" }
+                if ok { for path in said.lines() { if !path.is_empty() { attach(mut s, path) } } }
+            }
+            .Copy(id) => copy_made(mut s, mut runs, id, if ok { "" } else { "Could not copy the project: ${said}" })
+            .Drop { project, copy, branch } => {
+                // Git refuses to remove a copy with uncommitted work, and to delete a branch with commits found nowhere else.
+                if ok { try { let _ = std.sys.Process.run(git(project, ["branch", "-d", branch.clone()]))? } catch { std.sys.Nonzero { .. } | std.sys.IoError { .. } => s.note = "The chat is deleted. Its branch ${branch} stays, because it has commits that are not merged." } }
+                else { s.note = "The chat is deleted, but its copy stays in ${copy}. ${said}" }
+            }
+        }
+    }
+}
+
+/// Goes on with a chat whose copy of the project is ready, or says in the chat why there is none.
+fn copy_made(mut s: State, mut runs: Vec<Run>, id: str, trouble: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (p, c) = s.lib.find(id) ?? return
+    let at = s.chat_at(id) ?? return
+    let why = trouble.clone()
+    if why.is_empty() {
+        let copy = fleet.store.copy_path(s.dir, id)
+        let place = place_in_git(s.lib.projects[p].path) ?? ""
+        s.lib.projects[p].chats[c].folder = if place.is_empty() { copy } else { "${copy}\\${place}" }
+        save_library(mut s)
+        if !s.chats[at].stopping {
+            let first = s.chats[at].chat.messages[s.chats[at].chat.messages.len() - 1].clone()
+            why = deliver(mut s, mut runs, id, first.text, first.files)
+            if why.is_empty() { return }
+        }
+    }
+    let _ = apply(mut s, id, .Failed(why))
+    finish(mut s, id)
+}
+
+/// Lists a folder as a project and opens a chat in it.
+fn add_folder(mut s: State, path: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let p = s.lib.add_project(path)
+    new_chat(mut s, p)
+}

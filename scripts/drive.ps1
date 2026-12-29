@@ -7,13 +7,17 @@ only with other runs of the same script: scripts\measure.ps1 on the real window 
 
 One command per line, # starts a comment:
   project FOLDER          add a project and open a chat in it
+  repo NAME               make a small git project in the data folder, with a folder called inner
+  project-in-data NAME    like project, for a folder in the data folder
   say TEXT                write a message and send it
+  attach FILE             add a file to the message, as the Attach button would
   type TEXT | key KEY     into whatever has the focus. Keys: Enter, Shift+Enter, Ctrl+c, Escape, Up, ...
   click TEXT              the thing on screen with this text
   click-at X Y | drag X Y X2 Y2 | wheel X Y DISTANCE     a negative distance scrolls up
   wait [SECONDS]          until no agent is replying, 60 at most unless given
   sleep SECONDS
   expect TEXT | expect-not TEXT | expect-clipboard TEXT
+  expect-file FOLDER | expect-missing FOLDER     whether a folder in the data folder holds anything
   fill COUNT              put sample messages in the open chat
   show                    print everything on screen with its place
   shot FILE.png           a picture of the window

@@ -7,6 +7,12 @@ enum Msg {
     Open(str)
     Agent(fleet.agent.Kind)
     Model(str)
+    /// Work in an own copy of the project, or not.
+    OwnCopy
+    /// Choose files to send along.
+    Attach
+    /// Leave this attached file out again.
+    Detach(u64)
     /// Text typed into the message.
     Put(str)
     Key { key: ui.KeyIn, mods: ui.Mods }
@@ -88,8 +94,10 @@ struct State {
     up: f32 = 0.0
     note: str = ""
     width: f32 = 0.0
-    /// Whether the folder picker is open.
-    picking: bool = false
+    /// How many pickers and git commands are still running.
+    jobs: u64 = 0
+    /// Fleet's own program, which agents run for its tools. Empty offers them none.
+    exe: str = ""
     /// Stands in for the system clipboard in a headless run, which must not touch what the user copied.
     own_clipboard: Option<str> = .None
 }
@@ -102,12 +110,6 @@ struct Run {
     /// Output of a line not finished yet.
     buf: std.bytes.Bytes
     rests: u64
-}
-
-/// A folder picker still on screen.
-struct Picker {
-    child: std.sys.PipeChild
-    buf: std.bytes.Bytes
 }
 
 fn State.chat_at(s: State, id: str) -> Option<u64> {
@@ -179,10 +181,13 @@ fn rename(mut s: State) needs { std.sys.Fs } {
 }
 
 /// Deletes the open chat for good, stopping its agent first.
-fn delete_chat(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
+fn delete_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
     s.header = .Title
     let id = s.lib.open.clone()
     let (p, c) = s.lib.find(id) ?? return
+    if jobs.find_index({ j => if j.task is .Copy(made) { made == id } else { false } }) is .Some(_) { s.note = "Its copy of the project is still being made. Try again in a moment."; return }
+    let info = s.lib.projects[p].chats[c].clone()
+    let project = s.lib.projects[p].path.clone()
     let before = s.lib.clone()
     let _ = s.lib.projects[p].chats.remove(c) ?? return
     s.lib.open = ""
@@ -197,7 +202,12 @@ fn delete_chat(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sy
     s.draft = Draft.new("")
     s.picked = .None
     s.note = ""
-    try { fleet.store.delete_chat(s.dir, id)? } catch { e => s.note = "The chat is off the list, but its file could not be deleted: ${e}" }
+    try { fleet.store.delete_chat(s.dir, id)? } catch { e => s.note = "The chat is off the list, but its files could not be deleted: ${e}" }
+    if !info.folder.is_empty() {
+        let copy = fleet.store.copy_path(s.dir, id)
+        let task: Task = .Drop { project: project.clone(), copy: copy.clone(), branch: fleet.store.branch_of(id) }
+        let _ = start_job(mut s, mut jobs, task, git(project, ["worktree", "remove", copy]))
+    }
 }
 
 /// Takes a project off the list. Its folder and saved chats stay, and adding the folder again brings them back.
@@ -236,14 +246,17 @@ fn to_clipboard(mut s: State, host: u64, text: str) needs { ui.WindowHost } {
 }
 
 /// Applies a key to the message being written.
-fn edit_draft(mut s: State, host: u64, key: ui.KeyIn, mods: ui.Mods) needs { ui.WindowHost } {
+fn edit_draft(mut s: State, mut jobs: Vec<Job>, host: u64, key: ui.KeyIn, mods: ui.Mods) needs { ui.WindowHost, std.sys.Process } {
     match ui.edit_key(key, mods) {
         .Copy => { let text = s.draft.selected(); to_clipboard(mut s, host, text) }
         .Cut => if !s.draft.sel.is_empty() {
             let text = s.draft.selected()
             if copy_out(mut s, host, text) { s.draft.put("") } else { s.note = "Could not cut. Another app may be using the clipboard." }
         }
-        .Paste => if paste_in(s, host) is .Some(text) { s.draft.paste(text) }
+        .Paste => {
+            let text = paste_in(s, host) ?? ""
+            if !text.is_empty() { s.draft.paste(text) } else if s.own_clipboard is .None { paste_files(mut s, mut jobs) }
+        }
         _ => { let wrap = s.wrap(); s.draft.key(key, mods, wrap) }
     }
     let wrap = s.wrap()
@@ -269,6 +282,26 @@ fn choose_model(mut s: State, model: str) needs { std.sys.Fs } {
     }
 }
 
+/// Turns the own copy of an unused chat on or off.
+fn choose_copy(mut s: State) needs { std.sys.Process, std.sys.Fs } {
+    let at = s.chat_at(s.lib.open) ?? return
+    let (p, c) = s.lib.find(s.lib.open) ?? return
+    if s.chats[at].chat.messages.len() > 0 { return }
+    s.note = ""
+    let on = !s.lib.projects[p].chats[c].own_copy
+    if on && place_in_git(s.lib.projects[p].path) is .None {
+        s.note = "${s.lib.projects[p].name()} is not a git project with a commit, so it cannot be copied."
+        return
+    }
+    s.lib.projects[p].chats[c].own_copy = on
+    save_library(mut s)
+}
+
+/// The folder a chat's agent works in.
+fn folder_of(project: fleet.store.Project, info: fleet.store.ChatInfo) -> str {
+    if info.folder.is_empty() { project.path.clone() } else { info.folder.clone() }
+}
+
 fn run_at(runs: Vec<Run>, id: str) -> Option<u64> { runs.find_index({ r => r.id == id }) }
 
 fn stop(mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
@@ -276,51 +309,103 @@ fn stop(mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
     run.child.abort()
 }
 
-fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let text = s.draft.text().trim().clone()
-    let (p, c) = s.lib.find(s.lib.open) ?? return
-    let at = s.chat_at(s.lib.open) ?? return
-    if s.chats[at].busy || text.is_empty() { return }
+/// The message as the agent gets it. Agents open the files themselves, pictures too.
+fn with_files(text: str, files: Vec<str>) -> str {
+    if files.is_empty() { return text.clone() }
+    "${text}\n\nAttached files:\n${std.text.join(files, "\n")}".trim().clone()
+}
+
+/// Hands a message to the chat's agent, starting that first when needed. Returns what went wrong, or nothing.
+fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let info = s.lib.projects[p].chats[c].clone()
     // The model is fixed when an agent starts, so another model needs a fresh start.
-    if run_at(runs, info.id) is .Some(r) && runs[r].link.model != info.model { stop(mut runs, r) }
+    if run_at(runs, id) is .Some(r) && runs[r].link.model != info.model { stop(mut runs, r) }
     let fresh = false
-    if run_at(runs, info.id) is .None {
+    if run_at(runs, id) is .None {
         let session = if info.agent is .Claude { info.id } else { info.session }
-        let link = fleet.agent.Link.new(info.agent, s.lib.projects[p].path, info.model, session, info.started)
-        let child = try { fleet.agent.start(link)? } catch { e => {
-            s.note = "Could not start ${info.agent.name()} in ${link.folder}: ${e}"
-            return
-        } }
+        let link = fleet.agent.Link.new(info.agent, folder_of(s.lib.projects[p], info), info.model, session, info.started)
+        // A chat started by an agent cannot start more, so a misunderstanding cannot multiply.
+        if info.by.is_empty() { link.tools = s.exe.clone() }
+        let child = try { fleet.agent.start(link)? } catch { e => return "Could not start ${info.agent.name()} in ${link.folder}: ${e}" }
         runs.push_linear(Run { id: info.id.clone(), link, child, buf: std.bytes.Bytes.new(), rests: 0 })
         fresh = true
     }
-    let r = run_at(runs, info.id) ?? return
+    let r = run_at(runs, id) ?? return "The agent is gone"
     let out = if fresh { runs[r].link.hello() } else { "" }
-    out.push(runs[r].link.send(text))
-    try { runs[r].child.write_all(out)? } catch { e => {
-        s.note = "Could not reach ${info.agent.name()}: ${e}"
-        stop(mut runs, r)
-        return
-    } }
+    out.push(runs[r].link.send(with_files(text, files)))
+    try { runs[r].child.write_all(out)? } catch { e => { stop(mut runs, r); return "Could not reach ${info.agent.name()}: ${e}" } }
     runs[r].rests = 0
-    s.chats[at].chat.ask(text)
-    s.chats[at].busy = true
-    s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
-    s.up = 0.0
+    ""
+}
+
+/// Adds a message to a chat and sends it. Returns what went wrong, or nothing.
+fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (p, c) = s.lib.find(id) ?? return "This chat is gone"
+    let at = s.chat_at(id) ?? return "This chat is not open"
+    let info = s.lib.projects[p].chats[c].clone()
+    if info.own_copy && info.folder.is_empty() {
+        // The message goes out once the copy is made.
+        let cmd = git(s.lib.projects[p].path, ["worktree", "add", "--quiet", "-b", fleet.store.branch_of(id), fleet.store.copy_path(s.dir, id)])
+        if !start_job(mut s, mut jobs, .Copy(id.clone()), cmd) { return s.note.clone() }
+    } else {
+        let why = deliver(mut s, mut runs, id, text, files)
+        if !why.is_empty() { return why }
+    }
     s.note = ""
+    s.chats[at].chat.ask(text, files)
+    s.chats[at].busy = true
     save_chat(mut s, at)
     if info.title.is_empty() {
-        s.lib.projects[p].chats[c].title = fleet.store.title_of(text)
+        s.lib.projects[p].chats[c].title = fleet.store.title_of(if text.is_empty() { fleet.store.name_of(files[0]) } else { text })
         save_library(mut s)
+    }
+    ""
+}
+
+fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let id = s.lib.open.clone()
+    let text = s.draft.text().trim().clone()
+    let files = s.draft.files.clone()
+    if s.is_busy(id) || (text.is_empty() && files.is_empty()) { return }
+    if is_attaching(jobs) { s.note = "Still waiting for the files to attach."; return }
+    let why = post(mut s, mut runs, mut jobs, id, text, files)
+    if !why.is_empty() { s.note = why; return }
+    s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
+    s.up = 0.0
+}
+
+/// Starts the chat that the agent of chat `from` asked for, in the same project. It does not take over the screen.
+fn start_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, from: str, message: str, agent: Option<fleet.agent.Kind>, own_copy: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let (p, c) = s.lib.find(from) ?? return
+    let asker = s.lib.projects[p].chats[c].clone()
+    let text = message.trim().clone()
+    if text.is_empty() || !asker.by.is_empty() { return }
+    let id = try { std.Uuid.v7()?.text() } catch { e => { s.note = "Could not start a chat: ${e}"; return } }
+    let kind = agent ?? asker.agent
+    let model = if kind == asker.agent { asker.model } else { s.settings.models_of(kind)[0].clone() }
+    // The unused chat stays on top, where + looks for it.
+    let chats = s.lib.projects[p].chats
+    let top: u64 = if chats[0].title.is_empty() { 1 } else { 0 }
+    s.lib.projects[p].chats.insert(top, fleet.store.ChatInfo { id: id.clone(), title: fleet.store.title_of(text), agent: kind, model, own_copy, by: from.clone() }) ?? return
+    save_library(mut s)
+    s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new([], s.wrap()) })
+    let why = post(mut s, mut runs, mut jobs, id, text, [])
+    if !why.is_empty() {
+        // Nobody is looking at this chat, so it has to tell what happened itself.
+        let at = s.chat_at(id) ?? return
+        s.chats[at].chat.ask(text, [])
+        let _ = apply(mut s, id, .Failed(why))
+        finish(mut s, id)
     }
 }
 
 /// Interrupts the open chat's reply. A second press closes its agent, in case it does not react.
 fn stop_reply(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
     let at = s.chat_at(s.lib.open) ?? return
-    let r = run_at(runs, s.lib.open) ?? return
     if !s.chats[at].busy { return }
+    // Its copy of the project is still being made. The message will then not go out.
+    let r = run_at(runs, s.lib.open) ?? { s.chats[at].stopping = true; return }
     let id = s.lib.open.clone()
     let out = runs[r].link.interrupt()
     let sent = !s.chats[at].stopping && !out.is_empty() && (try runs[r].child.write_all(out)).is_ok()
@@ -380,7 +465,7 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
         }
         .Text(text) => { s.chats[at].chat.say(text); false }
         .Tool { id: tool, name, input } => {
-            let folder = if s.lib.find(id) is .Some((p, _)) { s.lib.projects[p].path.clone() } else { "" }
+            let folder = if s.lib.find(id) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
             s.chats[at].chat.tool(tool, describe(name, input, folder), input)
             false
         }
@@ -388,6 +473,8 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             s.chats[at].chat.tool_done(tool, failed, output, added, removed)
             false
         }
+        // `pump` has already acted on it.
+        .Start { .. } => false
         .Failed(why) => {
             s.chats[at].chat.pause()
             s.chats[at].chat.say(if s.chats[at].stopping { "[Stopped]" } else { "[${why}]" })
@@ -406,7 +493,7 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
 }
 
 /// Moves whatever the agents have written so far into their chats, without waiting.
-fn pump(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
+fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } {
     let i: u64 = 0
     while i < runs.len_linear() {
         let id = runs[i].id.clone()
@@ -428,6 +515,7 @@ fn pump(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } 
                 for event in heard.events {
                     // Without a session there is nothing to continue, so the next message starts over.
                     if event is .Failed(_) && !runs[i].link.ready { ended = true }
+                    if event is .Start { message, agent, own_copy } { start_chat(mut s, mut runs, mut jobs, id, message, agent, own_copy) }
                     if apply(mut s, id, event) { finish(mut s, id) }
                 }
                 if !heard.reply.is_empty() && (try runs[i].child.write_all(heard.reply)).is_err() { ended = true }
@@ -465,15 +553,18 @@ fn load(mut s: State) needs { std.sys.Fs } {
 }
 
 /// Applies one message. The window and the headless driver both go through here.
-fn update(mut s: State, mut runs: Vec<Run>, mut picker: Vec<Picker>, host: u64, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, ui.WindowHost } {
+fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, ui.WindowHost } {
     match move msg {
-        .AddProject => pick_folder(mut s, mut picker)
+        .AddProject => pick_folder(mut s, mut jobs)
         .NewChat(p) => { new_chat(mut s, p); cmds.focus(draft_id()) }
         .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
         .Agent(kind) => { choose_agent(mut s, kind); cmds.focus(draft_id()) }
         .Model(name) => choose_model(mut s, name)
+        .OwnCopy => { choose_copy(mut s); cmds.focus(draft_id()) }
+        .Attach => { pick_files(mut s, mut jobs); cmds.focus(draft_id()) }
+        .Detach(i) => { if i < s.draft.files.len() { let _ = s.draft.files.remove(i) ?? "" }; cmds.focus(draft_id()) }
         .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap) }
-        .Key { key, mods } => edit_draft(mut s, host, key, mods)
+        .Key { key, mods } => edit_draft(mut s, mut jobs, host, key, mods)
         .Composing(text) => s.draft.composing = move text
         .DraftFocus(on) => { s.draft.focused = on; if !on { s.draft.composing = "" } }
         .Point { at, extend, word } => {
@@ -483,11 +574,11 @@ fn update(mut s: State, mut runs: Vec<Run>, mut picker: Vec<Picker>, host: u64, 
         .PointTo(at) => s.draft.place(at, true)
         .PointEnd => s.draft.held = false
         .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
-        .Send => send(mut s, mut runs)
+        .Send => send(mut s, mut runs, mut jobs)
         .Stop => stop_reply(mut s, mut runs)
         .Toggle { at, view_h } => toggle(mut s, at, view_h)
-        .Tick => { pump(mut s, mut runs); poll_picker(mut s, mut picker) }
-        .Rest => { pump(mut s, mut runs); rest(mut s, mut runs) }
+        .Tick => { pump(mut s, mut runs, mut jobs); poll_jobs(mut s, mut runs, mut jobs) }
+        .Rest => { pump(mut s, mut runs, mut jobs); rest(mut s, mut runs) }
         .Resized(w) => {
             s.width = w
             s.picked = .None
@@ -512,7 +603,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut picker: Vec<Picker>, host: u64, 
         .Naming(name) => s.header = .Renaming(move name)
         .Rename => { rename(mut s); cmds.focus(draft_id()) }
         .AskDelete => s.header = .Deleting
-        .Delete => delete_chat(mut s, mut runs)
+        .Delete => delete_chat(mut s, mut runs, mut jobs)
         .Cancel => { s.header = .Title; cmds.focus(draft_id()) }
         .RemoveProject(p) => remove_project(mut s, mut runs, p)
     }
@@ -524,18 +615,23 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let s = State {}
         let args = std.os.args()
+        // An agent started this copy of the program for Fleet's tools. There is no window then.
+        if args.contains(fleet.tools.FLAG) { return fleet.tools.serve() }
+        s.exe = provide { std.os.Libc } { std.os.self_path() ?? "" }
         for i in 0..args.len() {
             if i + 1 < args.len() && args[i] == "--data" { s.dir = args[i + 1].clone() }
             if i + 1 < args.len() && args[i] == "--ask" { s.draft = Draft.new(args[i + 1]) }
         }
         if s.dir.is_empty() { s.dir = "${std.os.env("LOCALAPPDATA") ?? "."}\\Fleet" }
+        // Agents and git run in other folders, so they need the whole path.
+        if !s.dir.contains(":") { s.dir = "${provide { std.sys.FsSys } { std.sys.cwd() ?? "." }}\\${s.dir}" }
         try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => s.note = "Could not create ${s.dir}: ${e}" }
         load(mut s)
         let runs = Vec.new_linear<Run>()
         defer runs.drain_with({ move run => run.child.abort() })
-        let picker = Vec.new_linear<Picker>()
-        defer picker.drain_with({ move p => p.child.abort() })
-        if s.draft.doc.len() > 0 { send(mut s, mut runs) }
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with({ move j => j.child.abort() })
+        if s.draft.doc.len() > 0 { send(mut s, mut runs, mut jobs) }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The native window, for the clipboard.
@@ -543,12 +639,12 @@ pub fn main() -> u8 {
         while r.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, "Fleet", s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w) })
-            // No fast timer unless an agent is replying or a folder is being picked, so an idle window does no work.
-            if s.any_busy() || s.picking { sh.every("agents", std.time.millis(33), .Tick) }
+            // No fast timer unless an agent is replying or a picker or git is running, so an idle window does no work.
+            if s.any_busy() || s.jobs > 0 { sh.every("agents", std.time.millis(33), .Tick) }
             if s.any_busy() { sh.every("save", std.time.millis(2000), .Save) }
             sh.every("rest", std.time.millis(30000), .Rest)
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
-            update(mut s, mut runs, mut picker, host, move msg, mut cmds)
+            update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
         }) { host = r.window_handle(ui.app.MAIN) }
         // Closing mid-reply keeps what has arrived so far.
         for i in 0..s.chats.len() { if s.chats[i].busy { s.chats[i].chat.settle(); save_chat(mut s, i) } }

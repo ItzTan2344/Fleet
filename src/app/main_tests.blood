@@ -195,13 +195,17 @@ test "deleting a chat removes its file and leaves the others" {
         for i in 0..2 { fleet.store.save_chat("d", if i == 0 { "a" } else { "b" }, s.chats[0].chat.messages)? }
         let runs = Vec.new_linear<Run>()
         defer runs.drain_with({ move run => run.child.abort() })
-        delete_chat(mut s, mut runs)
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with({ move j => j.child.abort() })
+        std.sys.Fs.make_dir_all(fleet.store.files_path("d", "a"))?
+        delete_chat(mut s, mut runs, mut jobs)
+        assert !std.sys.Fs.exists(fleet.store.files_path("d", "a"))? && s.jobs == 0
         assert !std.sys.Fs.exists("d/chats/a.json")? && std.sys.Fs.exists("d/chats/b.json")?
         let lib = fleet.store.load_library("d")?
         assert lib.find("a") is .None && lib.find("b") is .Some(_) && lib.open == ""
         assert s.chats.is_empty()
         // Nothing is open now, so a second press does nothing.
-        delete_chat(mut s, mut runs)
+        delete_chat(mut s, mut runs, mut jobs)
         assert s.lib.find("b") is .Some(_)
     }
 }
@@ -239,4 +243,12 @@ test "a reply is saved while it is still arriving, and its open tool is not runn
         assert after.chats[0].chat.messages[0].text == "half an ans"
         assert after.chats[0].chat.messages[1].progress is .Failed
     }
+}
+
+test "attached files reach the agent by path, once each" {
+    let s = State {}
+    for path in ["C:\\a b\\one.png", "C:\\two.txt", "C:\\two.txt"] { attach(mut s, path) }
+    assert with_files("look", s.draft.files) == "look\n\nAttached files:\nC:\\a b\\one.png\nC:\\two.txt"
+    assert with_files("", s.draft.files).starts_with("Attached files:")
+    assert with_files("look", []) == "look"
 }

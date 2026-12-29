@@ -1,0 +1,27 @@
+# Every agent can start a chat. It runs beside this one, and cannot start more itself.
+project tests
+say delegate delegate hello from Claude
+wait 20
+expect Start chat delegate hello from Claude
+expect You said: delegate delegate hello from Claude
+click delegate hello from Cl...
+wait 20
+expect You said: delegate hello from Claude
+expect-not Start chat
+project scripts
+click Codex
+say delegate hello from Codex
+wait 20
+expect Start chat hello from Codex
+click hello from Codex
+expect You said: hello from Codex
+expect Message Codex
+project docs
+click Antigravity
+say delegate hello from Antigravity
+wait 20
+expect Start chat hello from Antigravity
+click hello from Antigravity
+expect You said: hello from Antigravity
+expect Message Antigravity
+shot started.png

@@ -27,6 +27,8 @@ pub enum Event {
     Tool { id: str, name: str, input: str }
     /// A tool ended. For file edits `output` is the changed lines, marked with + and -.
     ToolDone { id: str, failed: bool, output: str, added: u64, removed: u64 }
+    /// The agent asked Fleet to start another chat, by default with the same agent.
+    Start { message: str, agent: Option<Kind>, own_copy: bool }
     Done
     Failed(str)
 }
@@ -47,6 +49,8 @@ pub struct Link {
     /// The chat's ID for Claude, otherwise the agent's own ID, empty until it has given one.
     pub session: str = ""
     pub resume: bool = false
+    /// The program to start as `fleet.tools`, so the agent can start other chats. Empty when it may not.
+    pub tools: str = ""
     /// Whether the session takes messages.
     pub ready: bool = false
     /// The message to send once the session is ready.
@@ -68,7 +72,7 @@ pub fn Link.new(kind: Kind, folder: str, model: str, session: str, resume: bool)
 
 pub fn start(l: Link) -> std.sys.PipeChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     match l.kind {
-        .Claude => fleet.claude.start(l.folder, l.session, l.resume, l.model)?
+        .Claude => fleet.claude.start(l.folder, l.session, l.resume, l.model, l.tools)?
         .Codex => fleet.codex.start()?
         .Antigravity => fleet.antigravity.start(l.folder)?
     }
@@ -119,7 +123,7 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
     let events = match l.kind {
         .Codex => {
             // A subagent works in a thread of its own, in the same stream.
-            if text_at(params, "threadId") != l.session { return Heard {} }
+            if text_at(params, "threadId") != l.session { return Heard { events: starts(fleet.codex.parse(method, params)) } }
             if method == "turn/started" { l.turn = text_at(at(params, "turn"), "id") }
             fleet.codex.parse(method, params)
         }
@@ -153,9 +157,9 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
     match l.asked {
         1 => Heard { reply: if codex {
             let hi = "{\"method\":\"initialized\"}\n"
-            hi.push(l.request(if l.resume { "thread/resume" } else { "thread/start" }, fleet.codex.session(l.folder, l.model, l.session)))
+            hi.push(l.request(if l.resume { "thread/resume" } else { "thread/start" }, fleet.codex.session(l)))
             hi
-        } else { l.request(if l.resume { "session/resume" } else { "session/new" }, fleet.antigravity.session(l.folder, l.session)) } }
+        } else { l.request(if l.resume { "session/resume" } else { "session/new" }, fleet.antigravity.session(l.folder, l.session, l.tools)) } }
         2 => {
             if !l.resume { l.session = if codex { text_at(at(result, "thread"), "id") } else { text_at(result, "sessionId") } }
             if l.session.is_empty() { return Heard { events: [.Failed("${l.kind.name()} did not open a session")] } }
@@ -175,6 +179,19 @@ priv fn Link.request(mut l: Link, method: str, params: str) -> str {
     l.asked += 1
     "{\"jsonrpc\":\"2.0\",\"id\":${l.asked},\"method\":\"${method}\",\"params\":${params}}\n"
 }
+
+/// What an agent asked for with the `start_chat` tool: a line to show, and the request itself.
+pub fn start_chat(id: str, args: std.json.Value) -> Vec<Event> {
+    let message = text_at(args, "message")
+    let agent = KINDS.find_index({ k => k.name() == text_at(args, "agent") })
+    [
+        .Tool { id: id.clone(), name: "Start chat", input: message.clone() },
+        .Start { message, agent: if agent is .Some(i) { .Some(KINDS[i]) } else { .None }, own_copy: is_true(args, "own_copy") }
+    ]
+}
+
+/// Only the requests to start a chat. Whatever else a subagent does is not shown.
+pub fn starts(events: Vec<Event>) -> Vec<Event> { [e.clone() for e in events if e is .Start { .. }] }
 
 /// `text` as a JSON string.
 pub fn quote(text: str) -> str { std.json.encode(text) }

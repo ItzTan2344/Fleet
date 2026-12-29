@@ -6,6 +6,8 @@ namespace fleet.app
 const CHAR_WIDTH: f32 = 0.5
 /// Height of everything in the chat column except the conversation and the message lines.
 const AROUND_CHAT: f32 = 146.0
+/// Attached files shown by name above the message. Removing one makes room for the next.
+const FILES_SHOWN: u64 = 4
 
 fn draft_id() -> ui.Id { ui.key("root").child("main").child("composer").child("draft") }
 
@@ -339,13 +341,14 @@ fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w:
     let t = s.settings.theme
     let title = ink(mut v, t.text, t.font_size, true)
     let muted = ink(mut v, t.muted, t.small_font_size, false)
-    // Leaves room for the project name and the buttons.
-    let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 50.0, 10.0).to_u64()
+    let place = if info.own_copy { " · ${fleet.store.branch_of(info.id)}" } else { "" }
+    // Leaves room for the project name, the branch and the buttons.
+    let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 50.0 - place.len().to_f32(), 10.0).to_u64()
     v.row("header", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 10.0, align: .Center }) { mut v =>
         match s.header {
             .Title => {
                 v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, fits) }, title)
-                v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}", muted)
+                v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", muted)
                 v.space()
                 item(mut v, "rename", "Rename", t, false, .Hug, t.padding, .AskRename)
                 item(mut v, "delete", "Delete", t, false, .Hug, t.padding, .AskDelete)
@@ -379,9 +382,19 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     let go_text = ink(mut v, "#ffffff", t.small_font_size + 1.0, true)
     let busy = s.is_busy(info.id)
     v.col("composer", ui.Box { w: .Fixed(w), gap: 6.0, style: frame }) { mut v =>
+        let files = s.draft.files
+        if !files.is_empty() {
+            v.row("files", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 4.0, align: .Center }) { mut v =>
+                for i in 0..std.num.min<u64>(files.len(), FILES_SHOWN) {
+                    item(mut v, "file${i}", "${fleet.store.short(fleet.store.name_of(files[i]), 20)}  ×", t, true, .Hug, t.padding, .Detach(i))
+                }
+                if files.len() > FILES_SHOWN { v.text("more", "and ${files.len() - FILES_SHOWN} more", ink(mut v, t.muted, t.small_font_size, false)) }
+            }
+        }
         draft_box(s, info.agent, mut v)
         if busy { v.key(.Escape, ui.Mods {}, .Stop) }
         v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            item(mut v, "attach", "+ Attach", t, false, .Hug, t.padding, .Attach)
             for m in s.settings.models_of(info.agent) {
                 item(mut v, m, m, t, m == info.model, .Hug, t.padding, .Model(m.clone()))
             }
@@ -400,7 +413,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let title = ink(mut v, t.text, t.font_size, true)
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let w = chat_width(t, v.vp().w)
-    let h = std.num.max<f32>(v.vp().h - AROUND_CHAT - s.draft.height(s.wrap()).to_f32() * t.line_height, t.line_height)
+    let files_h = if s.draft.files.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
+    let h = std.num.max<f32>(v.vp().h - AROUND_CHAT - files_h - s.draft.height(s.wrap()).to_f32() * t.line_height, t.line_height)
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
         sidebar(s, mut v)
         v.col("main", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 12.0 } }) { mut v =>
@@ -414,6 +428,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 if unused {
                     v.row("agents", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
                         for k in fleet.agent.KINDS { item(mut v, k.name(), k.name(), t, k == info.agent, .Hug, t.padding, .Agent(k)) }
+                        v.space()
+                        item(mut v, "copy", if info.own_copy { "✓ Own copy" } else { "Own copy" }, t, info.own_copy, .Hug, t.padding, .OwnCopy)
                     }
                 }
                 v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].busy { s.note } else { "${info.agent.name()} is working..." }, muted)

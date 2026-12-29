@@ -42,11 +42,11 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 - [x] Antigravity chats
 - [x] Choose the agent when starting a chat
 
-## 6. Bigger tools (next)
+## 6. Bigger tools
 
-- [ ] Attach images and files
-- [ ] Git worktrees: a chat works on its own copy of the project
-- [ ] Agents starting other chats
+- [x] Attach images and files
+- [x] Git worktrees: a chat works on its own copy of the project
+- [x] Agents starting other chats
 
 ## Small fixes, any time
 
@@ -55,7 +55,8 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 - [ ] Antigravity work left running after a reply shows up late, and not as working
 - [ ] Links in replies show as raw text, which Antigravity writes for every file
 - [ ] Own app icon
-- [ ] Modern folder picker, waiting for [a fix in Blood](https://github.com/anomalyco/blood/issues/214)
+- [ ] Drop files on the window, which Blood does not pass on yet
+- [ ] Modern folder and file pickers, waiting for [a fix in Blood](https://github.com/anomalyco/blood/issues/214)
 
 ## Not planned
 
