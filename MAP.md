@@ -2,6 +2,7 @@
 
 What Fleet has, and what comes next, in order. Tick an item only once it works in the real app and is pushed.
 The reasons behind choices are in [docs/design.md](docs/design.md).
+What T3 Code still does that Fleet does not is in [CHECKLIST.md](CHECKLIST.md).
 
 **Every stop keeps to this:** under 200 MB, nearly idle when nothing happens, smooth in a long chat.
 Measure again after each one and add the result to [docs/measurements.md](docs/measurements.md).
