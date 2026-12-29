@@ -1,0 +1,13 @@
+# Tables, italics and bare links in agent replies.
+project src
+say table
+wait 10
+expect File
+expect chat.blood
+expect https://example.com/docs
+expect bold italic
+shot reading.png
+click https://example.com/docs
+expect does not open links: https://example.com/docs
+click diff
+expect does not open links: https://example.com/diff

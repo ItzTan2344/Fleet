@@ -141,3 +141,83 @@ test "a helper's steps stay below the tool that runs it" {
     c.say("\nDone")
     assert c.messages[c.messages.len() - 1].text == "Done"
 }
+
+test "italics and bold-italic lose their marks while code, math and snake_case stay" {
+    let (t1, s1) = fleet.chat.inline("a *b* and _c_ and ***d***")
+    assert t1 == "a b and c and d"
+    let inks: Vec<fleet.chat.Ink> = []
+    for s in s1 { inks.push(s.ink) }
+    assert inks == [.Plain, .Italic, .Plain, .Italic, .Plain, .BoldItalic]
+
+    let (t2, s2) = fleet.chat.inline("*a **b** c*")
+    assert t2 == "a b c"
+    assert s2.len() == 3 && s2[0].ink is .Italic && s2[1].ink is .BoldItalic && s2[2].ink is .Italic
+
+    let (t3, s3) = fleet.chat.inline("*use `a*b` here*")
+    assert t3 == "use a*b here"
+    assert s3.len() == 3 && s3[0].ink is .Italic && s3[1].ink is .Code && s3[2].ink is .Italic
+
+    for typed in ["foo_bar_baz", "2 * 3 * 4", "*.txt", "_open", "__init__", "a_b_c"] {
+        let (out, sp) = fleet.chat.inline(typed)
+        assert out == typed && sp.len() == 0
+    }
+}
+
+test "bare web addresses are clickable without eating trailing punctuation" {
+    let (t1, s1) = fleet.chat.inline("See https://example.com/a_(b). Also (http://localhost:8080/x), <https://ok.test>!")
+    assert t1 == "See https://example.com/a_(b). Also (http://localhost:8080/x), <https://ok.test>!"
+    let links: Vec<str> = []
+    for s in s1 { if s.ink is .Link { links.push(s.link.clone()) } }
+    assert links == ["https://example.com/a_(b)", "http://localhost:8080/x", "https://ok.test"]
+
+    let (t2, s2) = fleet.chat.inline("**https://bold.example** and `https://code.example` and foohttps://nope.example and http://")
+    assert t2 == "https://bold.example and https://code.example and foohttps://nope.example and http://"
+    let links2: Vec<str> = []
+    for s in s2 { if s.ink is .Link { links2.push(s.link.clone()) } }
+    assert links2 == ["https://bold.example"]
+}
+
+test "tables align columns, wrap long cells, and stream identically char by char" {
+    let whole = "Before\n| File | Lines | Note |\n| --- | ---: | :---: |\n| `a.txt` | 12 | [ok](https://example.com) |\n| b\\|c | 345 | *done* |\nAfter"
+    let a = fleet.chat.Chat.new([], 60)
+    a.say(whole)
+    let b = fleet.chat.Chat.new([], 60)
+    for ch in whole.chars() { b.say(std.text.from_scalar(ch)) }
+    assert a.lines.len() == b.lines.len()
+    for i in 0..a.lines.len() { assert a.lines[i].text == b.lines[i].text && a.lines[i].look == b.lines[i].look }
+    assert a.lines[0].look is .Agent && a.lines[0].text == "Before"
+    assert a.lines[1].look is .TableHead && a.lines[1].text == "File  │ Lines │ Note"
+    assert a.lines[2].look is .TableRule && a.lines[2].text == "──────┼───────┼─────"
+    assert a.lines[3].look is .Table && a.lines[3].text == "a.txt │    12 │  ok "
+    assert a.lines[4].look is .Table && a.lines[4].text == "b|c   │   345 │ done"
+    assert a.lines[5].look is .Agent && a.lines[5].text == "After"
+    let links: Vec<str> = []
+    for s in a.lines[3].spans { if s.ink is .Link { links.push(s.link.clone()) } }
+    assert links == ["https://example.com"]
+
+    // A line that starts like a divider (`|-`) and turns out not to be reverts cleanly.
+    let false_sep = "| A | B |\n|- not a divider"
+    let c1 = fleet.chat.Chat.new([], 60)
+    c1.say(false_sep)
+    let c2 = fleet.chat.Chat.new([], 60)
+    for ch in false_sep.chars() { c2.say(std.text.from_scalar(ch)) }
+    assert c1.lines.len() == c2.lines.len() && c1.lines.len() == 2
+    assert c1.lines[0].look is .Agent && c2.lines[0].look is .Agent
+    assert c1.lines[1].text == c2.lines[1].text
+
+    // Narrow wrap wraps wide cells without overflowing the column layout.
+    let narrow = fleet.chat.Chat.new([], 20)
+    narrow.say("| K | Value |\n|---|---|\n| 1 | hello world today |")
+    assert narrow.lines.len() == 4
+    assert narrow.lines[0].look is .TableHead
+    assert narrow.lines[1].look is .TableRule
+    assert narrow.lines[2].look is .Table && narrow.lines[3].look is .Table
+
+    // Tables inside code blocks stay code, and user messages are never reformatted.
+    let fenced = fleet.chat.Chat.new([], 60)
+    fenced.say("```\n| a | b |\n|---|---|\n| 1 | 2 |\n```")
+    for l in fenced.lines { assert l.look is .Code }
+    let you = fleet.chat.Chat.new([], 60)
+    you.ask("| a | b |\n|---|---|\n| 1 | 2 |", [])
+    for l in you.lines { assert l.look is .You }
+}

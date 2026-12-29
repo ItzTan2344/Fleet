@@ -8,6 +8,11 @@ const CHAR_WIDTH: f32 = 0.5
 const AROUND_CHAT: f32 = 160.0
 /// Attached files shown by name above the message. Removing one makes room for the next.
 const FILES_SHOWN: u64 = 4
+/// Custom font slots for italic and bold-italic text, registered on startup.
+const FACE_ITALIC: u8 = ui.FACE_USER
+const FACE_BOLD_ITALIC: u8 = ui.FACE_USER + 1u8
+const ITALIC_FONT: str = "C:\\Windows\\Fonts\\segoeuii.ttf"
+const BOLD_ITALIC_FONT: str = "C:\\Windows\\Fonts\\segoeuiz.ttf"
 
 fn draft_id() -> ui.Id { ui.key("root").child("main").child("composer").child("draft") }
 
@@ -161,22 +166,31 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
         .Added => (t.added.clone(), small)
         .Removed => (t.removed.clone(), small)
         .Code => (t.text.clone(), small)
+        .TableHead => (t.text.clone(), small)
+        .TableRule => (t.muted.clone(), small)
+        .Table => (t.text.clone(), small)
         .Heading => (t.text.clone(), ui.Font.sized(t.font_size * 1.15, ui.FACE_SEMIBOLD))
         _ => (t.text.clone(), regular)
     }
     let ink = color(hex)
     if line.spans.is_empty() { return [Piece { text: line.text.clone(), font, style: v.style(ui.Style { color: .Some(ink), font }) }] }
+    let in_table = line.look is .TableHead | .Table
     let out: Vec<Piece> = []
     let from: u64 = 0
     for s in line.spans {
-        let face = match s.ink {
-            .Plain => regular
-            .Bold => ui.Font.sized(t.font_size, ui.FACE_SEMIBOLD)
-            .Code => small
-            .Link => regular
+        let face = if in_table { small } else {
+            match s.ink {
+                .Plain => regular
+                .Bold => ui.Font.sized(t.font_size, ui.FACE_SEMIBOLD)
+                .Italic => ui.Font.sized(t.font_size, FACE_ITALIC)
+                .BoldItalic => ui.Font.sized(t.font_size, FACE_BOLD_ITALIC)
+                .Code => small
+                .Link => regular
+                .Muted => regular
+            }
         }
         let bg: Option<ui.Color> = if s.ink is .Code { .Some(color(t.selected)) } else { .None }
-        let own = if s.ink is .Link { color(t.link) } else { ink }
+        let own = if s.ink is .Link { color(t.link) } else if s.ink is .Muted { color(t.muted) } else { ink }
         out.push(Piece { text: line.text[from..s.to].clone(), font: face, style: v.style(ui.Style { color: .Some(own), font: face, bg }), link: s.link.clone() })
         from = s.to
     }
@@ -211,6 +225,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     let you = v.style(ui.Style { bg: .Some(color(t.your_message)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let agent = v.style(ui.Style { pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let block = v.style(ui.Style { bg: .Some(color(t.input)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
+    let table_head = v.style(ui.Style { bg: .Some(color(t.selected)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let muted = ink(mut v, t.muted, t.font_size, false)
     let failed = ink(mut v, t.removed, t.font_size, false)
     let plus = mono(mut v, t.added, t)
@@ -228,7 +243,13 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
-            v.row_ix(i, ui.Box { h: .Fixed(row), gap: 8.0, align: .Center, style: if line.look is .You { you } else if line.look is .Code { block } else { agent } }) { mut v =>
+            let row_style = match line.look {
+                .You => you
+                .Code | .Table | .TableRule => block
+                .TableHead => table_head
+                _ => agent
+            }
+            v.row_ix(i, ui.Box { h: .Fixed(row), gap: 8.0, align: .Center, style: row_style }) { mut v =>
                 match line.look {
                     .Tool => {
                         let m = chat.messages[line.at]

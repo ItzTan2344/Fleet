@@ -31,11 +31,11 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
 
 ## 2. Reading replies
 
-- [ ] **Tables** (M). In 270 of 5,870 replies. Fleet shows the raw text.
-- [ ] **Italics** (S). In about 245 replies.
+- [x] **Tables** (M). In 270 of 5,870 replies. Fleet shows the raw text.
+- [x] **Italics** (S). In about 245 replies.
 - [ ] **Pictures inside the chat** (L). 102 messages had files attached, nearly all screenshots, and 74 replies had a picture.
       Fleet shows names only. Load only what is on screen, or memory will suffer.
-- [ ] **Clickable addresses without a label** (S). In about 43 replies.
+- [x] **Clickable addresses without a label** (S). In about 43 replies.
 - [ ] **The agent's to-do list** (M). In 19 chats, mostly in December. Show the latest state in one place.
 
 ## 3. Long chats and limits
