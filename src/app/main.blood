@@ -8,6 +8,9 @@ enum Msg {
     Model(str)
     Typed(str)
     Send
+    Stop
+    /// Show or hide the details of the tool at this message.
+    Toggle { at: u64, view_h: f32 }
     /// Collect what the agents have written.
     Tick
     /// Half a minute passed with some agent still waiting.
@@ -21,6 +24,8 @@ struct OpenChat {
     id: str
     chat: fleet.chat.Chat
     busy: bool = false
+    /// Whether the user asked the reply to stop.
+    stopping: bool = false
 }
 
 struct State {
@@ -139,9 +144,7 @@ fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } 
         return
     } }
     runs[r].rests = 0
-    s.chats[at].chat.begin(.You)
-    s.chats[at].chat.append(text)
-    s.chats[at].chat.begin(.Agent)
+    s.chats[at].chat.ask(text)
     s.chats[at].busy = true
     s.draft = ""
     s.up = 0.0
@@ -151,6 +154,49 @@ fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } 
         s.lib.projects[p].chats[c].title = fleet.store.title_of(text)
         save_library(mut s)
     }
+}
+
+/// Interrupts the open chat's reply. A second press closes its Claude, in case it does not react.
+fn stop_reply(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
+    let at = s.chat_at(s.lib.open) ?? return
+    let r = run_at(runs, s.lib.open) ?? return
+    if !s.chats[at].busy { return }
+    let id = s.lib.open.clone()
+    let sent = !s.chats[at].stopping && (try runs[r].child.write_all(fleet.claude.INTERRUPT)).is_ok()
+    s.chats[at].stopping = true
+    if !sent {
+        stop(mut runs, r)
+        let _ = apply(mut s, id, .Failed(""))
+        finish(mut s, id)
+    }
+}
+
+/// What a tool does, in one line, with files named from the project folder.
+fn describe(name: str, input: str, folder: str) -> str {
+    let verb = match name {
+        "Bash" => "Run"
+        "PowerShell" => "Run"
+        "Grep" => "Search"
+        "Glob" => "Find files"
+        "NotebookEdit" => "Edit"
+        "WebFetch" => "Open page"
+        "WebSearch" => "Search the web"
+        "Task" => "Subagent"
+        "Agent" => "Subagent"
+        _ => name
+    }
+    let what = if input.starts_with("${folder}\\") { input[folder.len() + 1..input.len()].clone() } else { input.clone() }
+    "${verb} ${what.trim().split("\n")[0]}"
+}
+
+/// Shows or hides a tool's details, keeping the clicked line where it is.
+fn toggle(mut s: State, message: u64, view_h: f32) {
+    let at = s.chat_at(s.lib.open) ?? return
+    let before = s.chats[at].chat.lines.len().to_f32()
+    s.chats[at].chat.toggle(message)
+    let after = s.chats[at].chat.lines.len().to_f32()
+    let row = s.settings.theme.line_height
+    s.up = std.num.clamp<f32>(s.up + (after - before) * row, 0.0, std.num.max<f32>(after * row - view_h, 0.0))
 }
 
 /// Applies one event to its chat. Returns whether the turn is over.
@@ -165,20 +211,33 @@ fn apply(mut s: State, id: str, event: fleet.claude.Event) -> bool needs { std.s
             false
         }
         .Block => {
-            let said = s.chats[at].chat.messages
-            if said.len() > 0 && !said[said.len() - 1].text.is_empty() { s.chats[at].chat.append("\n\n") }
+            s.chats[at].chat.pause()
             false
         }
-        .Text(text) => { s.chats[at].chat.append(text); false }
-        .Failed(why) => { s.chats[at].chat.append("[${why}]"); true }
+        .Text(text) => { s.chats[at].chat.say(text); false }
+        .Tool { id: tool, name, input } => {
+            let folder = if s.lib.find(id) is .Some((p, _)) { s.lib.projects[p].path.clone() } else { "" }
+            s.chats[at].chat.tool(tool, describe(name, input, folder), input)
+            false
+        }
+        .ToolDone { id: tool, failed, output, added, removed } => {
+            s.chats[at].chat.tool_done(tool, failed, output, added, removed)
+            false
+        }
+        .Failed(why) => {
+            s.chats[at].chat.pause()
+            s.chats[at].chat.say(if s.chats[at].stopping { "[Stopped]" } else { "[${why}]" })
+            true
+        }
         .Done => true
-        .Other => false
     }
 }
 
 fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     let at = s.chat_at(id) ?? return
     s.chats[at].busy = false
+    s.chats[at].stopping = false
+    s.chats[at].chat.settle()
     save_chat(mut s, at)
 }
 
@@ -201,7 +260,7 @@ fn pump(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } 
         for n in 0..bytes.len() {
             if bytes[n] == '\n' {
                 let line = std.text.from_utf8_slice(bytes[from..n]) ?? ""
-                if apply(mut s, id, fleet.claude.parse(line)) { finish(mut s, id) }
+                for event in fleet.claude.parse(line) { if apply(mut s, id, event) { finish(mut s, id) } }
                 from = n + 1
             }
         }
@@ -269,6 +328,8 @@ pub fn main() -> u8 {
                 .Model(name) => choose_model(mut s, name)
                 .Typed(text) => s.draft = move text
                 .Send => send(mut s, mut runs)
+                .Stop => stop_reply(mut s, mut runs)
+                .Toggle { at, view_h } => toggle(mut s, at, view_h)
                 .Tick => { pump(mut s, mut runs); poll_picker(mut s, mut picker) }
                 .Rest => { pump(mut s, mut runs); rest(mut s, mut runs) }
                 .Resized(w) => {
@@ -279,7 +340,7 @@ pub fn main() -> u8 {
             }
         }) {}
         // Closing mid-reply keeps what has arrived so far.
-        for i in 0..s.chats.len() { if s.chats[i].busy { save_chat(mut s, i) } }
+        for i in 0..s.chats.len() { if s.chats[i].busy { s.chats[i].chat.settle(); save_chat(mut s, i) } }
         0
     }
 }

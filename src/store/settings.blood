@@ -25,6 +25,9 @@ pub struct Theme {
     pub input: str = "#141414"
     pub input_border: str = "#2e2e2e"
     pub your_message: str = "#1a1a1a"
+    /// Lines an edit added, then lines it removed, also used for tools that failed.
+    pub added: str = "#4ade80"
+    pub removed: str = "#f87171"
     pub font_size: f32 = 14.0
     pub small_font_size: f32 = 12.0
     pub line_height: f32 = 22.0

@@ -18,8 +18,7 @@ test "the wheel scrolls the conversation and stops at both ends" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d/chats")?
         let s = sample()
-        s.chats[0].chat.begin(.Agent)
-        for i in 0..200 { s.chats[0].chat.append("line ${i}\n") }
+        for i in 0..200 { s.chats[0].chat.say("line ${i}\n") }
         let w = ui.Scene.open<Msg>(64, 1100.0, 760.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
@@ -34,7 +33,6 @@ test "a reply keeps arriving in its own chat after switching away, and is saved"
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d/chats")?
         let s = sample()
-        s.chats[0].chat.begin(.Agent)
         s.chats[0].busy = true
         open(mut s, "b")
         assert !apply(mut s, "a", .Started)
@@ -50,5 +48,41 @@ test "a reply keeps arriving in its own chat after switching away, and is saved"
         open(mut s, "a")
         assert s.chats[s.chat_at("a") ?? 9].chat.messages[0].text == "one\n\ntwo"
         assert fleet.store.load_library("d")?.projects[0].chats[0].started
+    }
+}
+
+test "opening details keeps the clicked line in place, and a short chat still follows new text" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].chat.tool("t1", "Run ls", "a\nb\nc")
+        toggle(mut s, 0, 500.0)
+        assert s.chats[0].chat.lines.len() == 4 && s.up == 0.0
+        toggle(mut s, 0, 500.0)
+        toggle(mut s, 0, 44.0)
+        assert s.up == 44.0
+        toggle(mut s, 0, 44.0)
+        assert s.up == 0.0
+    }
+}
+
+test "tools are named by what they do, with files inside the project shortened" {
+    assert describe("Edit", "C:\\p\\src\\a.txt", "C:\\p") == "Edit src\\a.txt"
+    assert describe("Read", "C:\\other\\a.txt", "C:\\p") == "Read C:\\other\\a.txt"
+    assert describe("Bash", "git status\ngit diff", "C:\\p") == "Run git status"
+}
+
+test "stopping a reply marks it and what was running" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].busy = true
+        assert !apply(mut s, "a", .Tool { id: "t1", name: "Bash", input: "sleep 9" })
+        s.chats[0].stopping = true
+        assert apply(mut s, "a", .Failed("diagnostic"))
+        finish(mut s, "a")
+        let said = fleet.store.load_chat("d", "a")?
+        assert said[0].progress is .Failed && said[1].text == "[Stopped]"
+        assert !s.chats[0].busy && !s.chats[0].stopping
     }
 }

@@ -27,6 +27,11 @@ fn ink(mut v: ui.View<Msg>, hex: str, size: f32, bold: bool) -> ui.StyleId {
     v.style(ui.Style { color: .Some(color(hex)), font: ui.Font.sized(size, if bold { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }) })
 }
 
+/// Code style, sized so that as many characters fit on a line as in ordinary text.
+fn mono(mut v: ui.View<Msg>, hex: str, t: fleet.store.Theme) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color(hex)), font: ui.Font.sized(t.font_size * 0.82, ui.FACE_MONO) })
+}
+
 /// A clickable text row that lights up under the pointer.
 fn item(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selected: bool, w: ui.Sizing, left: f32, move msg: Msg) {
     let box = v.style(ui.Style {
@@ -73,6 +78,13 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     let you = v.style(ui.Style { bg: .Some(color(t.your_message)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let agent = v.style(ui.Style { pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let text = ink(mut v, t.text, t.font_size, false)
+    let muted = ink(mut v, t.muted, t.font_size, false)
+    let failed = ink(mut v, t.removed, t.font_size, false)
+    let code = mono(mut v, t.muted, t)
+    let plus = mono(mut v, t.added, t)
+    let minus = mono(mut v, t.removed, t)
+    // Leaves room for the sign and the line counts.
+    let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 20.0, 10.0).to_u64()
     let count = chat.lines.len()
     let most = std.num.max<f32>(count.to_f32() * row - h, 0.0)
     let y = most - std.num.min<f32>(s.up, most)
@@ -82,8 +94,22 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
-            v.row_ix(i, ui.Box { h: .Fixed(row), align: .Center, style: if line.who is .You { you } else { agent } }) { mut v =>
-                v.text("t", line.text, text)
+            v.row_ix(i, ui.Box { h: .Fixed(row), gap: 8.0, align: .Center, style: if line.look is .You { you } else { agent } }) { mut v =>
+                match line.look {
+                    .Tool => {
+                        let m = chat.messages[line.at]
+                        v.on_click(.Toggle { at: line.at, view_h: h })
+                        let sign = if m.progress is .Running { "•" } else if m.detail.is_empty() { " " } else if m.open { "▾" } else { "▸" }
+                        v.text("sign", sign, muted)
+                        v.text("t", fleet.store.short(line.text, fits), if m.progress is .Failed { failed } else { muted })
+                        if m.added > 0 { v.text("added", "+${m.added}", plus) }
+                        if m.removed > 0 { v.text("removed", "-${m.removed}", minus) }
+                    }
+                    .Detail => v.text("t", line.text, code)
+                    .Added => v.text("t", line.text, plus)
+                    .Removed => v.text("t", line.text, minus)
+                    _ => v.text("t", line.text, text)
+                }
             }
         }
     }
@@ -101,21 +127,21 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     })
     let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
     let go = v.style(ui.Style { bg: .Some(color(t.primary)), radius: t.radius, pad: ui.Insets { left: 14.0, right: 14.0, top: 0.0, bottom: 0.0 } })
+    let halt = v.style(ui.Style { bg: .Some(color(t.selected)), radius: t.radius, pad: ui.Insets { left: 14.0, right: 14.0, top: 0.0, bottom: 0.0 } })
     let go_text = ink(mut v, "#ffffff", t.small_font_size + 1.0, true)
     let busy = s.is_busy(info.id)
     v.col("composer", ui.Box { w: .Fixed(w), gap: 6.0, style: frame }) { mut v =>
         v.field("draft", "Message Claude", s.draft, ui.FieldSpec { style: typed }) { move text => .Typed(move text) }
         v.key(.Enter, ui.Mods {}, .Send)
+        if busy { v.key(.Escape, ui.Mods {}, .Stop) }
         v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             for m in s.settings.models {
                 item(mut v, m, m, t, m == info.model, .Hug, t.padding, .Model(m.clone()))
             }
             v.col("space", ui.Box { w: .Fill, h: .Fixed(1.0) }) { mut _v => }
-            if !busy {
-                v.row("send", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), align: .Center, style: go }) { mut v =>
-                    v.on_click(.Send)
-                    v.text("label", "Send", go_text)
-                }
+            v.row("send", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), align: .Center, style: if busy { halt } else { go } }) { mut v =>
+                v.on_click(if busy { .Stop } else { .Send })
+                v.text("label", if busy { "Stop" } else { "Send" }, go_text)
             }
         }
     }
@@ -139,7 +165,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     v.text("project", project.name(), muted)
                 }
                 conversation(s, s.chats[at].chat, w, h, mut v)
-                v.text("note", if s.chats[at].busy { "Claude is working..." } else { s.note }, muted)
+                v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if s.chats[at].busy { "Claude is working..." } else { s.note }, muted)
                 composer(s, info, w, mut v)
             } else {
                 v.text("empty", if s.lib.projects.is_empty() { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)

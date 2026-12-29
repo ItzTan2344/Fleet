@@ -15,22 +15,47 @@ test "wrap splits a long word and keeps characters whole" {
 
 test "streamed pieces give the same lines as the whole text" {
     let a = fleet.chat.Chat.new([], 92)
-    a.begin(.Agent)
-    a.append("one two\nthree")
+    a.say("one two\nthree")
     let b = fleet.chat.Chat.new([], 92)
-    b.begin(.Agent)
-    for p in ["on", "e two\n", "thr", "ee"] { b.append(p) }
+    for p in ["on", "e two\n", "thr", "ee"] { b.say(p) }
     assert a.lines.len() == 2 && b.lines.len() == 2
     assert b.lines[0].text == "one two" && b.lines[1].text == "three"
 }
 
 test "a new width lays out the same messages again" {
     let c = fleet.chat.Chat.new([], 92)
-    c.begin(.You)
-    c.append("aaa bbb ccc")
+    c.say("aaa bbb ccc")
     c.set_wrap(7)
     assert c.lines.len() == 2
     assert c.messages.len() == 1 && c.messages[0].text == "aaa bbb ccc"
-    c.append(" ddd")
+    c.say(" ddd")
     assert c.messages[0].text == "aaa bbb ccc ddd"
+}
+
+test "a tool sits between two replies, then shows its result when opened" {
+    let c = fleet.chat.Chat.new([], 92)
+    c.say("Before")
+    c.tool("t1", "Edit a.txt", "a.txt")
+    c.tool("t2", "Run ls", "ls -a")
+    c.say("After")
+    // One line each, with a blank line around the block of tools.
+    assert c.lines.len() == 6
+    c.tool_done("t1", false, " one\n-two\n+TWO", 1, 1)
+    c.tool_done("t2", true, "no", 0, 0)
+    assert c.lines.len() == 6
+    c.toggle(1)
+    assert c.lines.len() == 9
+    assert c.lines[4].look is .Removed && c.lines[5].look is .Added
+    assert c.messages[2].progress is .Failed && c.messages[2].detail == "ls -a\nno"
+    c.say(" that")
+    assert c.lines[8].text == "After that"
+    c.toggle(1)
+    assert c.lines.len() == 6
+}
+
+test "a tool cut off midway does not look as if it still runs" {
+    let c = fleet.chat.Chat.new([], 92)
+    c.tool("t1", "Run ls", "ls")
+    c.settle()
+    assert c.messages[0].progress is .Failed
 }

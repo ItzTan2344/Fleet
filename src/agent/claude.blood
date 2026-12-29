@@ -8,30 +8,134 @@ pub enum Event {
     /// Another stretch of reply text begins, for example after using a tool.
     Block
     Text(str)
+    /// A tool starts. `input` is its command, file or search.
+    Tool { id: str, name: str, input: str }
+    /// A tool ended. For file edits `output` is the changed lines, marked with + and -.
+    ToolDone { id: str, failed: bool, output: str, added: u64, removed: u64 }
     Done
     Failed(str)
-    Other
 }
 
-/// Reads one output line. Only visible reply text and the end of a turn matter here.
-pub fn parse(line: str) -> Event {
+/// Longest tool output kept, in lines and in bytes.
+const KEEP_LINES: u64 = 300
+const KEEP_BYTES: u64 = 20000
+
+/// Reads one output line.
+pub fn parse(line: str) -> Vec<Event> {
     // Quotes inside JSON strings are escaped, so these markers cannot appear in message text.
-    if line.contains("\"type\":\"result\"") {
-        if !line.contains("\"is_error\":true") { return .Done }
-        for key in ["\"errors\":[", "\"result\":"] {
-            let at = (line.find(key) ?? continue) + key.len()
-            return .Failed(std.json.get_str(line, mut at) ?? continue)
-        }
-        return .Failed("Claude reported an error")
+    if line.starts_with("{\"type\":\"stream_event\"") {
+        // A subagent's own words are not part of this conversation.
+        if line.contains("\"parent_tool_use_id\":\"") { return [] }
+        if line.contains("\"content_block\":{\"type\":\"text\"") { return [.Block] }
+        let mark = "\"type\":\"text_delta\",\"text\":"
+        let at = (line.find(mark) ?? return []) + mark.len()
+        return [.Text(std.json.get_str(line, mut at) ?? return [])]
     }
-    if line.contains("\"subtype\":\"init\"") { return .Started }
-    if line.contains("\"content_block\":{\"type\":\"text\"") { return .Block }
-    let mark = "\"type\":\"text_delta\",\"text\":"
-    let found = line.find(mark) ?? return .Other
-    let at = found + mark.len()
-    let text = std.json.get_str(line, mut at) ?? return .Other
-    .Text(text)
+    let v = std.json.decode_value_bytes(line, 100) ?? return []
+    match text_at(v, "type") {
+        "system" => if text_at(v, "subtype") == "init" { [.Started] } else { [] }
+        "result" => [result(v)]
+        "assistant" => if from_subagent(v) { [] } else { tools(v) }
+        "user" => if from_subagent(v) { [] } else { tool_results(v) }
+        _ => []
+    }
 }
+
+priv fn at(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    if at(v, key) is .Str { value } { value } else { "" }
+}
+
+priv fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let i: u64 = 0
+    loop {
+        out.push(v.at(i) ?? break)
+        i += 1
+    }
+    out
+}
+
+priv fn from_subagent(v: std.json.Value) -> bool { !text_at(v, "parent_tool_use_id").is_empty() }
+
+priv fn is_true(v: std.json.Value, key: str) -> bool {
+    if at(v, key) is .Bool { value } { value } else { false }
+}
+
+priv fn result(v: std.json.Value) -> Event {
+    if !is_true(v, "is_error") { return .Done }
+    for e in items(at(v, "errors")) { if e is .Str { value } { return .Failed(value.clone()) } }
+    let why = text_at(v, "result")
+    .Failed(if why.is_empty() { "Claude reported an error" } else { why })
+}
+
+priv fn tools(v: std.json.Value) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for block in items(at(at(v, "message"), "content")) {
+        if text_at(block, "type") == "tool_use" {
+            let given = at(block, "input")
+            let input = ""
+            // The one input worth showing, for the tools Claude has built in and most others.
+            for key in ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "path", "prompt"] {
+                input = text_at(given, key)
+                if !input.is_empty() { break }
+            }
+            out.push(.Tool { id: text_at(block, "id"), name: text_at(block, "name"), input })
+        }
+    }
+    out
+}
+
+priv fn tool_results(v: std.json.Value) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let (diff, added, removed) = changes(at(v, "tool_use_result"))
+    for block in items(at(at(v, "message"), "content")) {
+        if text_at(block, "type") == "tool_result" {
+            let output = text_at(block, "content")
+            for part in items(at(block, "content")) { output.push(text_at(part, "text")) }
+            if added + removed > 0 { output = diff.clone() }
+            out.push(.ToolDone { id: text_at(block, "tool_use_id"), failed: is_true(block, "is_error"), output: trim_output(output), added, removed })
+        }
+    }
+    out
+}
+
+/// The changed lines of a file edit, with how many were added and removed.
+priv fn changes(edit: std.json.Value) -> (str, u64, u64) {
+    let rows: Vec<str> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+    if text_at(edit, "type") == "create" {
+        for l in text_at(edit, "content").trim_end().split("\n") { rows.push("+${l}"); added += 1 }
+    }
+    for hunk in items(at(edit, "structuredPatch")) {
+        if rows.len() > 0 { rows.push("...") }
+        for l in items(at(hunk, "lines")) {
+            if l is .Str { value } {
+                if value.starts_with("+") { added += 1 }
+                if value.starts_with("-") { removed += 1 }
+                rows.push(value.clone())
+            }
+        }
+    }
+    (std.text.join(rows, "\n"), added, removed)
+}
+
+priv fn trim_output(text: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for l in text.trim_end().split("\n") {
+        if n == KEEP_LINES || out.len() + l.len() > KEEP_BYTES { out.push("\n... (the rest is not kept)"); break }
+        if n > 0 { out.push("\n") }
+        out.push(l.replace("\t", "    ").replace("\r", ""))
+        n += 1
+    }
+    out
+}
+
+/// The input line that interrupts the reply in progress. Claude stays running.
+pub const INTERRUPT: str = "{\"type\":\"control_request\",\"request_id\":\"stop\",\"request\":{\"subtype\":\"interrupt\"}}\n"
 
 /// The input line that sends `text` as a user message.
 pub fn message(text: str) -> str {
@@ -41,12 +145,12 @@ pub fn message(text: str) -> str {
     out
 }
 
-/// Starts Claude in `folder`, on a new session named `id` or resuming it.
+/// Starts Claude with full access in `folder`, on a new session named `id` or resuming it.
 pub fn start(folder: str, id: str, resume: bool, model: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("claude")
     cmd.cwd = folder.clone()
     for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-              "--include-partial-messages", "--verbose", "--model", model.clone(),
+              "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--model", model.clone(),
               if resume { "--resume" } else { "--session-id" }, id.clone()] {
         std.sys.arg(mut cmd, a)
     }

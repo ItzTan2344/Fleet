@@ -22,3 +22,13 @@ Frame times were not measured. Repeat after each milestone, since features cost 
 | Fleet, Claude replying | 94 MB | 5% |
 
 The two scrolling runs used different window sizes and wheel timing, so do not compare them with each other.
+
+## After tool activity and stopping, same day
+
+| | Memory | CPU |
+|---|---|---|
+| Fleet, idle, 1,000 messages loaded | 94 MB | under 0.1% |
+| Fleet, scrolling | 95 MB | 2.3% |
+| Fleet, Claude working and replying | 94 MB | 1.9% |
+
+The 5 seconds of "working and replying" may include Claude starting up, so it can read lower than pure streaming.
