@@ -20,6 +20,8 @@ blood build fleet.app.main -o build\fleet.exe
 .\build\fleet.exe
 ```
 
+`scripts\check.ps1` runs every check, including the app itself without a window and with stand-in agents.
+
 **Agents run with full access.** They edit files and run commands on your computer without asking first.
 Only add projects you trust them with. Stop a reply with the Stop button or Escape.
 

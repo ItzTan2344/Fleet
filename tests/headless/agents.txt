@@ -1,0 +1,73 @@
+# Every agent: a reply, tools, a failure, stopping, a crash, and going on after it.
+project src
+say hello Claude
+wait 10
+expect You said: hello Claude
+say tools
+wait 10
+expect Run git status
+expect +1
+say fail
+wait 10
+expect [Fake failure]
+say slow
+sleep 0.5
+expect Working on it
+click Stop
+wait 10
+expect [Stopped]
+say crash
+wait 10
+expect [Claude stopped before finishing]
+say back again
+wait 10
+expect You said: back again
+
+project docs
+click Codex
+say hello Codex
+wait 10
+expect You said: hello Codex
+say tools
+wait 10
+expect Run git status
+expect +1
+say fail
+wait 10
+expect [Fake failure]
+say slow
+sleep 0.5
+click Stop
+wait 10
+expect [Stopped]
+say crash
+wait 10
+expect [Codex stopped before finishing]
+say back again
+wait 10
+expect You said: back again
+
+project scripts
+click Antigravity
+say hello Antigravity
+wait 10
+expect You said: hello Antigravity
+say tools
+wait 10
+expect Run git status
+expect +1
+say fail
+wait 10
+expect [Fake failure]
+say slow
+sleep 0.5
+click Stop
+wait 10
+expect [Stopped]
+say crash
+wait 10
+expect [Antigravity stopped before finishing]
+say back again
+wait 10
+expect You said: back again
+shot agents.png

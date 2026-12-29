@@ -1,6 +1,46 @@
-This is a Blood package (`package.blood` + `.blood` files).
-Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
-Run `blood check` and `blood test` after edits (both auto-sync disk).
+# Fleet
+
+A light native Windows app for talking to coding agents (Claude, Codex, Antigravity), written entirely in Blood.
+Being light is the point: under 200 MB, nearly idle when nothing happens, smooth in a long chat.
+
+- [MAP.md](MAP.md): the checklist. Work from it, and tick an item only once it works in the real app and is pushed.
+- [docs/design.md](docs/design.md): why things are the way they are. Read it before changing behavior, and add new decisions there.
+- [docs/measurements.md](docs/measurements.md): memory and CPU after each milestone.
+
+## Blood
+
+Blood is new and changes between versions, so look syntax up rather than guess. Load the `blood` skill
+([.agents/skills/blood/SKILL.md](.agents/skills/blood/SKILL.md)) before writing or debugging `.blood` code.
+`blood guide <topic>` covers the rest: `std` for typed signatures, `ui` for the window library, `traps` for common
+mistakes, `list` for all topics.
+
+If `blood` is not found, add `%LOCALAPPDATA%\Programs\Blood\bin` to `PATH`.
+
+## Commands
+
+Everything runs without a window, a login or the network, so never ask the user to look at or click something you can
+check yourself.
+
+```powershell
+blood test                                  # after each edit; -k NAME runs matching tests
+scripts\check.ps1                           # before finishing: check, lint, tests, builds and every headless script
+scripts\drive.ps1 tests\headless\window.txt # one headless script; the commands are listed at the top of drive.ps1
+scripts\build.ps1                           # fleet.exe, headless.exe and the stand-in agents, into build\
+```
+
+If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -File scripts\check.ps1`.
+
+- **To see a change, drive it.** Write a few lines to a file in `build\`: `project src`, `say tools`, `wait`,
+  `shot out.png`. Then run it with `drive.ps1` and open the picture. `show` prints what is on screen as text.
+- **New behavior the user can see gets lines in `tests/headless`.** `check.ps1` picks up every `.txt` file there.
+- Agents in these runs are stand-ins from `src/fake`, which lists the words that make them use tools, fail, hang or
+  crash. `drive.ps1 -Real` uses the signed-in agents, with full access and at real cost, so keep it to a short message
+  in an empty project folder. Use it after changing how Fleet talks to an agent.
+- Only the real window has the folder picker, the system clipboard, input methods and true idle CPU. Start it with
+  `build\fleet.exe --data build\try`, detached, or it holds the output pipe open and the script hangs. **Without
+  `--data` it opens the user's real chats.** `scripts\measure.ps1 -Name fleet` measures it for `docs/measurements.md`.
+
+## Where code goes
 
 | Folder | Holds |
 |---|---|
@@ -8,7 +48,27 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 | `src/store` | Settings, projects and chats on disk. |
 | `src/chat` | Conversation state and line wrapping. No I/O. |
 | `src/agent` | Starting agents and reading their output. No UI. |
-| `docs` | Design and measurements. |
+| `src/headless` | Entry point of the build without a window. The work is in `src/app/headless.blood`. |
+| `src/fake` | The stand-in for all three agents. Not part of Fleet itself. |
 
-Windows is the target platform. Redraw only when something changed.
-`MAP.md` is the checklist: work from it, and tick items there when they are done.
+Tests sit beside the code in `*_tests.blood`. They use `std.sys.MemFs` for files, `ui.Scene` for the window and
+sample output lines for agents, never a real agent or the real disk.
+
+## Rules
+
+- **Every message goes through `update` in `src/app/main.blood`.** The window and the headless build share it, so a
+  headless run tests the real app.
+- **Redraw only when something changed.** Timers run only while an agent replies or a folder is being picked, apart
+  from the slow 30-second one.
+- **Colors and sizes come from `settings.json`** through `src/store/settings.blood`, not from drawing code.
+- **Saved chats are the user's data.** Replace files whole, keep damaged ones under another name, and keep older
+  saved files loading when a format changes.
+- **Agents are their makers' own programs.** Fleet never reads, stores or passes on a login.
+- **Answer every request an agent makes,** with a refusal if Fleet does not support it. An unanswered one hangs the reply.
+- **Agent formats come from real output.** Record what the installed program sends before writing or changing a reader.
+
+## Updating the Blood skill
+
+`.agents/skills/blood` is an unedited copy from the Blood install, currently 0.0.26. After a Blood update, copy
+`SKILL.md`, `references` and `examples` again from `%LOCALAPPDATA%\Programs\Blood\share\blood\skill`, and update the
+version here and in the README. `.claude/skills/blood` only points Claude Code to that copy.

@@ -1,0 +1,55 @@
+# What the user does with the mouse and keyboard.
+expect Add a project folder to begin.
+project src
+type first line
+key Shift+Enter
+type second line
+expect second line
+key Ctrl+a
+key Ctrl+c
+key Delete
+expect-not second line
+key Ctrl+v
+expect second line
+key Enter
+wait 10
+expect You said: first line
+
+# Details of a tool open and close.
+say tools
+wait 10
+click Edit a.txt
+expect TWO
+click Edit a.txt
+expect-not TWO
+
+# Rename, then delete, asking first.
+click Rename
+key Ctrl+a
+type Better name
+key Enter
+expect Better name
+click Delete
+click Keep
+expect Better name
+
+# A long chat scrolls and comes back.
+fill 200
+expect Answer 199
+wheel 600 300 -2000
+expect-not Answer 199
+shot window.png
+wheel 600 300 99999
+expect Answer 199
+
+# Copying takes what is selected, without the marks. Deleting is final.
+click +
+expect New chat
+say copy me
+wait 10
+drag 304 100 700 110
+key Ctrl+c
+expect-clipboard You said: copy me
+click Delete
+click Delete
+expect-not copy me

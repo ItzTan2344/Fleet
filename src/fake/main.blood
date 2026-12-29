@@ -1,0 +1,144 @@
+/// A stand-in for `claude`, `codex app-server` and `agy acp`, so Fleet can be tried without logins, network or cost.
+/// `scripts/drive.ps1` puts copies of it under those names first on the `PATH`. Its lines have the shape of the real ones.
+///
+/// A word in the message picks what happens: `tools` runs a command and edits a file, `slow` waits to be stopped,
+/// `stream` writes for ten seconds, `fail` ends in an error, `crash` ends the program. Anything else is repeated back.
+namespace fleet.fake
+
+/// Which program this stands in for, going by how Fleet starts it.
+priv fn kind_of(args: Vec<str>) -> fleet.agent.Kind {
+    if args.contains("app-server") { .Codex } else if args.contains("acp") { .Antigravity } else { .Claude }
+}
+
+/// How one agent writes each thing down.
+priv fn text_line(k: fleet.agent.Kind, text: str) -> str {
+    let t = fleet.agent.quote(text)
+    match k {
+        .Claude => "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":${t}}}}\n"
+        .Codex => note("item/agentMessage/delta", "\"delta\":${t}")
+        .Antigravity => note("session/update", "\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":${t}}}")
+    }
+}
+
+priv fn note(method: str, params: str) -> str {
+    let who = if method == "session/update" { "sessionId" } else { "threadId" }
+    "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":{\"${who}\":\"fake\",${params}}}\n"
+}
+
+priv fn answer(id: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${result}}\n" }
+
+priv fn tool_lines(k: fleet.agent.Kind) -> str {
+    match k {
+        .Claude => r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r","name":"Bash","input":{"command":"git status"}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"tool_use_id":"r","type":"tool_result","content":"clean"}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"e","name":"Edit","input":{"file_path":"a.txt"}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"tool_use_id":"e","type":"tool_result","content":"updated"}]},"parent_tool_use_id":null,"tool_use_result":{"structuredPatch":[{"oldStart":1,"lines":[" one","-two","+TWO"]}]}}
+"##
+        .Codex => {
+            let out = note("item/started", r##""item":{"type":"commandExecution","id":"r","command":"git status","commandActions":[]}"##)
+            out.push(note("item/completed", r##""item":{"type":"commandExecution","id":"r","status":"completed","aggregatedOutput":"clean","exitCode":0}"##))
+            out.push(note("item/started", r##""item":{"type":"fileChange","id":"e","changes":[{"path":"a.txt","kind":{"type":"update","move_path":null},"diff":""}]}"##))
+            out.push(note("item/completed", r##""item":{"type":"fileChange","id":"e","status":"completed","changes":[{"path":"a.txt","kind":{"type":"update","move_path":null},"diff":"@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n"}]}"##))
+            out
+        }
+        .Antigravity => {
+            let out = note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"r","name":"run_command","title":"git status"}"##)
+            out.push(note("session/update", r##""update":{"sessionUpdate":"tool_call_update","toolCallId":"r","status":"completed","rawOutput":{"exit_code":0},"content":[{"type":"content","content":{"type":"text","text":"clean"}}]}"##))
+            out.push(note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"e","kind":"edit","title":"Edit","locations":[{"path":"a.txt"}]}"##))
+            out.push(note("session/update", r##""update":{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed","content":[{"type":"diff","path":"a.txt","oldText":"one\ntwo\n","newText":"one\nTWO\n"}]}"##))
+            out
+        }
+    }
+}
+
+/// How a reply ends. `id` is the request it answers, for Antigravity.
+priv fn end_line(k: fleet.agent.Kind, id: str, how: str) -> str {
+    match k {
+        .Claude => match how {
+            "done" => "{\"type\":\"result\",\"is_error\":false}\n"
+            "stopped" => "{\"type\":\"result\",\"is_error\":true,\"errors\":[\"Interrupted\"]}\n"
+            _ => "{\"type\":\"result\",\"is_error\":true,\"result\":\"Fake failure\"}\n"
+        }
+        .Codex => match how {
+            "done" => note("turn/completed", "\"turn\":{\"id\":\"u\",\"status\":\"completed\"}")
+            "stopped" => note("turn/completed", "\"turn\":{\"id\":\"u\",\"status\":\"interrupted\"}")
+            _ => note("turn/completed", "\"turn\":{\"id\":\"u\",\"status\":\"failed\",\"error\":{\"message\":\"Fake failure\"}}")
+        }
+        .Antigravity => match how {
+            "done" => answer(id, "{\"stopReason\":\"end_turn\"}")
+            "stopped" => answer(id, "{\"stopReason\":\"cancelled\"}")
+            _ => "{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"message\":\"Fake failure\"}}\n"
+        }
+    }
+}
+
+priv fn put(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(text)? }
+
+/// Replies to one message. Returns whether the program should go on.
+priv fn reply(k: fleet.agent.Kind, id: str, text: str) -> bool needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    match k {
+        .Claude => put("{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"stream_event\",\"event\":{\"content_block\":{\"type\":\"text\",\"text\":\"\"}}}\n")?
+        .Codex => put("${answer(id, "{}")}${note("turn/started", "\"turn\":{\"id\":\"u\"}")}")?
+        .Antigravity => ()
+    }
+    if text.contains("slow") { put(text_line(k, "Working on it"))?; return true }
+    if text.contains("crash") { put(text_line(k, "About to crash"))?; return false }
+    if text.contains("fail") { put(end_line(k, id, "failed"))?; return true }
+    if text.contains("tools") { put(tool_lines(k))? }
+    if text.contains("stream") {
+        for i in 0..300 { put(text_line(k, "word${i} "))?; std.sys.Clock.sleep(std.time.millis(33)) }
+    }
+    put(text_line(k, "You said: ${text}"))?
+    put(end_line(k, id, "done"))?
+    true
+}
+
+/// Handles one line from Fleet. `last` is the request being answered, for a stop.
+priv fn hear(k: fleet.agent.Kind, line: str, mut last: str) -> bool needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let v = std.json.decode_value_bytes(line, 100) ?? return true
+    if k is .Claude {
+        if fleet.agent.text_at(v, "type") == "control_request" { put(end_line(k, "", "stopped"))?; return true }
+        return reply(k, "", fleet.agent.text_at(fleet.agent.at(v, "message"), "content"))?
+    }
+    let id = fleet.agent.number_at(v, "id")
+    let params = fleet.agent.at(v, "params")
+    match fleet.agent.text_at(v, "method") {
+        "thread/start" => put(answer(id, "{\"thread\":{\"id\":\"fake\"}}"))?
+        "session/new" => put(answer(id, "{\"sessionId\":\"fake\"}"))?
+        "turn/start" => { last = id.clone(); return reply(k, id, said(params, "input"))? }
+        "session/prompt" => { last = id.clone(); return reply(k, id, said(params, "prompt"))? }
+        "turn/interrupt" => { put(answer(id, "{}"))?; put(end_line(k, last, "stopped"))? }
+        "session/cancel" => put(end_line(k, last, "stopped"))?
+        _ => if !id.is_empty() { put(answer(id, "{}"))? }
+    }
+    true
+}
+
+priv fn said(params: std.json.Value, key: str) -> str {
+    let parts = fleet.agent.items(fleet.agent.at(params, key))
+    if parts.is_empty() { "" } else { fleet.agent.text_at(parts[0], "text") }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let k = kind_of(std.os.args())
+        let last = ""
+        let buf = std.bytes.Bytes.new()
+        loop {
+            let got = std.sys.Stdio.read_in(mut buf) ?? 0
+            if got == 0 { return 0 }
+            let all = std.mem.replace(mut buf, std.bytes.Bytes.new())
+            let bytes = all.view_of()
+            let from: u64 = 0
+            for n in 0..bytes.len() {
+                if bytes[n] == '\n' {
+                    let go = try { hear(k, std.text.from_utf8_slice(bytes[from..n]) ?? "", mut last)? } catch { std.sys.IoError { .. } => false }
+                    if !go { return 1 }
+                    from = n + 1
+                }
+            }
+            buf.push_bytes(bytes[from..bytes.len()])
+        }
+        0
+    }
+}

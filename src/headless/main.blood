@@ -1,0 +1,6 @@
+/// The entry point of the headless build. Only a program's own `main` may grant it the machine, so this is all it does.
+namespace fleet.headless
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } { fleet.app.headless() }
+}

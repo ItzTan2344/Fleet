@@ -58,3 +58,14 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   request would leave the reply hanging.
 - **Antigravity's edits are compared by Fleet,** since it sends the whole file before and after. Two far apart changes
   in one step also show the lines between them.
+
+## Running without a window
+
+- **The same app, drawn offscreen.** Agents do most of the work on Fleet, and they cannot look at a window. The headless
+  build uses the real `update` and `draw` with real fonts, follows a script, and saves pictures. It is a separate
+  program, so the app itself carries none of it.
+- **Stand-in agents are real programs.** They are found on the `PATH` and spoken to over pipes like the real ones, so
+  starting, stopping and crashing are tested too. They only know what they were written to say: a change in a real
+  agent's format shows up with `-Real`, not here.
+- **It keeps its own clipboard,** so a check never replaces what the user copied.
+- **Every run fails above 200 MB,** the limit in [MAP.md](../MAP.md).

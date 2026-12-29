@@ -90,6 +90,8 @@ struct State {
     width: f32 = 0.0
     /// Whether the folder picker is open.
     picking: bool = false
+    /// Stands in for the system clipboard in a headless run, which must not touch what the user copied.
+    own_clipboard: Option<str> = .None
 }
 
 /// A running agent that belongs to one chat.
@@ -220,8 +222,17 @@ fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Proc
     save_library(mut s)
 }
 
+fn copy_out(mut s: State, host: u64, text: str) -> bool needs { ui.WindowHost } {
+    if s.own_clipboard is .Some(_) { s.own_clipboard = .Some(text.clone()); return true }
+    ui.engine.host_clipboard_write(host, text)
+}
+
+fn paste_in(s: State, host: u64) -> Option<str> needs { ui.WindowHost } {
+    if s.own_clipboard is .Some(text) { .Some(text.clone()) } else { ui.engine.host_clipboard_read(host) }
+}
+
 fn to_clipboard(mut s: State, host: u64, text: str) needs { ui.WindowHost } {
-    if !ui.engine.host_clipboard_write(host, text) { s.note = "Could not copy. Another app may be using the clipboard." }
+    if !copy_out(mut s, host, text) { s.note = "Could not copy. Another app may be using the clipboard." }
 }
 
 /// Applies a key to the message being written.
@@ -230,9 +241,9 @@ fn edit_draft(mut s: State, host: u64, key: ui.KeyIn, mods: ui.Mods) needs { ui.
         .Copy => { let text = s.draft.selected(); to_clipboard(mut s, host, text) }
         .Cut => if !s.draft.sel.is_empty() {
             let text = s.draft.selected()
-            if ui.engine.host_clipboard_write(host, text) { s.draft.put("") } else { s.note = "Could not cut. Another app may be using the clipboard." }
+            if copy_out(mut s, host, text) { s.draft.put("") } else { s.note = "Could not cut. Another app may be using the clipboard." }
         }
-        .Paste => if ui.engine.host_clipboard_read(host) is .Some(text) { s.draft.paste(text) }
+        .Paste => if paste_in(s, host) is .Some(text) { s.draft.paste(text) }
         _ => { let wrap = s.wrap(); s.draft.key(key, mods, wrap) }
     }
     let wrap = s.wrap()
@@ -453,6 +464,60 @@ fn load(mut s: State) needs { std.sys.Fs } {
     if !trouble.is_empty() { s.note = trouble }
 }
 
+/// Applies one message. The window and the headless driver both go through here.
+fn update(mut s: State, mut runs: Vec<Run>, mut picker: Vec<Picker>, host: u64, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, ui.WindowHost } {
+    match move msg {
+        .AddProject => pick_folder(mut s, mut picker)
+        .NewChat(p) => { new_chat(mut s, p); cmds.focus(draft_id()) }
+        .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
+        .Agent(kind) => { choose_agent(mut s, kind); cmds.focus(draft_id()) }
+        .Model(name) => choose_model(mut s, name)
+        .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap) }
+        .Key { key, mods } => edit_draft(mut s, host, key, mods)
+        .Composing(text) => s.draft.composing = move text
+        .DraftFocus(on) => { s.draft.focused = on; if !on { s.draft.composing = "" } }
+        .Point { at, extend, word } => {
+            if word { s.draft.select_word(at) } else { s.draft.place(at, extend) }
+            s.draft.held = true
+        }
+        .PointTo(at) => s.draft.place(at, true)
+        .PointEnd => s.draft.held = false
+        .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
+        .Send => send(mut s, mut runs)
+        .Stop => stop_reply(mut s, mut runs)
+        .Toggle { at, view_h } => toggle(mut s, at, view_h)
+        .Tick => { pump(mut s, mut runs); poll_picker(mut s, mut picker) }
+        .Rest => { pump(mut s, mut runs); rest(mut s, mut runs) }
+        .Resized(w) => {
+            s.width = w
+            s.picked = .None
+            for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
+        }
+        .Wheel { dy, most } => scroll(mut s, dy, most)
+        .Pick(at, word) => s.picked = .Some(Picked { from: at, to: at, word })
+        .PickTo { to, push, most } => {
+            if s.picked is .Some(p) { s.picked = .Some(Picked { to, ..p }) }
+            if push != 0.0 { scroll(mut s, push, most) }
+        }
+        .PickEnd => if s.picked is .Some(p) { s.picked = .Some(Picked { held: false, ..p }) }
+        .Copy { from_line, from, to_line, to } => if s.chat_at(s.lib.open) is .Some(at) {
+            let text = s.chats[at].chat.excerpt(from_line, from, to_line, to)
+            to_clipboard(mut s, host, text)
+        }
+        .Save => save_replies(mut s)
+        .AskRename => if s.lib.find(s.lib.open) is .Some((p, c)) {
+            s.header = .Renaming(s.lib.projects[p].chats[c].title.clone())
+            cmds.focus(name_id())
+        }
+        .Naming(name) => s.header = .Renaming(move name)
+        .Rename => { rename(mut s); cmds.focus(draft_id()) }
+        .AskDelete => s.header = .Deleting
+        .Delete => delete_chat(mut s, mut runs)
+        .Cancel => { s.header = .Title; cmds.focus(draft_id()) }
+        .RemoveProject(p) => remove_project(mut s, mut runs, p)
+    }
+}
+
 /// Options for trying things out: `--data FOLDER` keeps everything in another folder,
 /// `--ask TEXT` sends a message in the open chat at startup.
 pub fn main() -> u8 {
@@ -483,56 +548,7 @@ pub fn main() -> u8 {
             if s.any_busy() { sh.every("save", std.time.millis(2000), .Save) }
             sh.every("rest", std.time.millis(30000), .Rest)
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
-            match move msg {
-                .AddProject => pick_folder(mut s, mut picker)
-                .NewChat(p) => { new_chat(mut s, p); cmds.focus(draft_id()) }
-                .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
-                .Agent(kind) => { choose_agent(mut s, kind); cmds.focus(draft_id()) }
-                .Model(name) => choose_model(mut s, name)
-                .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap) }
-                .Key { key, mods } => edit_draft(mut s, host, key, mods)
-                .Composing(text) => s.draft.composing = move text
-                .DraftFocus(on) => { s.draft.focused = on; if !on { s.draft.composing = "" } }
-                .Point { at, extend, word } => {
-                    if word { s.draft.select_word(at) } else { s.draft.place(at, extend) }
-                    s.draft.held = true
-                }
-                .PointTo(at) => s.draft.place(at, true)
-                .PointEnd => s.draft.held = false
-                .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
-                .Send => send(mut s, mut runs)
-                .Stop => stop_reply(mut s, mut runs)
-                .Toggle { at, view_h } => toggle(mut s, at, view_h)
-                .Tick => { pump(mut s, mut runs); poll_picker(mut s, mut picker) }
-                .Rest => { pump(mut s, mut runs); rest(mut s, mut runs) }
-                .Resized(w) => {
-                    s.width = w
-                    s.picked = .None
-                    for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
-                }
-                .Wheel { dy, most } => scroll(mut s, dy, most)
-                .Pick(at, word) => s.picked = .Some(Picked { from: at, to: at, word })
-                .PickTo { to, push, most } => {
-                    if s.picked is .Some(p) { s.picked = .Some(Picked { to, ..p }) }
-                    if push != 0.0 { scroll(mut s, push, most) }
-                }
-                .PickEnd => if s.picked is .Some(p) { s.picked = .Some(Picked { held: false, ..p }) }
-                .Copy { from_line, from, to_line, to } => if s.chat_at(s.lib.open) is .Some(at) {
-                    let text = s.chats[at].chat.excerpt(from_line, from, to_line, to)
-                    to_clipboard(mut s, host, text)
-                }
-                .Save => save_replies(mut s)
-                .AskRename => if s.lib.find(s.lib.open) is .Some((p, c)) {
-                    s.header = .Renaming(s.lib.projects[p].chats[c].title.clone())
-                    cmds.focus(name_id())
-                }
-                .Naming(name) => s.header = .Renaming(move name)
-                .Rename => { rename(mut s); cmds.focus(draft_id()) }
-                .AskDelete => s.header = .Deleting
-                .Delete => delete_chat(mut s, mut runs)
-                .Cancel => { s.header = .Title; cmds.focus(draft_id()) }
-                .RemoveProject(p) => remove_project(mut s, mut runs, p)
-            }
+            update(mut s, mut runs, mut picker, host, move msg, mut cmds)
         }) { host = r.window_handle(ui.app.MAIN) }
         // Closing mid-reply keeps what has arrived so far.
         for i in 0..s.chats.len() { if s.chats[i].busy { s.chats[i].chat.settle(); save_chat(mut s, i) } }

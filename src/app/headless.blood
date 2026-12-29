@@ -1,0 +1,285 @@
+/// Fleet without a window, for agents and checks. It runs the same `update` and `draw` as the real app against an
+/// offscreen surface, and follows a script with one command per line. `scripts/drive.ps1` lists the commands.
+namespace fleet.app
+
+/// Why a script stopped.
+struct Stuck { why: str }
+
+/// Something on screen: what a screen reader would say, and where it is.
+struct Seen {
+    role: str
+    text: str
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+/// The app itself: its state and the programs it has started.
+linear struct App {
+    /// Project folders in the script are relative to this one.
+    root: str
+    s: State
+    runs: Vec<Run>
+    picker: Vec<Picker>
+}
+
+/// The offscreen surface.
+struct Stage {
+    w: ui.Scene<Msg>
+    sh: ui.Window
+}
+
+fn App.close(move a: App) needs { std.sys.Process } {
+    let App { runs, picker, .. } = move a
+    runs.drain_with({ move run => run.child.abort() })
+    picker.drain_with({ move p => p.child.abort() })
+}
+
+/// A path on its own, or inside `folder` when it is relative.
+fn whole(folder: str, path: str) -> str {
+    if path.contains(":") { path.clone() } else { "${folder}\\${path.replace("/", "\\")}" }
+}
+
+fn stuck(why: str) -> Stuck { Stuck { why: why.clone() } }
+
+/// Draws the current state offscreen.
+fn paint(s: State, mut g: Stage) needs { ui.WindowHost } {
+    // Text is measured while drawing, so a changed layout can need more than one pass.
+    for _ in 0..3 {
+        g.w.invalidate()
+        let kind = g.w.step_host_with(s, mut g.sh, draw)
+        let _ = g.sh.present_offscreen(mut g.w, kind, false)
+    }
+}
+
+fn seen(g: Stage) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    let ids = g.w.slab.shown.id
+    for i in 0..ids.len() {
+        let e = g.w.a11y.node(ids[i]) ?? continue
+        let names = g.w.a11y.curr.name_bytes()
+        let label = std.text.from_utf8_slice(names[e.label_at.to_u64()..(e.label_at + e.label_len).to_u64()]) ?? ""
+        let value = std.text.from_utf8_slice(names[e.value_at.to_u64()..(e.value_at + e.value_len).to_u64()]) ?? ""
+        let text = if value.is_empty() { label.trim().clone() } else { "${label}: ${value}" }
+        // A button and the words on it say the same.
+        if text.is_empty() || (out.len() > 0 && out[out.len() - 1].text == text) { continue }
+        let r = g.w.slab.shown.presented[i]
+        out.push(Seen { role: "${e.role}".replace("Role.", ""), text, x: r.x, y: r.y, w: r.w, h: r.h })
+    }
+    out
+}
+
+fn screen(g: Stage) -> str {
+    let out = ""
+    for e in seen(g) { out.push("${e.role} \"${e.text}\" at ${e.x.to_i64()} ${e.y.to_i64()}, ${e.w.to_i64()} x ${e.h.to_i64()}\n") }
+    out
+}
+
+fn shot(g: Stage, path: str) needs { ui.WindowHost, std.sys.Fs } fails { Stuck } {
+    let size = g.sh.pixel_size()
+    let total = size.byte_len()
+    let raw = std.buf.filled<u8>(total, 0)
+    let got = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut raw, 0, total)
+        g.sh.read_pixels(mut dst)
+    }
+    if total == 0 || got != total { fail stuck("No picture came back") }
+    // Blue and red are swapped on the way to a PNG.
+    let pixels = Vec.with_capacity<u8>(total)
+    for i in 0..total / 4 {
+        pixels.push(raw.get(i * 4 + 2))
+        pixels.push(raw.get(i * 4 + 1))
+        pixels.push(raw.get(i * 4))
+        pixels.push(255)
+    }
+    let png = try { image.png_encode(image.Image { w: size.w, h: size.h, pixels })? } catch { e => fail stuck("Could not make a PNG: ${e}") }
+    try { std.sys.Fs.write(path, png)? } catch { e => fail stuck("Could not write ${path}: ${e}") }
+}
+
+/// Hands one input to the app, as the window would.
+fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowHost } {
+    // `Scene.input_with` written out, because its callback may not hold running programs.
+    let (steps, next) = ui.engine.InputDriver.begin_input(mut g.w, ev, 0)
+    loop {
+        match move next {
+            .Done => break
+            .Draw => { draw(a.s, mut g.w.draft); next = steps.after_draw(mut g.w) }
+            .On { msg } => {
+                let cmds = ui.dispatch_prepare(mut g.w)
+                if msg is .AddProject { a.s.note = "A headless run cannot open the folder picker. Use: project FOLDER" }
+                else { update(mut a.s, mut a.runs, mut a.picker, 0, move msg, mut cmds) }
+                ui.dispatch_enqueue(mut g.w, move cmds)
+                next = steps.after_on(mut g.w)
+            }
+        }
+    }
+    paint(a.s, mut g)
+}
+
+/// The mouse pressed here, moved to the second place and let go.
+fn press(mut a: App, mut g: Stage, x: f32, y: f32, to_x: f32, to_y: f32) needs { std.sys.Host, ui.WindowHost } {
+    feed(mut a, mut g, .Move { x, y })
+    feed(mut a, mut g, .Down { x, y })
+    if x != to_x || y != to_y { feed(mut a, mut g, .Move { x: to_x, y: to_y }) }
+    feed(mut a, mut g, .Up { x: to_x, y: to_y })
+}
+
+/// The smallest thing on screen with exactly this text, or else containing it.
+fn find(all: Vec<Seen>, text: str) -> Option<u64> {
+    let best: Option<u64> = .None
+    for exact in [true, false] {
+        for i in 0..all.len() {
+            let hit = if exact { all[i].text.trim() == text } else { all[i].text.contains(text) }
+            if hit && (if best is .Some(b) { all[i].w * all[i].h < all[b].w * all[b].h } else { true }) { best = .Some(i) }
+        }
+        if best is .Some(_) { return best }
+    }
+    best
+}
+
+fn shows(g: Stage, text: str) -> bool { find(seen(g), text) is .Some(_) }
+
+/// Reads a key such as `Enter`, `Shift+Enter` or `Ctrl+c`.
+fn key_of(name: str) -> (ui.KeyIn, ui.Mods) fails { Stuck } {
+    let parts = name.split("+")
+    let mods = ui.Mods {}
+    for m in parts[0..parts.len() - 1] {
+        match m {
+            // The app treats Ctrl as the command key on Windows.
+            "Ctrl" => mods.cmd = true
+            "Shift" => mods.shift = true
+            "Alt" => mods.opt = true
+            _ => fail stuck("Unknown key: ${name}")
+        }
+    }
+    let last = parts[parts.len() - 1].clone()
+    let key: ui.KeyIn = match last {
+        "Enter" => .Enter
+        "Escape" => .Escape
+        "Tab" => .Tab
+        "Backspace" => .Backspace
+        "Delete" => .Delete
+        "Home" => .Home
+        "End" => .End
+        "PageUp" => .PageUp
+        "PageDown" => .PageDown
+        "Left" => .Left
+        "Right" => .Right
+        "Up" => .Up
+        "Down" => .Down
+        _ => if last.len() == 1 { .Char { ch: last.byte(0).to_u32() } } else { fail stuck("Unknown key: ${name}") }
+    }
+    (key, mods)
+}
+
+fn numbers(text: str, count: u64) -> Vec<f32> fails { Stuck } {
+    let out: Vec<f32> = []
+    for part in text.split(" ") {
+        if !part.is_empty() { out.push((std.num.parse_f64(part) ?? fail stuck("Not a number: ${part}")).to_f32()) }
+    }
+    if out.len() != count { fail stuck("Expected ${count} numbers, got: ${text}") }
+    out
+}
+
+/// Lets time pass as the window's timers would. With `replies`, ends once no agent is replying.
+fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.Host, ui.WindowHost } fails { Stuck } {
+    let start = std.sys.Clock.now()
+    let saved = start
+    let rested = start
+    loop {
+        if replies && !a.s.any_busy() { return }
+        let now = std.sys.Clock.now()
+        if (now - start).to_f32() / 1000000000.0 >= seconds {
+            if replies { fail stuck("Still replying after ${seconds.to_u64()} seconds") }
+            return
+        }
+        std.sys.Clock.sleep(std.time.millis(33))
+        let cmds = ui.Cmds.new<Msg>()
+        if a.s.any_busy() {
+            update(mut a.s, mut a.runs, mut a.picker, 0, .Tick, mut cmds)
+            if now - saved > 2000000000 { saved = now; update(mut a.s, mut a.runs, mut a.picker, 0, .Save, mut cmds) }
+            paint(a.s, mut g)
+        }
+        if now - rested > 30000000000 { rested = now; update(mut a.s, mut a.runs, mut a.picker, 0, .Rest, mut cmds) }
+    }
+}
+
+/// Runs one line of a script.
+fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHost } fails { Stuck } {
+    let cut = line.find(" ") ?? line.len()
+    let rest = line[cut..line.len()].trim().clone()
+    match line[0..cut] {
+        "project" => {
+            // Agents start in other folders, so they need the whole path.
+            let path = whole(a.root, rest)
+            add_folder(mut a.s, path)
+            // Only something already drawn can take the focus.
+            paint(a.s, mut g)
+            feed(mut a, mut g, .Focus { id: draft_id() })
+        }
+        "say" => {
+            feed(mut a, mut g, .Focus { id: draft_id() })
+            feed(mut a, mut g, .Commit { text: rest })
+            feed(mut a, mut g, .Key { key: .Enter })
+        }
+        "type" => feed(mut a, mut g, .Commit { text: rest })
+        "key" => { let (key, mods) = key_of(rest)?; feed(mut a, mut g, .Key { key, mods }) }
+        "click" => {
+            let all = seen(g)
+            let e = all[find(all, rest) ?? fail stuck("Not on screen: ${rest}")].clone()
+            let x = e.x + e.w / 2.0
+            let y = e.y + e.h / 2.0
+            press(mut a, mut g, x, y, x, y)
+        }
+        "click-at" => { let n = numbers(rest, 2)?; press(mut a, mut g, n[0], n[1], n[0], n[1]) }
+        "drag" => { let n = numbers(rest, 4)?; press(mut a, mut g, n[0], n[1], n[2], n[3]) }
+        "wheel" => { let n = numbers(rest, 3)?; feed(mut a, mut g, .Wheel { x: n[0], y: n[1], dy: n[2] }) }
+        "wait" => { let most = if rest.is_empty() { 60.0f32 } else { numbers(rest, 1)?[0] }; pass(mut a, mut g, most, true)? }
+        "sleep" => { let n = numbers(rest, 1)?; pass(mut a, mut g, n[0], false)? }
+        "expect" => if !shows(g, rest) { fail stuck("Not on screen: ${rest}") }
+        "expect-not" => if shows(g, rest) { fail stuck("Still on screen: ${rest}") }
+        "expect-clipboard" => if (a.s.own_clipboard ?? "") != rest { fail stuck("The clipboard holds: ${a.s.own_clipboard ?? ""}") }
+        "fill" => {
+            let n = numbers(rest, 1)?
+            let at = a.s.chat_at(a.s.lib.open) ?? fail stuck("No chat is open")
+            for i in 0..n[0].to_u64() {
+                if i % 2 == 0 { a.s.chats[at].chat.ask("Question ${i}") }
+                else { a.s.chats[at].chat.pause(); a.s.chats[at].chat.say("## Answer ${i}\nSome **bold** text and `code`, long enough to need more than one line when the window is narrow.\n- one\n- two") }
+            }
+            paint(a.s, mut g)
+        }
+        "show" => try { std.sys.Stdio.write_out(screen(g))? } catch { e => fail stuck("Could not print: ${e}") }
+        "shot" => shot(g, whole(a.s.dir, rest))?
+        _ => fail stuck("Unknown command: ${line}")
+    }
+}
+
+/// `headless ROOT DATA SCRIPT`: finds projects in the folder ROOT, keeps everything in DATA and follows the file SCRIPT.
+/// Ends with 1 when a line fails, after printing that line and what was on screen.
+pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost } {
+    let args = std.os.args()
+    if args.len() != 3 { std.sys.Stdio.eprintln("usage: headless ROOT DATA SCRIPT"); return 2 }
+    let script = try { std.sys.Fs.read_text(args[2])? } catch { _ => { std.sys.Stdio.eprintln("Could not read ${args[2]}"); return 2 } }
+    let s = State { dir: args[1].clone(), own_clipboard: .Some("") }
+    try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => { std.sys.Stdio.eprintln("Could not create ${s.dir}: ${e}"); return 2 } }
+    load(mut s)
+    let (w, h) = (s.settings.window_width, s.settings.window_height)
+    let a = App { root: args[0].clone(), s, runs: Vec.new_linear<Run>(), picker: Vec.new_linear<Picker>() }
+    defer a.close()
+    let g = Stage { w: ui.Scene.open<Msg>(64, w, h), sh: ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: .Scale1x }) }
+    defer g.sh.close()
+    if !g.sh.is_open() { std.sys.Stdio.eprintln("Could not open an offscreen surface"); return 2 }
+    paint(a.s, mut g)
+    let lines = script.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim().clone()
+        if line.is_empty() || line.starts_with("#") { continue }
+        try { follow(mut a, mut g, line)? } catch { e => {
+            std.sys.Stdio.eprintln("${args[2]}:${i + 1}: ${line}\n${e.why}\nOn screen:\n${screen(g)}")
+            return 1
+        } }
+    }
+    for i in 0..a.s.chats.len() { if a.s.chats[i].busy { a.s.chats[i].chat.settle(); save_chat(mut a.s, i) } }
+    0
+}

@@ -1,0 +1,10 @@
+# A long chat stays light while a reply streams in for ten seconds and the user scrolls.
+project src
+fill 1000
+say stream
+sleep 3
+wheel 600 300 -3000
+sleep 1
+wheel 600 300 99999
+wait 20
+expect word299
