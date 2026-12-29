@@ -1,0 +1,14 @@
+# What a helper agent does shows below the tool that runs it. Antigravity does not tell.
+project src
+say helper please
+wait 10
+expect git log
+expect You said: helper please
+shot helpers.png
+
+project docs
+click Codex
+say helper please
+wait 10
+expect git log
+expect You said: helper please

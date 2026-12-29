@@ -52,7 +52,8 @@ priv fn began(item: std.json.Value) -> Vec<fleet.agent.Event> {
         }
         "mcpToolCall" => if fleet.agent.text_at(item, "server") == "fleet" { fleet.agent.start_chat(id, fleet.agent.at(item, "arguments")) }
             else { [.Tool { id, name: fleet.agent.text_at(item, "tool"), input: fleet.agent.text_at(item, "server") }] }
-        "collabAgentToolCall" => [.Tool { id, name: "Subagent", input: fleet.agent.text_at(item, "prompt") }]
+        // Without a prompt it only waits for helpers or lists them.
+        "collabAgentToolCall" => if fleet.agent.text_at(item, "prompt").is_empty() { [] } else { [.Tool { id, name: "Subagent", input: fleet.agent.text_at(item, "prompt") }] }
         _ => []
     }
 }

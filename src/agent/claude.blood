@@ -5,7 +5,7 @@ namespace fleet.claude
 pub fn parse(line: str) -> Vec<fleet.agent.Event> {
     // Quotes inside JSON strings are escaped, so these markers cannot appear in message text.
     if line.starts_with("{\"type\":\"stream_event\"") {
-        // A subagent's own words are not part of this conversation.
+        // A helper agent's own words are not part of this conversation.
         if line.contains("\"parent_tool_use_id\":\"") { return [] }
         if line.contains("\"content_block\":{\"type\":\"text\"") { return [.Block] }
         let mark = "\"type\":\"text_delta\",\"text\":"
@@ -13,16 +13,16 @@ pub fn parse(line: str) -> Vec<fleet.agent.Event> {
         return [.Text(std.json.get_str(line, mut at) ?? return [])]
     }
     let v = std.json.decode_value_bytes(line, 100) ?? return []
+    // The tool that runs the helper agent this line is about.
+    let by = fleet.agent.text_at(v, "parent_tool_use_id")
     match fleet.agent.text_at(v, "type") {
         "system" => if fleet.agent.text_at(v, "subtype") == "init" { [.Started("")] } else { [] }
         "result" => [result(v)]
-        "assistant" => if from_subagent(v) { fleet.agent.starts(tools(v)) } else { tools(v) }
-        "user" => if from_subagent(v) { [] } else { tool_results(v) }
+        "assistant" => if by.is_empty() { tools(v) } else { fleet.agent.helped(tools(v), by) }
+        "user" => tool_results(v)
         _ => []
     }
 }
-
-priv fn from_subagent(v: std.json.Value) -> bool { !fleet.agent.text_at(v, "parent_tool_use_id").is_empty() }
 
 priv fn result(v: std.json.Value) -> fleet.agent.Event {
     if !fleet.agent.is_true(v, "is_error") { return .Done }

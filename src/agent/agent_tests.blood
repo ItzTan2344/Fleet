@@ -76,6 +76,47 @@ test "Antigravity: only the lines an edit changed are shown, and a failed comman
     assert fleet.antigravity.parse(run) == [.ToolDone { id: "c", failed: true, output: "no", added: 0, removed: 0 }]
 }
 
+test "Codex: a helper's steps belong to the tool that runs it" {
+    let l = link(.Codex, "t")
+    let _ = l.hello()
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##)
+    let _ = l.send("hi")
+    assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"subAgentActivity","id":"h","kind":"started","agentThreadId":"t2","agentPath":"/root/look_around"}}}"##).events.contains(.Tool { id: "h", name: "Subagent", input: "look_around" })
+    assert l.read(r##"{"method":"item/started","params":{"threadId":"t2","item":{"type":"commandExecution","id":"c","command":"dir","commandActions":[]}}}"##).events
+        == [.HelperTool { by: "h", id: "c", name: "Run", input: "dir" }]
+    assert l.read(r##"{"method":"item/agentMessage/delta","params":{"threadId":"t2","delta":"I looked"}}"##).events == []
+    assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"subAgentActivity","id":"subagent-completed-h","kind":"completed","agentThreadId":"t2","agentPath":"/root/look_around"}}}"##).events
+        == [.ToolDone { id: "h", failed: false, output: "", added: 0, removed: 0 }]
+}
+
+fn update(what: str) -> str { "{\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{${what}}}}" }
+
+test "work that goes on after a reply is a reply of its own" {
+    let l = link(.Antigravity, "s")
+    let _ = l.hello()
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{}}"##)
+    let _ = l.read(r##"{"id":3,"result":{}}"##)
+    let _ = l.send("hi")
+    let _ = l.read(r##"{"id":4,"result":{"stopReason":"end_turn"}}"##)
+    assert l.confirms()
+    let used = update(r##""sessionUpdate":"usage_update","used":1,"size":2"##)
+    // Not yet: the tool only ended, and nothing was said.
+    assert l.read(update(r##""sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed""##)).events.contains(.Resumed) == false
+    assert l.read(used).events == []
+    assert l.read(update(r##""sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done now"}"##)).events.contains(.Resumed)
+    assert !l.confirms()
+    assert l.read(used).events == [.Done]
+    assert l.confirms()
+    let c = link(.Claude, "")
+    let _ = c.hello()
+    let _ = c.send("hi")
+    assert c.read(r##"{"type":"result","is_error":false}"##).events == [.Done]
+    assert c.read(r##"{"type":"stream_event","event":{"content_block":{"type":"text","text":""},"type":"content_block_start"}}"##).events[0] is .Resumed
+    assert c.read(r##"{"type":"result","is_error":false}"##).events == [.Done]
+}
+
 test "a request from an agent is always answered, whatever its ID looks like" {
     let l = link(.Antigravity, "s")
     assert l.read(r##"{"jsonrpc":"2.0","id":"q-1","method":"session/request_permission","params":{"sessionId":"s"}}"##).reply.contains("\"id\":\"q-1\",\"error\"")

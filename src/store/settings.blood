@@ -37,6 +37,7 @@ pub struct Theme {
     pub text: str = "#f5f5f5"
     pub muted: str = "#a3a3a3"
     pub primary: str = "#3f6ae8"
+    pub link: str = "#7aa2ff"
     pub hover: str = "#1a1a1a"
     pub selected: str = "#262626"
     pub input: str = "#141414"

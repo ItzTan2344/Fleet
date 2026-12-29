@@ -12,6 +12,8 @@ enum Task {
     Copy(str)
     /// Removes a deleted chat's copy.
     Drop { project: str, copy: str, branch: str }
+    /// Shows what a link leads to.
+    Link
 }
 
 /// A program still running for `task`.
@@ -83,6 +85,44 @@ fn paste_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
 
 fn attach(mut s: State, path: str) { if !s.draft.files.contains(path) { s.draft.files.push(path.clone()) } }
 
+/// What a link in a reply leads to: a web address, or the whole path of a file on this computer. `.None` for
+/// anything else, such as a program's own address or a file on another computer.
+fn link_place(target: str, folder: str) -> Option<str> {
+    for i in 0..target.len() { if target.byte(i) < ' ' || target.byte(i) == '"' { return .None } }
+    if target.starts_with("https://") || target.starts_with("http://") { return if target.contains(" ") { .None } else { .Some(target.clone()) } }
+    let path = if target.starts_with("file:///") { target[8..target.len()].clone() } else { target.clone() }
+    let plain = ""
+    std.url.decode_component(path.replace("+", "%2B"), mut plain) catch { std.Malformed { .. } => plain = path.clone() }
+    // Agents add the line they mean, as `#L12` or `:12`.
+    path = plain[0..plain.find("#L") ?? plain.len()].clone().replace("/", "\\")
+    loop {
+        let colon = path.rfind(":") ?? break
+        let line = std.num.parse_u64(path[colon + 1..path.len()]) ?? break
+        let _ = line
+        path = path[0..colon].clone()
+    }
+    let whole = path.len() > 3 && path.byte(1) == ':' && path.byte(2) == '\\'
+    if path.is_empty() || path.starts_with("\\") || path[if whole { 2 } else { 0 }..path.len()].contains(":") { return .None }
+    for i in 0..path.len() { if path.byte(i) < ' ' || path.byte(i) == '"' { return .None } }
+    .Some(if whole { path } else { "${folder}\\${path}".replace("\\.\\", "\\") })
+}
+
+/// Opens a web page in the browser, or shows a file in its folder. An agent wrote the link, so the file itself is
+/// never opened: it could be a program.
+fn open_link(mut s: State, mut jobs: Vec<Job>, target: str) needs { std.sys.Process, std.sys.Fs } {
+    let (p, c) = s.lib.find(s.lib.open) ?? return
+    let place = link_place(target, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])) ?? { s.note = "Fleet does not open links like ${target}"; return }
+    let web = place.starts_with("http")
+    if !web && !(std.sys.Fs.exists(place) ?? false) { s.note = "Not found: ${place}"; return }
+    let cmd = std.sys.command(if web { "rundll32" } else { "explorer" })
+    // Explorer needs the path as an argument of its own, or it does not understand the quotes around spaces.
+    // shortcut: a path with a comma but no space gets no quotes, and Explorer opens another folder. Call Windows'
+    // SHOpenFolderAndSelectItems when that matters.
+    std.sys.arg(mut cmd, if web { "url.dll,FileProtocolHandler" } else { "/select," })
+    std.sys.arg(mut cmd, place)
+    if start_job(mut s, mut jobs, .Link, cmd) { s.note = "" }
+}
+
 /// Acts on every program that has ended.
 fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } {
     let i: u64 = 0
@@ -103,6 +143,8 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
                 s.note = if ok { "" } else { "Could not attach: ${said}" }
                 if ok { for path in said.lines() { if !path.is_empty() { attach(mut s, path) } } }
             }
+            // Explorer reports a failure even when it worked.
+            .Link => ()
             .Copy(id) => copy_made(mut s, mut runs, id, if ok { "" } else { "Could not copy the project: ${said}" })
             .Drop { project, copy, branch } => {
                 // Git refuses to remove a copy with uncommitted work, and to delete a branch with commits found nowhere else.

@@ -2,8 +2,14 @@ Package {
     name: "fleet"
     version: "0.1.0"
     entry: "fleet.app.main"
-    // Only to ask Windows where Fleet itself is installed.
-    ffi: Ffi {}
+    // To ask Windows where Fleet itself is installed, and for files dropped on the window.
+    ffi: Ffi {
+        symbols: [
+            "ui_win_hwnd_for_host", "DragAcceptFiles", "DragQueryFileW", "DragFinish", "SetWindowSubclass", "DefSubclassProc"
+            "SetPropW", "RemovePropW", "PostMessageW", "fleet_window_message"
+        ]
+        windows: Link { libs: ["shell32", "comctl32", "user32"] }
+    }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.doc", source: .Blood }

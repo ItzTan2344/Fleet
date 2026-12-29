@@ -109,6 +109,7 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
                 let cmds = ui.dispatch_prepare(mut g.w)
                 if msg is .AddProject { a.s.note = "A headless run cannot open the folder picker. Use: project FOLDER" }
                 else if msg is .Attach { a.s.note = "A headless run cannot open the file picker. Use: attach FILE" }
+                else if msg is .OpenLink(target) { a.s.note = "A headless run does not open links: ${target}" }
                 else { update(mut a.s, mut a.runs, mut a.jobs, 0, move msg, mut cmds) }
                 ui.dispatch_enqueue(mut g.w, move cmds)
                 next = steps.after_on(mut g.w)
@@ -188,6 +189,7 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
     let start = std.sys.Clock.now()
     let saved = start
     let rested = start
+    let asked = start
     loop {
         if replies && !a.s.any_busy() && a.s.jobs == 0 { return }
         let now = std.sys.Clock.now()
@@ -197,9 +199,10 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
         }
         std.sys.Clock.sleep(std.time.millis(33))
         let cmds = ui.Cmds.new<Msg>()
-        if a.s.any_busy() || a.s.jobs > 0 {
+        if a.s.any_busy() || a.s.jobs > 0 || (a.s.agents > 0 && now - asked > 1000000000) {
+            asked = now
             update(mut a.s, mut a.runs, mut a.jobs, 0, .Tick, mut cmds)
-            if now - saved > 2000000000 { saved = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Save, mut cmds) }
+            if now - saved > 2000000000 && (a.s.any_busy() || a.s.any_unsaved()) { saved = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Save, mut cmds) }
             paint(a.s, mut g)
         }
         if now - rested > 30000000000 { rested = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Rest, mut cmds) }
@@ -236,6 +239,7 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             } catch { _ => fail stuck("Could not make a git project in ${path}") }
         }
         "attach" => { attach(mut a.s, whole(a.root, rest)); paint(a.s, mut g) }
+        "drop" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .Dropped([whole(a.root, rest)]), mut cmds); paint(a.s, mut g) }
         "type" => feed(mut a, mut g, .Commit { text: rest })
         "key" => { let (key, mods) = key_of(rest)?; feed(mut a, mut g, .Key { key, mods }) }
         "click" => {
@@ -299,6 +303,6 @@ pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
             return 1
         } }
     }
-    for i in 0..a.s.chats.len() { if a.s.chats[i].busy { a.s.chats[i].chat.settle(); save_chat(mut a.s, i) } }
+    for i in 0..a.s.chats.len() { if a.s.chats[i].is_working() || a.s.chats[i].unsaved { a.s.chats[i].chat.settle(); save_chat(mut a.s, i) } }
     0
 }

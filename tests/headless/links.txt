@@ -1,0 +1,12 @@
+# A link shows only its label, and a click goes to where it leads.
+project src
+say look at [the map](<MAP.md>) and [a page](https://example.com)
+wait 10
+expect the map
+shot links.png
+click the map
+expect does not open links: MAP.md
+
+# Files dropped on the window are attached.
+drop MAP.md
+expect MAP.md  ×
