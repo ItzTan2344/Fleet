@@ -47,9 +47,9 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
 
 ## 4. Agents working together
 
-- [ ] **Hand a task to another agent and get the result back** (L). Used in 24 chats. Fleet's `start_chat` starts one, but its
+- [x] **Hand a task to another agent and get the result back** (L). Used in 24 chats. Fleet's `start_chat` starts one, but its
       reply never returns to the agent that asked.
-- [ ] **Let an agent read another chat** (M). Used in 23 chats. You also attached a chat to a message 18 times.
+- [x] **Let an agent read another chat** (M). Used in 23 chats. You also attached a chat to a message 18 times.
 
 ## 5. Decide first
 

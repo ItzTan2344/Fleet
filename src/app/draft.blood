@@ -17,6 +17,8 @@ struct Draft {
     held: bool = false
     /// Paths of the files to send along.
     files: Vec<str> = []
+    /// IDs of chats to attach to the message.
+    chats: Vec<str> = []
 }
 
 fn Draft.new(text: str) -> Draft {

@@ -7,7 +7,7 @@ pub const HELLO: str = "{\"clientInfo\":{\"name\":\"fleet\",\"title\":\"Fleet\",
 /// Codex adds the server for Fleet's tools to the ones in the user's own settings.
 pub fn session(l: fleet.agent.Link) -> str {
     let which = if l.session.is_empty() { "" } else { ",\"excludeTurns\":true,\"threadId\":${fleet.agent.quote(l.session)}" }
-    let offer = if l.tools.is_empty() { "" } else { ",\"config\":{\"mcp_servers\":{\"fleet\":${fleet.tools.server(l.tools)}}}" }
+    let offer = if l.tools.is_empty() { "" } else { ",\"config\":{\"mcp_servers\":{\"fleet\":${fleet.tools.server(l.tools, l.tools_dir, l.chat_id, l.allow_delegate)}}}" }
     "{\"cwd\":${fleet.agent.quote(l.folder)},\"model\":${fleet.agent.quote(l.model)},\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\"${which}${offer}}"
 }
 
@@ -70,7 +70,7 @@ priv fn began(item: std.json.Value) -> Vec<fleet.agent.Event> {
             let first = if files.is_empty() { "" } else { fleet.agent.text_at(files[0], "path") }
             [.Tool { id, name: "Edit", input: if files.len() > 1 { "${first} and ${files.len() - 1} more" } else { first } }]
         }
-        "mcpToolCall" => if fleet.agent.text_at(item, "server") == "fleet" { fleet.agent.start_chat(id, fleet.agent.at(item, "arguments")) }
+        "mcpToolCall" => if fleet.agent.text_at(item, "server") == "fleet" { fleet.agent.fleet_tool(id, fleet.agent.text_at(item, "tool"), fleet.agent.at(item, "arguments")) }
             else { [.Tool { id, name: fleet.agent.text_at(item, "tool"), input: fleet.agent.text_at(item, "server") }] }
         // Without a prompt it only waits for helpers or lists them.
         "collabAgentToolCall" => if fleet.agent.text_at(item, "prompt").is_empty() { [] } else { [.Tool { id, name: "Subagent", input: fleet.agent.text_at(item, "prompt") }] }

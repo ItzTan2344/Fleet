@@ -102,8 +102,14 @@ pub struct Link {
     /// The chat's ID for Claude, otherwise the agent's own ID, empty until it has given one.
     pub session: str = ""
     pub resume: bool = false
-    /// The program to start as `fleet.tools`, so the agent can start other chats. Empty when it may not.
+    /// The program to start as `fleet.tools`, so the agent can use Fleet's tools. Empty offers none.
     pub tools: str = ""
+    /// Fleet's data directory passed to `fleet.tools`.
+    pub tools_dir: str = ""
+    /// This chat's ID passed to `fleet.tools`.
+    pub chat_id: str = ""
+    /// Whether this chat may delegate or start other chats.
+    pub allow_delegate: bool = true
     /// Whether the session takes messages.
     pub ready: bool = false
     /// The message to send once the agent can take it.
@@ -143,7 +149,7 @@ pub fn Link.new(kind: Kind, folder: str, model: str, session: str, resume: bool)
 
 pub fn start(l: Link) -> std.sys.PipeChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     match l.kind {
-        .Claude => fleet.claude.start(l.folder, l.session, l.resume, l.model, l.effort, l.tools)?
+        .Claude => fleet.claude.start(l)?
         .Codex => fleet.codex.start()?
         .Antigravity => fleet.antigravity.start(l.folder)?
     }
@@ -385,7 +391,7 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
             let hi = "{\"method\":\"initialized\"}\n"
             hi.push(l.request(if l.resume { "thread/resume" } else { "thread/start" }, fleet.codex.session(l)))
             hi
-        } else { l.request(if l.resume { "session/resume" } else { "session/new" }, fleet.antigravity.session(l.folder, l.session, l.tools)) } }
+        } else { l.request(if l.resume { "session/resume" } else { "session/new" }, fleet.antigravity.session(l)) } }
         2 => {
             if !l.resume { l.session = if codex { text_at(at(result, "thread"), "id") } else { text_at(result, "sessionId") } }
             if l.session.is_empty() { return Heard { events: [.Failed("${l.kind.name()} did not open a session")] } }
@@ -405,6 +411,19 @@ priv fn Link.begin(mut l: Link) -> Heard {
 priv fn Link.request(mut l: Link, method: str, params: str) -> str {
     l.asked += 1
     "{\"jsonrpc\":\"2.0\",\"id\":${l.asked},\"method\":\"${method}\",\"params\":${params}}\n"
+}
+
+/// What an agent asked for with one of Fleet's own MCP tools.
+pub fn fleet_tool(id: str, tool: str, args: std.json.Value) -> Vec<Event> {
+    match tool {
+        "start_chat" => start_chat(id, args)
+        "delegate_task" => [.Tool { id: id.clone(), name: "Delegate task", input: text_at(args, "task") }]
+        "task_status" => [.Tool { id: id.clone(), name: "Task status", input: text_at(args, "task_id") }]
+        "task_cancel" => [.Tool { id: id.clone(), name: "Cancel task", input: text_at(args, "task_id") }]
+        "list_chats" => [.Tool { id: id.clone(), name: "List chats", input: text_at(args, "query") }]
+        "read_chat" => [.Tool { id: id.clone(), name: "Read chat", input: text_at(args, "chat_id") }]
+        _ => [.Tool { id: id.clone(), name: tool.clone(), input: "" }]
+    }
 }
 
 /// What an agent asked for with the `start_chat` tool: a line to show, and the request itself.
