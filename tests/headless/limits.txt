@@ -1,0 +1,37 @@
+# Long chats and limits: compaction notice, context fullness meter, and per-agent usage panel.
+project src
+say compact
+wait
+expect Shortened memory of the chat (42k → 15k)
+expect 15k / 1M · 2%
+expect Usage · 38% left
+
+# /usage opens the usage panel and refreshes Antigravity usage.
+say /usage
+wait
+expect 38% left
+expect 41% left
+expect 85% left
+
+# Codex also reports compaction, context fullness and usage.
+click +
+click opus · medium ▾
+click Codex
+click gpt-6.2-sol
+say compact
+wait
+expect Shortened memory of the chat
+expect 15k / 258k · 6%
+expect 76% left
+expect 96% left
+
+# Antigravity detects shortened memory from a sharp drop in usage_update.
+click +
+click opus · medium ▾
+click Antigravity
+click gemini-4-neon
+say compact
+wait
+expect Shortened memory of the chat (42k → 15k)
+expect 15k / 1M · 2%
+shot limits.png

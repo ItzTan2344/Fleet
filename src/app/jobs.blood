@@ -14,6 +14,8 @@ enum Task {
     Drop { project: str, copy: str, branch: str }
     /// Shows what a link leads to.
     Link
+    /// Reads an agent's account usage from its own CLI.
+    Usage(fleet.agent.Kind)
 }
 
 /// A program still running for `task`.
@@ -70,6 +72,15 @@ fn pick_folder(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
 }
 
 fn is_attaching(jobs: Vec<Job>) -> bool { jobs.find_index({ j => j.task is .Attach(_) }) is .Some(_) }
+
+fn refresh_antigravity_usage(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
+    if jobs.find_index({ j => j.task is .Usage(.Antigravity) }) is .Some(_) { return }
+    let cmd = std.sys.command("agy")
+    cmd.stderr = .MergeStdout
+    cmd.timeout_ns = 10000000000
+    for a in ["usage", "--json"] { std.sys.arg(mut cmd, a) }
+    let _ = start_job(mut s, mut jobs, .Usage(.Antigravity), cmd)
+}
 
 fn pick_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
     if is_attaching(jobs) { return }
@@ -145,6 +156,16 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
             }
             // Explorer reports a failure even when it worked.
             .Link => ()
+            .Usage(kind) => {
+                let limits = if ok { fleet.antigravity.parse_usage(said) } else { [] }
+                let first_line = if said.is_empty() { "" } else { said.lines()[0].trim().clone() }
+                let note = if !limits.is_empty() { "" }
+                    else if !first_line.is_empty() { fleet.store.short(first_line, 80) }
+                    else if ok { "No usage reported" }
+                    else { "Could not read usage" }
+                s.lib.set_usage(kind, limits, note)
+                save_library(mut s)
+            }
             .Copy(id) => copy_made(mut s, mut runs, id, if ok { "" } else { "Could not copy the project: ${said}" })
             .Drop { project, copy, branch } => {
                 // Git refuses to remove a copy with uncommitted work, and to delete a branch with commits found nowhere else.

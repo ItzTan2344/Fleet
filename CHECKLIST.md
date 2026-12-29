@@ -40,9 +40,9 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
 
 ## 3. Long chats and limits
 
-- [ ] **Say when an agent shortened its memory of the chat** (S). 28 times in 21 chats, and 21 of those in December.
-- [ ] **How full that memory is** (M). Shown in T3's chat details. It explains the item above before it happens.
-- [ ] **Usage left per agent** (M). `/usage` was typed 5 times. First find out what each agent reports itself, because
+- [x] **Say when an agent shortened its memory of the chat** (S). 28 times in 21 chats, and 21 of those in December.
+- [x] **How full that memory is** (M). Shown in T3's chat details. It explains the item above before it happens.
+- [x] **Usage left per agent** (M). `/usage` was typed 5 times. First find out what each agent reports itself, because
       Fleet never reads a login.
 
 ## 4. Agents working together

@@ -221,3 +221,15 @@ test "tables align columns, wrap long cells, and stream identically char by char
     you.ask("| a | b |\n|---|---|\n| 1 | 2 |", [])
     for l in you.lines { assert l.look is .You }
 }
+
+test "notices appear on their own lines, and token counts format compactly" {
+    let c = fleet.chat.Chat.new([], 60)
+    c.ask("hi", [])
+    c.notice("Shortened memory of the chat (42k → 15k)")
+    c.say("Continuing.")
+    assert c.lines.find_index({ l => l.look is .Notice && l.text.contains("42k → 15k") }) is .Some(_)
+    assert fleet.chat.format_tokens(500) == "500"
+    assert fleet.chat.format_tokens(41912) == "42k"
+    assert fleet.chat.format_tokens(1000000) == "1M"
+    assert fleet.chat.format_tokens(1250000) == "1.2M"
+}

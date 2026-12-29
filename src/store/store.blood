@@ -24,6 +24,17 @@ pub struct ChatInfo {
     pub by: str = ""
     /// Whether a reply ended while another chat was on screen.
     pub unseen: bool = false
+    /// Last reported tokens in the agent's memory of this chat, and its limit (0 when unknown).
+    pub context_used: u64 = 0
+    pub context_window: u64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AgentUsage {
+    pub agent: fleet.agent.Kind
+    pub limits: Vec<fleet.agent.Limit> = []
+    /// Short status when no limits could be read, such as an agent asking to sign in.
+    pub note: str = ""
 }
 
 @derive(Eq, Show, std.Json)
@@ -40,6 +51,21 @@ pub struct Library {
     pub projects: Vec<Project> = []
     /// ID of the chat on screen.
     pub open: str = ""
+    /// Last reported usage limits per agent.
+    pub usage: Vec<AgentUsage> = []
+}
+
+pub fn Library.usage_of(lib: Library, agent: fleet.agent.Kind) -> Option<AgentUsage> {
+    for u in lib.usage { if u.agent == agent { return .Some(u.clone()) } }
+    .None
+}
+
+pub fn Library.set_usage(mut lib: Library, agent: fleet.agent.Kind, limits: Vec<fleet.agent.Limit>, note: str) {
+    let next = AgentUsage { agent, limits: limits.clone(), note: note.clone() }
+    for i in 0..lib.usage.len() {
+        if lib.usage[i].agent == agent { lib.usage[i] = next; return }
+    }
+    lib.usage.push(next)
 }
 
 /// The folder's own name, for display.

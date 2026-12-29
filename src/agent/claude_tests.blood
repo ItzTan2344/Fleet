@@ -46,3 +46,16 @@ test "a request to start a chat is seen, also from a subagent" {
     assert fleet.claude.parse(line) == [.Tool { id: "t5", name: "Start chat", input: "hi there" }, start.clone()]
     assert fleet.claude.parse(line.replace("null}", "\"t1\"}")) == [.HelperTool { by: "t1", id: "t5", name: "Start chat", input: "hi there" }, start]
 }
+
+test "reads compaction, context fullness and rate limits" {
+    assert fleet.claude.parse(r##"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":41912,"post_tokens":15412}}"##)
+        == [.Compacted { before: 41912, after: 15412 }, .Context { used: 15412, window: 0 }]
+    assert fleet.claude.parse(r##"{"type":"assistant","message":{"content":[],"usage":{"input_tokens":2,"cache_creation_input_tokens":41874,"cache_read_input_tokens":0,"output_tokens":35}},"parent_tool_use_id":null}"##)
+        == [.Context { used: 41911, window: 0 }]
+    // A helper agent's token use is not this chat's context.
+    assert fleet.claude.parse(r##"{"type":"assistant","message":{"content":[],"usage":{"input_tokens":500,"output_tokens":10}},"parent_tool_use_id":"h1"}"##) == []
+    assert fleet.claude.parse(r##"{"type":"result","is_error":false,"modelUsage":{"claude-haiku-5-5":{"contextWindow":1000000}}}"##)
+        == [.Context { used: 0, window: 1000000 }, .Done]
+    assert fleet.claude.parse(r##"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.62,"resetsAt":1798552800,"status":"allowed"},"seven_day":{"utilization":0.59,"resetsAt":1798812000,"status":"allowed"}}}}"##)
+        == [.Usage([fleet.agent.Limit { label: "5h", used_pct: 62, resets_at: 1798552800 }, fleet.agent.Limit { label: "7d", used_pct: 59, resets_at: 1798812000 }])]
+}

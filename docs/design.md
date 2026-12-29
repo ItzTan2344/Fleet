@@ -80,6 +80,13 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   request would leave the reply hanging.
 - **Antigravity's edits are compared by Fleet,** since it sends the whole file before and after. Two far apart changes
   in one step also show the lines between them.
+- **Shortened memory, fullness, and usage come from the agents themselves.** Claude sends `compact_boundary`,
+  per-turn token usage, `modelUsage.*.contextWindow` and `rate_limit_event`; Codex sends `contextCompaction`,
+  `thread/tokenUsage/updated`, `account/rateLimits/updated` and answers `account/rateLimits/read`; Antigravity sends
+  `usage_update` (where a sharp drop in used tokens also marks a shortened chat) and reports account quota through
+  `agy usage --json`. Fleet never reads a login. Fullness sits in the message box toolbar, shortened memory sits as a
+  notice inside the conversation, and per-agent usage lives in a collapsible footer in the sidebar (also opened by
+  `/usage`).
 
 ## Bigger tools
 

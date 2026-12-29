@@ -2,7 +2,7 @@
 namespace fleet.chat
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Who { You, Agent, Tool }
+pub enum Who { You, Agent, Tool, Notice }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Progress { Running, Done, Failed }
@@ -28,7 +28,7 @@ pub struct Message {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Look { Blank, You, Agent, Heading, Code, TableHead, TableRule, Table, Tool, Detail, Added, Removed }
+pub enum Look { Blank, You, Agent, Heading, Code, TableHead, TableRule, Table, Tool, Detail, Added, Removed, Notice }
 
 @derive(Copy, Eq, Show)
 pub enum Ink { Plain, Bold, Italic, BoldItalic, Code, Link, Muted }
@@ -104,6 +104,10 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
     c.table = []
     c.table_at = c.lines.len()
     c.fenced = false
+    if m.who is .Notice {
+        c.put(i, .Notice, m.text, [], c.wrap, 0, 0)
+        return
+    }
     if !(m.who is .Tool) {
         if !m.text.is_empty() { c.flow(i, m.text) }
         for f in m.files { c.put(i, .You, "Attached: ${fleet.store.name_of(f)}", [], c.wrap, 0, 0) }
@@ -646,6 +650,19 @@ priv fn Chat.add(mut c: Chat, move m: Message) {
 
 /// Adds a message from the user.
 pub fn Chat.ask(mut c: Chat, text: str, files: Vec<str>) { c.add(Message { who: .You, text: text.clone(), files: files.clone() }) }
+
+/// Adds a short notice inside the conversation, such as when the agent shortened its memory.
+pub fn Chat.notice(mut c: Chat, text: str) { c.add(Message { who: .Notice, text: text.clone() }) }
+
+/// Formats a token count compactly, such as `42k` or `1M`.
+pub fn format_tokens(n: u64) -> str {
+    if n >= 1000000 {
+        let tenths = (n % 1000000) / 100000
+        return if tenths > 0 { "${n / 1000000}.${tenths}M" } else { "${n / 1000000}M" }
+    }
+    if n >= 1000 { return "${(n + 500) / 1000}k" }
+    "${n}"
+}
 
 /// Appends streamed reply text, starting a new reply unless one is in progress.
 pub fn Chat.say(mut c: Chat, text: str) {

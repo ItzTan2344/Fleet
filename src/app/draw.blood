@@ -138,6 +138,74 @@ fn item_in(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, sele
     }
 }
 
+/// Time remaining until a usage window resets, or empty when unknown or passed.
+fn reset_text(resets_at: u64, now_sec: u64) -> str {
+    if resets_at == 0 || now_sec == 0 || resets_at <= now_sec { return "" }
+    let left = resets_at - now_sec
+    if left >= 86400 { return " · ${(left + 43200) / 86400}d" }
+    if left >= 3600 { return " · ${(left + 1800) / 3600}h" }
+    " · ${std.num.max<u64>((left + 30) / 60, 1)}m"
+}
+
+/// T3-style collapsible usage panel at the bottom of the sidebar, showing what each agent reported.
+fn usage_footer(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let line = v.style(ui.Style { bg: .Some(color(t.input_border)) })
+    let panel = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius, pad: ui.Insets.all(8.0) })
+    let head = ink(mut v, t.text, t.small_font_size, true)
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    let low = ink(mut v, t.removed, t.small_font_size, false)
+    let track = v.style(ui.Style { bg: .Some(color(t.input_border)), radius: 2.0 })
+    let ok_bar = v.style(ui.Style { bg: .Some(color(t.primary)), radius: 2.0 })
+    let low_bar = v.style(ui.Style { bg: .Some(color(t.removed)), radius: 2.0 })
+    let bar_w = std.num.max<f32>(t.sidebar_width - 34.0, 40.0)
+    if s.usage_open {
+        v.col("usage_panel", ui.Box { gap: 6.0, style: panel }) { mut v =>
+            v.row("usage_head", ui.Box { align: .Center }) { mut v =>
+                v.text("title", "Usage", head)
+                v.space()
+                item(mut v, "refresh", "Refresh", t, false, .Hug, 6.0, .RefreshUsage)
+                item(mut v, "close", "×", t, false, .Hug, 6.0, .Usage(false))
+            }
+            for k in fleet.agent.KINDS {
+                v.col(k.name(), ui.Box { gap: 3.0 }) { mut v =>
+                    v.text("agent", k.name(), head)
+                    if s.lib.usage_of(k) is .Some(u) && !u.limits.is_empty() {
+                        for i in 0..u.limits.len() {
+                            let lim = u.limits[i]
+                            let left = 100 - std.num.min<u64>(lim.used_pct, 100)
+                            let warn = left <= 15
+                            v.row_at("lim", i, ui.Box { align: .Center }) { mut v =>
+                                v.text("l", lim.label, muted)
+                                v.space()
+                                v.text("p", "${left}% left${reset_text(lim.resets_at, s.now_sec)}", if warn { low } else { muted })
+                            }
+                            v.stack("bar${i}", ui.Box { w: .Fixed(bar_w), h: .Fixed(4.0) }) { mut v =>
+                                v.rect("bg", ui.Box { w: .Fixed(bar_w), h: .Fixed(4.0), style: track })
+                                v.rect("fg", ui.Box { w: .Fixed(bar_w * left.to_f32() / 100.0), h: .Fixed(4.0), style: if warn { low_bar } else { ok_bar } })
+                            }
+                        }
+                    } else if s.lib.usage_of(k) is .Some(u) && !u.note.is_empty() {
+                        v.text("note", u.note, muted)
+                    } else {
+                        v.text("none", "No data yet", muted)
+                    }
+                }
+            }
+        }
+    }
+    v.rect("usage_rule", ui.Box { h: .Fixed(1.0), style: line })
+    let summary = "Usage"
+    if !s.usage_open && s.lib.find(s.lib.open) is .Some((p, c)) {
+        if s.lib.usage_of(s.lib.projects[p].chats[c].agent) is .Some(u) && !u.limits.is_empty() {
+            let left = 100 - std.num.min<u64>(u.limits[0].used_pct, 100)
+            summary = "Usage · ${left}% left"
+        }
+    }
+    let arrow = if s.usage_open { " ▾" } else { " ▴" }
+    item(mut v, "usage", "${summary}${arrow}", t, s.usage_open, .Fill, t.padding, .Usage(!s.usage_open))
+}
+
 fn sidebar(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let bg = v.style(ui.Style { bg: .Some(color(t.sidebar)), pad: ui.Insets.all(8.0), clip_children: true })
@@ -166,6 +234,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
                 }
             }
         }
+        usage_footer(s, mut v)
     }
 }
 
@@ -182,6 +251,7 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
         .TableRule => (t.muted.clone(), small)
         .Table => (t.text.clone(), small)
         .Heading => (t.text.clone(), ui.Font.sized(t.font_size * 1.15, ui.FACE_SEMIBOLD))
+        .Notice => (t.muted.clone(), ui.Font.sized(t.small_font_size, ui.FACE_REGULAR))
         _ => (t.text.clone(), regular)
     }
     let ink = color(hex)
@@ -239,6 +309,8 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     let block = v.style(ui.Style { bg: .Some(color(t.input)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let table_head = v.style(ui.Style { bg: .Some(color(t.selected)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let muted = ink(mut v, t.muted, t.font_size, false)
+    let notice_ink = ink(mut v, t.muted, t.small_font_size, false)
+    let notice_rule = v.style(ui.Style { bg: .Some(color(t.input_border)) })
     let failed = ink(mut v, t.removed, t.font_size, false)
     let plus = mono(mut v, t.added, t)
     let minus = mono(mut v, t.removed, t)
@@ -272,6 +344,11 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
                         v.text("t", fleet.store.short(line.text, fits), if m.progress is .Failed { failed } else { muted })
                         if m.added > 0 { v.text("added", "+${m.added}", plus) }
                         if m.removed > 0 { v.text("removed", "-${m.removed}", minus) }
+                    }
+                    .Notice => {
+                        v.rect("left", ui.Box { h: .Fixed(1.0), style: notice_rule })
+                        v.text("notice", line.text, notice_ink)
+                        v.rect("right", ui.Box { h: .Fixed(1.0), style: notice_rule })
                     }
                     _ => {
                         let pieces = pieces_of(mut v, line, t)
@@ -507,6 +584,28 @@ fn picker(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     v.on_input { move e => if e.kind is .Down { .. } { .Send(.Picker(false)) } else { .Pass } }
 }
 
+/// How full the agent's memory of this chat is, shown in the composer toolbar.
+fn context_meter(info: fleet.store.ChatInfo, t: fleet.store.Theme, mut v: ui.View<Msg>) {
+    if info.context_used == 0 { return }
+    let has_win = info.context_window > 0
+    let pct: u64 = if has_win { std.num.min<u64>((info.context_used * 100 + info.context_window / 2) / info.context_window, 100) } else { 0 }
+    let warn = has_win && pct >= 80
+    let label = if has_win { "${fleet.chat.format_tokens(info.context_used)} / ${fleet.chat.format_tokens(info.context_window)} · ${pct}%" }
+        else { "${fleet.chat.format_tokens(info.context_used)} tokens" }
+    let text = ink(mut v, if warn { t.removed } else { t.muted }, t.small_font_size, false)
+    v.row("context", ui.Box { w: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        if has_win {
+            let track = v.style(ui.Style { bg: .Some(color(t.input_border)), radius: 2.0 })
+            let fill = v.style(ui.Style { bg: .Some(color(if warn { t.removed } else { t.primary })), radius: 2.0 })
+            v.stack("meter", ui.Box { w: .Fixed(36.0), h: .Fixed(5.0) }) { mut v =>
+                v.rect("bg", ui.Box { w: .Fixed(36.0), h: .Fixed(5.0), style: track })
+                v.rect("fg", ui.Box { w: .Fixed(36.0 * pct.to_f32() / 100.0), h: .Fixed(5.0), style: fill })
+            }
+        }
+        v.text("label", label, text)
+    }
+}
+
 fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let frame = v.style(ui.Style {
@@ -533,6 +632,7 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
             item(mut v, "attach", "+ Attach", t, false, .Hug, t.padding, .Attach)
             item(mut v, "model", "${info.model} · ${info.effort} ▾", t, false, .Hug, t.padding, .Picker(true))
             v.col("space", ui.Box { w: .Fill, h: .Fixed(1.0) }) { mut _v => }
+            context_meter(info, t, mut v)
             v.row("send", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), align: .Center, style: if busy { halt } else { go } }) { mut v =>
                 v.on_click(if busy { .Stop } else { .Send })
                 v.text("label", if busy { "Stop" } else { "Send" }, go_text)

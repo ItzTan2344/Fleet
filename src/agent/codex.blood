@@ -22,6 +22,9 @@ pub fn parse(method: str, params: std.json.Value) -> Vec<fleet.agent.Event> {
         "item/agentMessage/delta" => [.Text(fleet.agent.text_at(params, "delta"))]
         "item/started" => if fleet.agent.text_at(item, "type") == "agentMessage" { [.Block] } else { began(item) }
         "item/completed" => ended(item)
+        "thread/tokenUsage/updated" => token_usage(fleet.agent.at(params, "tokenUsage"))
+        "thread/compacted" => [.Compacted { before: 0, after: 0 }]
+        "account/rateLimits/updated" => rate_limits(fleet.agent.at(params, "rateLimits"))
         "turn/completed" => {
             let turn = fleet.agent.at(params, "turn")
             match fleet.agent.text_at(turn, "status") {
@@ -82,8 +85,39 @@ priv fn ended(item: std.json.Value) -> Vec<fleet.agent.Event> {
             .Tool { id: id.clone(), name: "Search the web", input: fleet.agent.text_at(item, "query") },
             .ToolDone { id, failed: false, output: "", added: 0, removed: 0 }
         ]
+        "contextCompaction" => [.Compacted { before: 0, after: 0 }]
         _ => []
     }
+}
+
+priv fn token_usage(tu: std.json.Value) -> Vec<fleet.agent.Event> {
+    let last = fleet.agent.at(tu, "last")
+    let used = fleet.agent.u64_at(last, "totalTokens")
+    if used == 0 {
+        used = fleet.agent.u64_at(last, "inputTokens") + fleet.agent.u64_at(last, "cachedInputTokens") + fleet.agent.u64_at(last, "outputTokens")
+    }
+    let window = fleet.agent.u64_at(tu, "modelContextWindow")
+    if used > 0 || window > 0 { [.Context { used, window }] } else { [] }
+}
+
+priv fn window_label(mins: u64, fallback: str) -> str {
+    if mins == 0 { return fallback.clone() }
+    if mins % 1440 == 0 { return "${mins / 1440}d" }
+    if mins % 60 == 0 { return "${mins / 60}h" }
+    "${mins}m"
+}
+
+/// Reads Codex's rate-limit snapshot (from `account/rateLimits/read` or `account/rateLimits/updated`).
+pub fn rate_limits(rl: std.json.Value) -> Vec<fleet.agent.Event> {
+    let limits: Vec<fleet.agent.Limit> = []
+    for (key, fallback) in [("primary", "Primary"), ("secondary", "Secondary")] {
+        let w = fleet.agent.at(rl, key)
+        if !(w is .Null) && !fleet.agent.number_at(w, "usedPercent").is_empty() {
+            let label = window_label(fleet.agent.u64_at(w, "windowDurationMins"), fallback)
+            limits.push(fleet.agent.Limit { label, used_pct: std.num.min<u64>(fleet.agent.u64_at(w, "usedPercent"), 100), resets_at: fleet.agent.u64_at(w, "resetsAt") })
+        }
+    }
+    if limits.is_empty() { [] } else { [.Usage(limits)] }
 }
 
 /// The changed lines of an edit, with how many were added and removed.

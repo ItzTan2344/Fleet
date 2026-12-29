@@ -16,12 +16,68 @@ pub fn parse(line: str) -> Vec<fleet.agent.Event> {
     // The tool that runs the helper agent this line is about.
     let by = fleet.agent.text_at(v, "parent_tool_use_id")
     match fleet.agent.text_at(v, "type") {
-        "system" => if fleet.agent.text_at(v, "subtype") == "init" { [.Started("")] } else { [] }
-        "result" => [result(v)]
-        "assistant" => if by.is_empty() { tools(v) } else { fleet.agent.helped(tools(v), by) }
+        "system" => match fleet.agent.text_at(v, "subtype") {
+            "init" => [.Started("")]
+            "compact_boundary" => compacted(fleet.agent.at(v, "compact_metadata"))
+            _ => []
+        }
+        "result" => result_events(v)
+        "assistant" => if by.is_empty() { assistant(v) } else { fleet.agent.helped(tools(v), by) }
         "user" => tool_results(v)
+        "rate_limit_event" => rate_limits(fleet.agent.at(v, "rate_limit_info"))
         _ => []
     }
+}
+
+priv fn compacted(meta: std.json.Value) -> Vec<fleet.agent.Event> {
+    let before = fleet.agent.u64_at(meta, "pre_tokens")
+    let after = fleet.agent.u64_at(meta, "post_tokens")
+    let out: Vec<fleet.agent.Event> = [.Compacted { before, after }]
+    if after > 0 { out.push(.Context { used: after, window: 0 }) }
+    out
+}
+
+priv fn assistant(v: std.json.Value) -> Vec<fleet.agent.Event> {
+    let out = tools(v)
+    let u = fleet.agent.at(fleet.agent.at(v, "message"), "usage")
+    let used = fleet.agent.u64_at(u, "input_tokens")
+        + fleet.agent.u64_at(u, "cache_creation_input_tokens")
+        + fleet.agent.u64_at(u, "cache_read_input_tokens")
+        + fleet.agent.u64_at(u, "output_tokens")
+    if used > 0 { out.push(.Context { used, window: 0 }) }
+    out
+}
+
+priv fn result_events(v: std.json.Value) -> Vec<fleet.agent.Event> {
+    let out: Vec<fleet.agent.Event> = []
+    let window: u64 = 0
+    for m in fleet.agent.values_of(fleet.agent.at(v, "modelUsage")) {
+        let w = fleet.agent.u64_at(m, "contextWindow")
+        if w > window { window = w }
+    }
+    if window > 0 { out.push(.Context { used: 0, window }) }
+    out.push(result(v))
+    out
+}
+
+priv fn rate_limits(info: std.json.Value) -> Vec<fleet.agent.Event> {
+    let limits: Vec<fleet.agent.Limit> = []
+    let unified = fleet.agent.at(info, "unifiedWindows")
+    for (key, label) in [("five_hour", "5h"), ("seven_day", "7d")] {
+        let w = fleet.agent.at(unified, key)
+        if fleet.agent.frac_pct_at(w, "utilization") is .Some(pct) {
+            limits.push(fleet.agent.Limit { label: label.clone(), used_pct: pct, resets_at: fleet.agent.u64_at(w, "resetsAt") })
+        }
+    }
+    if limits.is_empty() {
+        let kind = fleet.agent.text_at(info, "rateLimitType")
+        if !kind.is_empty() {
+            let label = match kind { "five_hour" => "5h", "seven_day" => "7d", _ => kind }
+            let pct = fleet.agent.frac_pct_at(info, "utilization") ?? (if fleet.agent.text_at(info, "status") == "rejected" { 100 } else { 0 })
+            limits.push(fleet.agent.Limit { label, used_pct: pct, resets_at: fleet.agent.u64_at(info, "resetsAt") })
+        }
+    }
+    if limits.is_empty() { [] } else { [.Usage(limits)] }
 }
 
 priv fn result(v: std.json.Value) -> fleet.agent.Event {
