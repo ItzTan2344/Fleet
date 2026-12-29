@@ -62,8 +62,38 @@ pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
             let code = fleet.agent.number_at(fleet.agent.at(update, "rawOutput"), "exit_code")
             [.ToolDone { id, failed: status == "failed" || !(code.is_empty() || code == "0"), output: fleet.agent.trim_output(output), added, removed }]
         }
+        "context_compacted" | "compaction" => [.Compacted { before: fleet.agent.u64_at(update, "before"), after: fleet.agent.u64_at(update, "after") }]
         _ => []
     }
+}
+
+/// Reads the JSON output of `agy usage --json`.
+pub fn parse_usage(text: str) -> Vec<fleet.agent.Limit> {
+    let v = std.json.decode_value_bytes(text, 100) ?? return []
+    let rows = fleet.agent.items(v)
+    if rows.is_empty() {
+        for key in ["quotas", "models", "windows", "buckets", "items"] {
+            rows = fleet.agent.items(fleet.agent.at(v, key))
+            if !rows.is_empty() { break }
+        }
+    }
+    let out: Vec<fleet.agent.Limit> = []
+    for row in rows {
+        let label = fleet.agent.text_at(row, "label")
+        if label.is_empty() { label = fleet.agent.text_at(row, "name") }
+        if label.is_empty() { label = fleet.agent.text_at(row, "model") }
+        if label.is_empty() { continue }
+        let used: Option<u64> = if !fleet.agent.number_at(row, "usedPercent").is_empty() { .Some(std.num.min<u64>(fleet.agent.u64_at(row, "usedPercent"), 100)) }
+            else if !fleet.agent.number_at(row, "remainingPercent").is_empty() { .Some(100 - std.num.min<u64>(fleet.agent.u64_at(row, "remainingPercent"), 100)) }
+            else if fleet.agent.frac_pct_at(row, "usedFraction") is .Some(p) { .Some(p) }
+            else if fleet.agent.frac_pct_at(row, "utilization") is .Some(p) { .Some(p) }
+            else if fleet.agent.frac_pct_at(row, "remainingFraction") is .Some(p) { .Some(100 - p) }
+            else { .None }
+        if used is .Some(used_pct) {
+            out.push(fleet.agent.Limit { label, used_pct, resets_at: fleet.agent.u64_at(row, "resetsAt") })
+        }
+    }
+    out
 }
 
 /// Reads the response that ends a reply.

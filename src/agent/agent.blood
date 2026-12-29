@@ -26,6 +26,16 @@ pub fn Kind.efforts(k: Kind) -> Vec<str> {
     }
 }
 
+/// One usage window reported by an agent, such as a 5-hour or 7-day limit.
+@derive(Eq, Show, std.Json)
+pub struct Limit {
+    pub label: str
+    /// How much of the window has been used, 0 to 100.
+    pub used_pct: u64 = 0
+    /// Unix timestamp in seconds when the window resets, or 0 when unknown.
+    pub resets_at: u64 = 0
+}
+
 @derive(Eq, Show)
 pub enum Event {
     /// The session exists from here on, so the chat can be resumed. Carries the agent's own name for it,
@@ -44,6 +54,12 @@ pub enum Event {
     ToolDone { id: str, failed: bool, output: str, added: u64, removed: u64 }
     /// The agent asked Fleet to start another chat, by default with the same agent.
     Start { message: str, agent: Option<Kind>, own_copy: bool }
+    /// The agent shortened its memory of the chat. Token counts are 0 when not reported.
+    Compacted { before: u64, after: u64 }
+    /// How full the agent's memory of the chat is, in tokens. Either number may be 0 when not yet known.
+    Context { used: u64, window: u64 }
+    /// Rate-limit windows reported by the agent.
+    Usage(Vec<Limit>)
     Done
     Failed(str)
 }
@@ -87,6 +103,12 @@ pub struct Link {
     priv spoke: bool = false
     /// Codex's helper threads, each with the ID of the tool that runs it.
     priv helpers: Map<str, str> = Map.new()
+    /// Number of Codex's pending `account/rateLimits/read` request, or 0.
+    priv rate_ask: u64 = 0
+    /// Whether Codex already reported compaction during the current turn.
+    priv compacted_turn: bool = false
+    /// Last context size reported by Antigravity, to spot when it shortens its memory.
+    priv last_used: u64 = 0
 }
 
 /// A link for a chat, not started yet. `session` is the one to resume, or for Claude also the one to create.
@@ -117,6 +139,7 @@ pub fn Link.send(mut l: Link, text: str) -> str {
     l.prompt = l.asked + 1
     l.replying = true
     l.alone = false
+    l.compacted_turn = false
     match l.kind {
         .Claude => fleet.claude.message(text)
         .Codex => { l.turn = ""; l.request("turn/start", fleet.codex.message(l.session, text, l.effort)) }
@@ -135,6 +158,14 @@ pub fn Link.interrupt(mut l: Link) -> str {
     }
 }
 
+/// Asks a running agent for its current usage limits, when its protocol has a request for that.
+pub fn Link.ask_usage(mut l: Link) -> str {
+    if !l.ready || !(l.kind is .Codex) || l.rate_ask > 0 { return "" }
+    let line = l.request("account/rateLimits/read", "{}")
+    l.rate_ask = l.asked
+    line
+}
+
 /// Whether the agent confirms a stop. Antigravity stops what it began by itself without a word.
 pub fn Link.confirms(l: Link) -> bool { !(l.alone && l.kind is .Antigravity) }
 
@@ -145,8 +176,8 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
         if e is .Done | .Failed(_) { l.replying = false; l.alone = false; return heard }
     }
     if l.replying || !l.ready { return heard }
-    // A tool that ends, or a helper at work, does not mean that the agent itself goes on.
-    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. }) }) is .None { return heard }
+    // A tool that ends, a helper at work, or a status report does not mean that the agent itself goes on.
+    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_)) }) is .None { return heard }
     l.replying = true
     l.alone = true
     // Its text is not part of what the last reply said.
@@ -167,12 +198,18 @@ priv fn Link.hear(mut l: Link, line: str) -> Heard {
     let params = at(v, "params")
     let events = match l.kind {
         .Codex => {
+            if method == "account/rateLimits/updated" { return Heard { events: fleet.codex.parse(method, params) } }
             let item = at(params, "item")
             if text_at(item, "type") == "subAgentActivity" && method == "item/completed" { return Heard { events: l.helper(item) } }
             // A helper works in a thread of its own, in the same stream.
             let thread = text_at(params, "threadId")
             if thread != l.session { return Heard { events: helped(fleet.codex.parse(method, params), l.helpers.lookup(thread) ?? "") } }
-            if method == "turn/started" { l.turn = text_at(at(params, "turn"), "id") }
+            if method == "turn/started" { l.turn = text_at(at(params, "turn"), "id"); l.compacted_turn = false }
+            if method == "item/completed" && text_at(item, "type") == "contextCompaction" { l.compacted_turn = true }
+            if method == "thread/compacted" {
+                if l.compacted_turn { return Heard {} }
+                l.compacted_turn = true
+            }
             fleet.codex.parse(method, params)
         }
         _ => if text_at(params, "sessionId") == l.session { l.update(at(params, "update")) } else { [] }
@@ -201,15 +238,34 @@ priv fn Link.helper(mut l: Link, item: std.json.Value) -> Vec<Event> {
 /// text, a reply it began by itself is over. If a tool still follows, the reply simply resumes.
 priv fn Link.update(mut l: Link, update: std.json.Value) -> Vec<Event> {
     let kind = text_at(update, "sessionUpdate")
-    if kind == "usage_update" { return if l.alone && l.spoke { [.Done] } else { [] } }
+    if kind == "usage_update" {
+        let out: Vec<Event> = []
+        let used = u64_at(update, "used")
+        let size = u64_at(update, "size")
+        if l.last_used >= 20000 && used > 0 && used * 10 < l.last_used * 7 {
+            out.push(.Compacted { before: l.last_used, after: used })
+        }
+        if used > 0 || size > 0 {
+            if used > 0 { l.last_used = used }
+            out.push(.Context { used, window: size })
+        }
+        if l.alone && l.spoke { out.push(.Done) }
+        return out
+    }
     l.spoke = kind == "agent_message_chunk"
     fleet.antigravity.parse(update)
 }
 
 /// Handles the response to one of Fleet's own requests.
 priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
-    let ends = number_at(v, "id") == "${l.prompt}"
+    let id = number_at(v, "id")
     let error = at(v, "error")
+    if l.rate_ask > 0 && id == "${l.rate_ask}" {
+        l.rate_ask = 0
+        if !(error is .Null) { return Heard {} }
+        return Heard { events: fleet.codex.rate_limits(at(at(v, "result"), "rateLimits")) }
+    }
+    let ends = id == "${l.prompt}"
     // Stopping a reply that has just finished is refused, which must not end the next one.
     if l.ready && !ends { return Heard {} }
     if !(error is .Null) {
@@ -287,6 +343,33 @@ pub fn text_at(v: std.json.Value, key: str) -> str {
 /// A number as it was written, or nothing.
 pub fn number_at(v: std.json.Value, key: str) -> str {
     if at(v, key) is .Number { value } { value.text.clone() } else { "" }
+}
+
+/// A non-negative integer field, or 0 when missing or unreadable.
+pub fn u64_at(v: std.json.Value, key: str) -> u64 {
+    let raw = number_at(v, key)
+    if raw.is_empty() { return 0 }
+    let n: Option<u64> = try std.num.parse_u64(raw)
+    if n is .Some(v) { return v }
+    let f = std.num.parse_f64(raw) ?? return 0
+    if f <= 0.0 { 0 } else { (f + 0.5).to_u64() }
+}
+
+/// A fraction field in `0.0..=1.0` as an integer percentage `0..=100`.
+pub fn frac_pct_at(v: std.json.Value, key: str) -> Option<u64> {
+    let raw = number_at(v, key)
+    if raw.is_empty() { return .None }
+    let f = std.num.parse_f64(raw) ?? return .None
+    .Some(std.num.clamp<f64>(f * 100.0 + 0.5, 0.0, 100.0).to_u64())
+}
+
+/// The values of a JSON object in the order written, or empty when not an object.
+pub fn values_of(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .Object { values, .. } {
+        for i in 0..values.len() { out.push(values.get(i).clone()) }
+    }
+    out
 }
 
 pub fn items(v: std.json.Value) -> Vec<std.json.Value> {

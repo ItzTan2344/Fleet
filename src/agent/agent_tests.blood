@@ -129,10 +129,10 @@ test "work that goes on after a reply is a reply of its own" {
     let used = update(r##""sessionUpdate":"usage_update","used":1,"size":2"##)
     // Not yet: the tool only ended, and nothing was said.
     assert l.read(update(r##""sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed""##)).events.contains(.Resumed) == false
-    assert l.read(used).events == []
+    assert l.read(used).events == [.Context { used: 1, window: 2 }]
     assert l.read(update(r##""sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done now"}"##)).events.contains(.Resumed)
     assert !l.confirms()
-    assert l.read(used).events == [.Done]
+    assert l.read(used).events == [.Context { used: 1, window: 2 }, .Done]
     assert l.confirms()
     let c = link(.Claude, "")
     let _ = c.hello()
@@ -146,4 +146,42 @@ test "a request from an agent is always answered, whatever its ID looks like" {
     let l = link(.Antigravity, "s")
     assert l.read(r##"{"jsonrpc":"2.0","id":"q-1","method":"session/request_permission","params":{"sessionId":"s"}}"##).reply.contains("\"id\":\"q-1\",\"error\"")
     assert l.read(r##"{"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","params":{}}"##).reply.contains("\"id\":7,\"error\"")
+}
+
+test "Codex: compaction, context fullness and rate limits" {
+    let l = link(.Codex, "t")
+    let _ = l.hello()
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##)
+    let _ = l.send("hi")
+    let _ = l.read(r##"{"method":"turn/started","params":{"threadId":"t","turn":{"id":"u1"}}}"##)
+    assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"contextCompaction","id":"c1"}}}"##).events
+        == [.Started("t"), .Compacted { before: 0, after: 0 }]
+    // A deprecated thread/compacted in the same turn does not repeat it.
+    assert l.read(r##"{"method":"thread/compacted","params":{"threadId":"t","turnId":"u1"}}"##).events == []
+    assert l.read(r##"{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u1","tokenUsage":{"last":{"totalTokens":42000},"modelContextWindow":258400}}}"##).events
+        == [.Context { used: 42000, window: 258400 }]
+    let expected: Vec<fleet.agent.Limit> = [fleet.agent.Limit { label: "5h", used_pct: 24, resets_at: 1798552307 }, fleet.agent.Limit { label: "7d", used_pct: 4, resets_at: 1799139107 }]
+    assert l.read(r##"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":24,"windowDurationMins":300,"resetsAt":1798552307},"secondary":{"usedPercent":4,"windowDurationMins":10080,"resetsAt":1799139107}}}}"##).events
+        == [.Usage(expected.clone())]
+    assert l.read(r##"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u1","status":"completed"}}}"##).events == [.Done]
+    let ask = l.ask_usage()
+    assert ask.contains("\"account/rateLimits/read\"")
+    assert l.read(r##"{"id":4,"result":{"rateLimits":{"primary":{"usedPercent":24,"windowDurationMins":300,"resetsAt":1798552307},"secondary":{"usedPercent":4,"windowDurationMins":10080,"resetsAt":1799139107}}}}"##).events
+        == [.Usage(expected)]
+}
+
+test "Antigravity: detects shortened memory from a sharp drop, and parses usage JSON" {
+    let l = link(.Antigravity, "s")
+    let _ = l.hello()
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{}}"##)
+    let _ = l.read(r##"{"id":3,"result":{}}"##)
+    let _ = l.send("hi")
+    assert l.read(update(r##""sessionUpdate":"usage_update","used":50000,"size":1000000"##)).events
+        == [.Started("s"), .Context { used: 50000, window: 1000000 }]
+    assert l.read(update(r##""sessionUpdate":"usage_update","used":15000,"size":1000000"##)).events
+        == [.Compacted { before: 50000, after: 15000 }, .Context { used: 15000, window: 1000000 }]
+    assert fleet.antigravity.parse_usage(r##"{"models":[{"name":"Gemini","remainingPercent":85}]}"##)
+        == [fleet.agent.Limit { label: "Gemini", used_pct: 15, resets_at: 0 }]
 }

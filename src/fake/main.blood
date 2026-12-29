@@ -144,11 +144,32 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool, effort: st
         for a in ["-c", "user.name=Fake", "-c", "user.email=fake@localhost", "commit", "--quiet", "--allow-empty", "-m", "Work"] { std.sys.arg(mut cmd, a) }
         let _ = std.sys.Process.run(cmd) ?? { put(text_line(k, "Could not commit. "))?; return false }
     }
+    if text.contains("compact") {
+        match k {
+            .Claude => {
+                put("{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"compact_metadata\":{\"trigger\":\"auto\",\"pre_tokens\":42000,\"post_tokens\":15000}}\n")?
+                put("{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.62,\"resetsAt\":0,\"status\":\"allowed\"},\"seven_day\":{\"utilization\":0.59,\"resetsAt\":0,\"status\":\"allowed\"}}}}\n")?
+            }
+            .Codex => {
+                put(note("item/completed", "\"item\":{\"type\":\"contextCompaction\",\"id\":\"cmp\"}"))?
+                put(note("thread/tokenUsage/updated", "\"turnId\":\"u\",\"tokenUsage\":{\"last\":{\"totalTokens\":15000,\"inputTokens\":14000,\"cachedInputTokens\":0,\"outputTokens\":1000,\"reasoningOutputTokens\":0},\"total\":{\"totalTokens\":15000,\"inputTokens\":14000,\"cachedInputTokens\":0,\"outputTokens\":1000,\"reasoningOutputTokens\":0},\"modelContextWindow\":258400}"))?
+                put("{\"jsonrpc\":\"2.0\",\"method\":\"account/rateLimits/updated\",\"params\":{\"rateLimits\":{\"primary\":{\"usedPercent\":24,\"windowDurationMins\":300,\"resetsAt\":0},\"secondary\":{\"usedPercent\":4,\"windowDurationMins\":10080,\"resetsAt\":0}}}}\n")?
+            }
+            .Antigravity => {
+                put(note("session/update", "\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":42000,\"size\":1000000}"))?
+                put(note("session/update", "\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":15000,\"size\":1000000}"))?
+            }
+        }
+    }
     if text.contains("stream") {
         for i in 0..300 { put(text_line(k, "word${i} "))?; std.sys.Clock.sleep(std.time.millis(33)) }
     }
     put(text_line(k, "You said: ${text}"))?
-    put(end_line(k, id, "done"))?
+    if text.contains("compact") && k is .Claude {
+        put("{\"type\":\"result\",\"is_error\":false,\"modelUsage\":{\"claude\":{\"contextWindow\":1000000}}}\n")?
+    } else {
+        put(end_line(k, id, "done"))?
+    }
     if text.contains("later") { std.sys.Clock.sleep(std.time.millis(2000)); put(later_lines(k))? }
     true
 }
@@ -174,6 +195,7 @@ priv fn hear(k: fleet.agent.Kind, line: str, mut last: str, mut offered: bool, m
             put(answer(id, "{\"configOptions\":[{\"id\":\"model\"},{\"id\":\"thought_level\"}]}"))?
         }
         "turn/interrupt" => { put(answer(id, "{}"))?; put(end_line(k, last, "stopped"))? }
+        "account/rateLimits/read" => put(answer(id, "{\"rateLimits\":{\"primary\":{\"usedPercent\":24,\"windowDurationMins\":300,\"resetsAt\":0},\"secondary\":{\"usedPercent\":4,\"windowDurationMins\":10080,\"resetsAt\":0}}}"))?
         "session/cancel" => put(end_line(k, last, "stopped"))?
         _ => if !id.is_empty() { put(answer(id, "{}"))? }
     }
@@ -187,10 +209,14 @@ priv fn said(params: std.json.Value, key: str) -> str {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.FsSys } {
-        let k = kind_of(std.os.args())
-        // Claude hears about the tools when it starts, the others with their session.
-        let offered = std.text.join(std.os.args(), " ").contains(fleet.tools.FLAG)
         let args = std.os.args()
+        if args.contains("usage") {
+            let _ = try put("{\"models\":[{\"name\":\"Gemini\",\"remainingPercent\":85}]}\n")
+            return 0
+        }
+        let k = kind_of(args)
+        // Claude hears about the tools when it starts, the others with their session.
+        let offered = std.text.join(args, " ").contains(fleet.tools.FLAG)
         // The same goes for Claude's effort. Antigravity is told once its session is open, and Codex with each message.
         let effort = if args.find_index({ a => a == "--effort" }) is .Some(i) { args[i + 1].clone() } else { "" }
         let last = ""
