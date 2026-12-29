@@ -252,3 +252,21 @@ test "attached files reach the agent by path, once each" {
     assert with_files("", s.draft.files).starts_with("Attached files:")
     assert with_files("look", []) == "look"
 }
+
+test "switching chats keeps each chat's unsent draft and updates the window title" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        assert window_title(s) == "Chat a — Fleet"
+        s.draft.put("half written")
+        attach(mut s, "C:\\a.png")
+        open(mut s, "b")
+        assert window_title(s) == "Chat b — Fleet"
+        assert s.draft.text() == "" && s.draft.files.is_empty()
+        s.draft.put("other draft")
+        open(mut s, "a")
+        assert s.draft.text() == "half written" && s.draft.files == ["C:\\a.png"]
+        open(mut s, "b")
+        assert s.draft.text() == "other draft" && s.draft.files.is_empty()
+    }
+}

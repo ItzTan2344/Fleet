@@ -7,5 +7,6 @@ New-Item -ItemType Directory -Force "$root\build\agents" | Out-Null
 $targets = @{ app = 'fleet.app.main', 'fleet.exe'; headless = 'fleet.headless.main', 'build\headless.exe'; fake = 'fleet.fake.main', 'build\agents\claude.exe' }
 $jobs = foreach ($w in $What) { Start-Blood "build $w" @('build', $targets[$w][0], '-o', $targets[$w][1]) }
 if (-not (Wait-Blood $jobs)) { exit 1 }
+if ($What -contains 'app' -and (Test-Path "$root\assets\fleet.ico")) { & "$PSScriptRoot\set-icon.ps1" -Exe "$root\fleet.exe" -Icon "$root\assets\fleet.ico" }
 if ($What -contains 'fake') { foreach ($n in 'codex', 'agy') { Copy-Item "$root\build\agents\claude.exe" "$root\build\agents\$n.exe" -Force } }
 exit 0

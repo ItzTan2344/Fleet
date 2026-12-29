@@ -5,7 +5,7 @@ namespace fleet.app
 /// overflow. Measure the text when exact line ends matter.
 const CHAR_WIDTH: f32 = 0.5
 /// Height of everything in the chat column except the conversation and the message lines.
-const AROUND_CHAT: f32 = 146.0
+const AROUND_CHAT: f32 = 160.0
 /// Attached files shown by name above the message. Removing one makes room for the next.
 const FILES_SHOWN: u64 = 4
 
@@ -352,6 +352,7 @@ fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w:
                 v.space()
                 item(mut v, "rename", "Rename", t, false, .Hug, t.padding, .AskRename)
                 item(mut v, "delete", "Delete", t, false, .Hug, t.padding, .AskDelete)
+                v.key(.F { n: 2u8 }, ui.Mods {}, .AskRename)
             }
             .Renaming(name) => {
                 let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), radius: t.radius, font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
@@ -366,6 +367,7 @@ fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w:
                 v.space()
                 item(mut v, "yes", "Delete", t, true, .Hug, t.padding, .Delete)
                 item(mut v, "no", "Keep", t, false, .Hug, t.padding, .Cancel)
+                v.key(.Escape, ui.Mods {}, .Cancel)
             }
         }
     }
@@ -432,11 +434,18 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         item(mut v, "copy", if info.own_copy { "✓ Own copy" } else { "Own copy" }, t, info.own_copy, .Hug, t.padding, .OwnCopy)
                     }
                 }
-                v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].busy { s.note } else { "${info.agent.name()} is working..." }, muted)
+                v.row("status", ui.Box { w: .Fixed(w), h: .Fixed(t.sidebar_row_height), align: .Center }) { mut v =>
+                    v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].busy { s.note } else { "${info.agent.name()} is working..." }, muted)
+                    v.space()
+                    if s.up > t.line_height * 2.0 { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
+                }
                 composer(s, info, w, mut v)
+                v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
+                if s.header is .Title && !s.chats[at].busy && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
             } else {
                 v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
                 v.text("note", s.note, muted)
+                if s.lib.projects.find_index({ p => !p.hidden }) is .Some(p) { v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p)) }
             }
         }
     }
