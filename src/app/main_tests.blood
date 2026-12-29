@@ -1,4 +1,4 @@
-namespace agentdesk.app
+namespace fleet.app
 
 fn on_test(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if move msg is .Wheel { dy, most } { scroll(mut s, dy, most) }

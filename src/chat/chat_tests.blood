@@ -1,23 +1,23 @@
-namespace agentdesk.chat_tests
+namespace fleet.chat_tests
 
 test "wrap breaks at spaces and loses nothing" {
-    let parts = agentdesk.chat.wrap("aaa bbb ccc", 7)
+    let parts = fleet.chat.wrap("aaa bbb ccc", 7)
     assert parts.len() == 2
     assert parts[0] == "aaa "
     assert std.text.join(parts, "") == "aaa bbb ccc"
 }
 
 test "wrap splits a long word and keeps characters whole" {
-    let parts = agentdesk.chat.wrap("ệệệệệ", 2)
+    let parts = fleet.chat.wrap("ệệệệệ", 2)
     assert parts.len() == 3
     assert std.text.join(parts, "") == "ệệệệệ"
 }
 
 test "streamed pieces give the same lines as the whole text" {
-    let a = agentdesk.chat.Chat.new()
+    let a = fleet.chat.Chat.new()
     a.begin(.Agent)
     a.append("one two\nthree")
-    let b = agentdesk.chat.Chat.new()
+    let b = fleet.chat.Chat.new()
     b.begin(.Agent)
     for p in ["on", "e two\n", "thr", "ee"] { b.append(p) }
     assert a.lines.len() == 2 && b.lines.len() == 2

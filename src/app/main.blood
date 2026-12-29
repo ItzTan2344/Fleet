@@ -1,5 +1,5 @@
 /// The window: one conversation with Claude.
-namespace agentdesk.app
+namespace fleet.app
 
 const ROW: f32 = 22.0
 const WIDTH: f32 = 860.0
@@ -13,7 +13,7 @@ enum Msg {
 }
 
 struct State {
-    chat: agentdesk.chat.Chat = agentdesk.chat.Chat.new()
+    chat: fleet.chat.Chat = fleet.chat.Chat.new()
     draft: str = ""
     busy: bool = false
     /// Distance scrolled up from the newest line, so new text stays in view at zero.
@@ -82,7 +82,7 @@ fn pump(mut s: State, mut child: std.sys.PipeChild, mut buf: std.bytes.Bytes) ne
     for i in 0..all.len() {
         if all[i] == '\n' {
             let line = std.text.from_utf8_slice(all[from..i]) ?? ""
-            match agentdesk.claude.parse(line) {
+            match fleet.claude.parse(line) {
                 .Text(text) => s.chat.append(text)
                 .Done => { s.busy = false; s.note = "" }
                 .Other => {}
@@ -98,7 +98,7 @@ fn pump(mut s: State, mut child: std.sys.PipeChild, mut buf: std.bytes.Bytes) ne
 fn send(mut s: State, mut child: std.sys.PipeChild) needs { std.sys.Process } {
     let text = s.draft.trim().clone()
     if s.busy || text.is_empty() { return }
-    try { child.write_all(agentdesk.claude.message(text))? } catch { e => { s.note = "Could not reach Claude: ${e}"; return } }
+    try { child.write_all(fleet.claude.message(text))? } catch { e => { s.note = "Could not reach Claude: ${e}"; return } }
     s.chat.begin(.You)
     s.chat.append(text)
     s.chat.begin(.Agent)
@@ -131,7 +131,7 @@ pub fn main() -> u8 {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         while r.next(mut s, { s, mut sh =>
-            sh.window(ui.app.MAIN, "Agent Desk", WIDTH, HEIGHT)
+            sh.window(ui.app.MAIN, "Fleet", WIDTH, HEIGHT)
             // Only ticks during a reply, so an idle window does no work.
             if s.busy { sh.every("claude", std.time.millis(33), .Tick) }
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut _cmds =>

@@ -1,5 +1,7 @@
 # Design
 
+**Name and character:** Fleet, inspired by warships: fast, sturdy, nothing on board without a job.
+
 **Why:** T3 Code is heavy, and most of its features go unused here. This is also a project to enjoy building.
 
 **Approach:** one native Blood app holds the window, the chat history and the agent connections.

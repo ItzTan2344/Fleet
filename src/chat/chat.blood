@@ -1,5 +1,5 @@
 /// One conversation as fixed-height visual lines, so any length scrolls by index.
-namespace agentdesk.chat
+namespace fleet.chat
 
 @derive(Copy, Eq, Show)
 pub enum Who { You, Agent, Blank }
