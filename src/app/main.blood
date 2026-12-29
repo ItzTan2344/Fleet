@@ -33,6 +33,8 @@ enum Msg {
     Rest
     Resized(f32)
     Wheel { dy: f32, most: f32 }
+    /// Snap back to the newest line of the conversation.
+    JumpBottom
     /// The mouse went down at this place in the conversation.
     Pick(Spot, bool)
     /// It moved there while down, `push` past the top or bottom edge.
@@ -88,6 +90,8 @@ struct State {
     lib: fleet.store.Library = fleet.store.Library {}
     chats: Vec<OpenChat> = []
     draft: Draft = Draft.new("")
+    /// Unsent draft text and attached files kept per chat while looking at another.
+    drafts: Map<str, (str, Vec<str>)> = Map.new()
     picked: Option<Picked> = .None
     header: Header = .Title
     /// Distance scrolled up from the newest line, so new text stays in view at zero.
@@ -156,8 +160,13 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
     s.picked = .None
     s.header = .Title
     if s.lib.open != id {
+        if !s.lib.open.is_empty() {
+            let cur = s.draft.text()
+            if !cur.is_empty() || !s.draft.files.is_empty() { s.drafts.insert(s.lib.open.clone(), (cur, s.draft.files.clone())) }
+            else { let _ = s.drafts.remove(s.lib.open) }
+        }
         s.lib.open = id.clone()
-        s.draft = Draft.new("")
+        s.draft = if s.drafts.remove(id) is .Some((text, files)) { Draft { files, ..Draft.new(text) } } else { Draft.new("") }
         save_library(mut s)
     }
 }
@@ -199,6 +208,7 @@ fn delete_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std
     } }
     if run_at(runs, id) is .Some(r) { stop(mut runs, r) }
     s.chats.retain({ x => x.id != id })
+    let _ = s.drafts.remove(id)
     s.draft = Draft.new("")
     s.picked = .None
     s.note = ""
@@ -220,6 +230,7 @@ fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Proc
     s.note = ""
     for c in project.chats {
         if run_at(runs, c.id) is .Some(r) { stop(mut runs, r) }
+        let _ = s.drafts.remove(c.id)
         if s.lib.open == c.id {
             s.lib.open = ""
             s.draft = Draft.new("")
@@ -371,6 +382,7 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
     if is_attaching(jobs) { s.note = "Still waiting for the files to attach."; return }
     let why = post(mut s, mut runs, mut jobs, id, text, files)
     if !why.is_empty() { s.note = why; return }
+    let _ = s.drafts.remove(id)
     s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
     s.up = 0.0
 }
@@ -585,6 +597,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
         }
         .Wheel { dy, most } => scroll(mut s, dy, most)
+        .JumpBottom => s.up = 0.0
         .Pick(at, word) => s.picked = .Some(Picked { from: at, to: at, word })
         .PickTo { to, push, most } => {
             if s.picked is .Some(p) { s.picked = .Some(Picked { to, ..p }) }
@@ -604,9 +617,18 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Rename => { rename(mut s); cmds.focus(draft_id()) }
         .AskDelete => s.header = .Deleting
         .Delete => delete_chat(mut s, mut runs, mut jobs)
-        .Cancel => { s.header = .Title; cmds.focus(draft_id()) }
+        .Cancel => { s.header = .Title; s.picked = .None; cmds.focus(draft_id()) }
         .RemoveProject(p) => remove_project(mut s, mut runs, p)
     }
+}
+
+/// The window title: the open chat's name before "Fleet", or just "Fleet".
+fn window_title(s: State) -> str {
+    if s.lib.find(s.lib.open) is .Some((p, c)) {
+        let title = s.lib.projects[p].chats[c].title
+        if !title.is_empty() { return "${fleet.store.short(title, 48)} — Fleet" }
+    }
+    "Fleet"
 }
 
 /// Options for trying things out: `--data FOLDER` keeps everything in another folder,
@@ -637,7 +659,7 @@ pub fn main() -> u8 {
         // The native window, for the clipboard.
         let host: u64 = 0
         while r.next(mut s, { s, mut sh =>
-            sh.window(ui.app.MAIN, "Fleet", s.settings.window_width, s.settings.window_height)
+            sh.window(ui.app.MAIN, window_title(s), s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w) })
             // No fast timer unless an agent is replying or a picker or git is running, so an idle window does no work.
             if s.any_busy() || s.jobs > 0 { sh.every("agents", std.time.millis(33), .Tick) }

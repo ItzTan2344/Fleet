@@ -50,5 +50,8 @@ test "colors and titles" {
     assert fleet.store.parse_color("red") is .None
     assert fleet.store.short("ệệệệệ", 5) == "ệệệệệ"
     assert fleet.store.short("ệệệệệệ", 5) == "ệệ..."
+    assert fleet.store.short("你好世", 6) == "你好世"
+    assert fleet.store.short("你好世界", 6) == "你..."
+    assert fleet.store.short("こんにちは世界", 9) == "こんに..."
     assert fleet.store.title_of("  fix it\nplease") == "fix it"
 }
