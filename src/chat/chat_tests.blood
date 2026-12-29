@@ -14,12 +14,23 @@ test "wrap splits a long word and keeps characters whole" {
 }
 
 test "streamed pieces give the same lines as the whole text" {
-    let a = fleet.chat.Chat.new()
+    let a = fleet.chat.Chat.new([], 92)
     a.begin(.Agent)
     a.append("one two\nthree")
-    let b = fleet.chat.Chat.new()
+    let b = fleet.chat.Chat.new([], 92)
     b.begin(.Agent)
     for p in ["on", "e two\n", "thr", "ee"] { b.append(p) }
     assert a.lines.len() == 2 && b.lines.len() == 2
     assert b.lines[0].text == "one two" && b.lines[1].text == "three"
+}
+
+test "a new width lays out the same messages again" {
+    let c = fleet.chat.Chat.new([], 92)
+    c.begin(.You)
+    c.append("aaa bbb ccc")
+    c.set_wrap(7)
+    assert c.lines.len() == 2
+    assert c.messages.len() == 1 && c.messages[0].text == "aaa bbb ccc"
+    c.append(" ddd")
+    assert c.messages[0].text == "aaa bbb ccc ddd"
 }

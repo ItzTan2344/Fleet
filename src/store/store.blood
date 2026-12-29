@@ -1,0 +1,105 @@
+/// Everything Fleet remembers, as plain JSON files in one folder:
+/// `settings.json`, `library.json` and `chats/<id>.json`.
+namespace fleet.store
+
+@derive(Eq, Show, std.Json)
+pub struct ChatInfo {
+    /// Also the session ID the agent knows this chat by.
+    pub id: str
+    /// Empty until the first message.
+    pub title: str = ""
+    pub model: str
+    /// Whether the agent has a session to resume.
+    pub started: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Project {
+    pub path: str
+    /// Newest first.
+    pub chats: Vec<ChatInfo> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Library {
+    pub projects: Vec<Project> = []
+    /// ID of the chat on screen.
+    pub open: str = ""
+}
+
+/// The folder's own name, for display.
+pub fn Project.name(p: Project) -> str {
+    let last = p.path.clone()
+    for part in p.path.split("\\") { if !part.is_empty() { last = part.clone() } }
+    last
+}
+
+/// Position of a chat as (project, chat).
+pub fn Library.find(lib: Library, id: str) -> Option<(u64, u64)> {
+    for p in 0..lib.projects.len() {
+        for c in 0..lib.projects[p].chats.len() {
+            if lib.projects[p].chats[c].id == id { return .Some((p, c)) }
+        }
+    }
+    .None
+}
+
+/// Adds a folder unless it is already listed, and returns its position.
+pub fn Library.add_project(mut lib: Library, path: str) -> u64 {
+    for i in 0..lib.projects.len() { if lib.projects[i].path == path { return i } }
+    lib.projects.push(Project { path: path.clone() })
+    lib.projects.len() - 1
+}
+
+/// The first line of a message, shortened to serve as a chat title.
+pub fn title_of(text: str) -> str { short(text.trim().split("\n")[0], 60) }
+
+/// At most `max` characters, ending in "..." when something was cut.
+pub fn short(text: str, max: u64) -> str {
+    let count: u64 = 0
+    let at: u64 = 0
+    let cut: u64 = 0
+    while at < text.len() {
+        if count + 3 == max { cut = at }
+        if count == max { return "${text[0..cut]}..." }
+        at += std.text.decode_char(text, at).len
+        count += 1
+    }
+    text.clone()
+}
+
+priv fn chat_path(dir: str, id: str) -> str { "${dir}/chats/${id}.json" }
+
+/// Reads a file, or `.None` when it does not exist. A damaged file is set aside, never overwritten.
+priv fn read<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let value = try { std.json.decode<T>(std.sys.Fs.read_text(path)?)? } catch { _ => {
+        std.sys.Fs.rename(path, "${path}.damaged")?
+        fail std.sys.io(.Invalid, path)
+    } }
+    .Some(value)
+}
+
+pub fn load_library(dir: str) -> Library needs { std.sys.Fs } fails { std.sys.IoError } {
+    read<Library>("${dir}/library.json")? ?? Library {}
+}
+
+pub fn save_library(dir: str, lib: Library) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("${dir}/library.json", std.json.encode(lib))?
+}
+
+pub fn load_chat(dir: str, id: str) -> Vec<fleet.chat.Message> needs { std.sys.Fs } fails { std.sys.IoError } {
+    read<Vec<fleet.chat.Message>>(chat_path(dir, id))? ?? []
+}
+
+pub fn save_chat(dir: str, id: str, messages: Vec<fleet.chat.Message>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(chat_path(dir, id), std.json.encode(messages))?
+}
+
+/// Reads the settings, writing the defaults first when there are none, so there is a file to edit.
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } fails { std.sys.IoError } {
+    if read<Settings>("${dir}/settings.json")? is .Some(found) { return found }
+    let fresh = Settings {}
+    std.sys.Fs.write_atomic("${dir}/settings.json", std.json.encode_pretty(fresh))?
+    fresh
+}

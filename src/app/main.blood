@@ -1,147 +1,285 @@
-/// The window: one conversation with Claude.
+/// The window: projects and their chats on the left, the open chat on the right.
 namespace fleet.app
 
-const ROW: f32 = 22.0
-const WIDTH: f32 = 860.0
-const HEIGHT: f32 = 720.0
-
 enum Msg {
+    AddProject
+    NewChat(u64)
+    Open(str)
+    Model(str)
     Typed(str)
     Send
+    /// Collect what the agents have written.
     Tick
+    /// Half a minute passed with some agent still waiting.
+    Rest
+    Resized(f32)
     Wheel { dy: f32, most: f32 }
 }
 
-struct State {
-    chat: fleet.chat.Chat = fleet.chat.Chat.new()
-    draft: str = ""
+/// A chat held in memory: the one on screen, and any still being answered.
+struct OpenChat {
+    id: str
+    chat: fleet.chat.Chat
     busy: bool = false
+}
+
+struct State {
+    dir: str = ""
+    settings: fleet.store.Settings = fleet.store.Settings {}
+    lib: fleet.store.Library = fleet.store.Library {}
+    chats: Vec<OpenChat> = []
+    draft: str = ""
     /// Distance scrolled up from the newest line, so new text stays in view at zero.
     up: f32 = 0.0
     note: str = ""
+    width: f32 = 0.0
+    /// Whether the folder picker is open.
+    picking: bool = false
 }
 
-fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
-    let you = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let agent = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
+/// A running Claude that belongs to one chat.
+struct Run {
+    id: str
+    model: str
+    child: std.sys.PipeChild
+    /// Output of a line not finished yet.
+    buf: std.bytes.Bytes
+    rests: u64
+}
 
-    let list_h = std.num.max<f32>(v.vp().h - 100.0, ROW)
-    let count = s.chat.lines.len()
-    let most = std.num.max<f32>(count.to_f32() * ROW - list_h, 0.0)
-    let y = most - std.num.min<f32>(s.up, most)
-    let first = (y / ROW).to_u64()
-    let end = std.num.min<u64>(first + (list_h / ROW).to_u64() + 2, count)
-    let at = ui.ListAt {
-        first, end, anchor: first, top: first.to_f32() * ROW - y, sticky: .None, count
-    }
+/// A folder picker still on screen.
+struct Picker {
+    child: std.sys.PipeChild
+    buf: std.bytes.Bytes
+}
 
-    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
-        v.list("chat", ui.Box { h: .Fixed(list_h) }, at) { mut v =>
-            for i in first..end {
-                let line = s.chat.lines[i]
-                v.row_ix(i, ui.Box { h: .Fixed(ROW) }) { mut v =>
-                    v.text("t", line.text, if line.who is .You { you } else { agent })
-                }
-            }
-        }
-        // Attaches to the list just closed; inside the list it would do nothing.
-        v.on_input { move e =>
-            if e.kind is .Wheel { dy, .. } { .Send(.Wheel { dy, most }) } else { .Pass }
-        }
-        v.field("draft", "Message Claude", s.draft, ui.FieldSpec {}) { move text => .Typed(move text) }
-        v.key(.Enter, ui.Mods {}, .Send)
-        v.text("note", if s.busy { "Claude is replying..." } else { s.note }, muted)
-    }
+fn State.chat_at(s: State, id: str) -> Option<u64> {
+    for i in 0..s.chats.len() { if s.chats[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn State.is_busy(s: State, id: str) -> bool {
+    if s.chat_at(id) is .Some(i) { s.chats[i].busy } else { false }
+}
+
+fn State.any_busy(s: State) -> bool {
+    for c in s.chats { if c.busy { return true } }
+    false
 }
 
 fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(s.up - dy, 0.0, most) }
 
-fn start_claude(model: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.command("claude")
-    for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-              "--include-partial-messages", "--verbose", "--model", model.clone()] {
-        std.sys.arg(mut cmd, a)
-    }
-    std.sys.spawn_stdin(cmd)?
+fn save_library(mut s: State) needs { std.sys.Fs } {
+    try { fleet.store.save_library(s.dir, s.lib)? } catch { e => s.note = "Could not save: ${e}" }
 }
 
-/// Moves whatever Claude has written so far into the chat, without waiting.
-fn pump(mut s: State, mut child: std.sys.PipeChild, mut buf: std.bytes.Bytes) needs { std.sys.Process } {
-    loop {
-        let got = try { child.read_within(mut buf, 0)? } catch { e => {
-            if !(e.kind is .TimedOut) { s.busy = false; s.note = "Lost the connection to Claude" }
-            break
-        } }
-        if got == 0 { s.busy = false; s.note = "Claude stopped"; break }
-    }
-    let all = buf.view_of()
-    let from: u64 = 0
-    for i in 0..all.len() {
-        if all[i] == '\n' {
-            let line = std.text.from_utf8_slice(all[from..i]) ?? ""
-            match fleet.claude.parse(line) {
-                .Text(text) => s.chat.append(text)
-                .Done => { s.busy = false; s.note = "" }
-                .Other => {}
-            }
-            from = i + 1
-        }
-    }
-    let rest = std.bytes.Bytes.new()
-    rest.push_bytes(all[from..all.len()])
-    buf = rest
+fn save_chat(mut s: State, at: u64) needs { std.sys.Fs } {
+    try { fleet.store.save_chat(s.dir, s.chats[at].id, s.chats[at].chat.messages)? } catch { e => s.note = "Could not save: ${e}" }
 }
 
-fn send(mut s: State, mut child: std.sys.PipeChild) needs { std.sys.Process } {
+fn open(mut s: State, id: str) needs { std.sys.Fs } {
+    s.note = ""
+    if s.chat_at(id) is .None {
+        let said = try { fleet.store.load_chat(s.dir, id)? } catch { e => { s.note = "Could not open this chat: ${e}"; return } }
+        s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new(said, wrap_for(s.settings.theme, s.width)) })
+    }
+    s.chats.retain({ c => c.busy || c.id == id })
+    s.up = 0.0
+    if s.lib.open != id {
+        s.lib.open = id.clone()
+        s.draft = ""
+        save_library(mut s)
+    }
+}
+
+fn new_chat(mut s: State, p: u64) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let chats = s.lib.projects[p].chats
+    // An unused chat is reused, so pressing + twice does not pile them up.
+    if chats.len() > 0 && chats[0].title.is_empty() { open(mut s, chats[0].id.clone()); return }
+    let id = try { std.Uuid.v7()?.text() } catch { e => { s.note = "Could not start a chat: ${e}"; return } }
+    let info = fleet.store.ChatInfo { id: id.clone(), model: if s.settings.models.is_empty() { "opus" } else { s.settings.models[0].clone() } }
+    s.lib.projects[p].chats.insert(0, info) ?? return
+    open(mut s, id)
+}
+
+fn choose_model(mut s: State, model: str) needs { std.sys.Fs } {
+    if s.is_busy(s.lib.open) { return }
+    if s.lib.find(s.lib.open) is .Some((p, c)) {
+        s.lib.projects[p].chats[c].model = model.clone()
+        save_library(mut s)
+    }
+}
+
+fn run_at(runs: Vec<Run>, id: str) -> Option<u64> { runs.find_index({ r => r.id == id }) }
+
+fn stop(mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
+    let run = runs.remove(at) ?? return
+    run.child.abort()
+}
+
+fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
     let text = s.draft.trim().clone()
-    if s.busy || text.is_empty() { return }
-    try { child.write_all(fleet.claude.message(text))? } catch { e => { s.note = "Could not reach Claude: ${e}"; return } }
-    s.chat.begin(.You)
-    s.chat.append(text)
-    s.chat.begin(.Agent)
+    let (p, c) = s.lib.find(s.lib.open) ?? return
+    let at = s.chat_at(s.lib.open) ?? return
+    if s.chats[at].busy || text.is_empty() { return }
+    let info = s.lib.projects[p].chats[c].clone()
+    // The model is fixed when Claude starts, so another model needs a fresh start.
+    if run_at(runs, info.id) is .Some(r) && runs[r].model != info.model { stop(mut runs, r) }
+    if run_at(runs, info.id) is .None {
+        let child = try { fleet.claude.start(s.lib.projects[p].path, info.id, info.started, info.model)? } catch { e => {
+            s.note = "Could not start Claude in ${s.lib.projects[p].path}: ${e}"
+            return
+        } }
+        runs.push_linear(Run { id: info.id.clone(), model: info.model.clone(), child, buf: std.bytes.Bytes.new(), rests: 0 })
+    }
+    let r = run_at(runs, info.id) ?? return
+    try { runs[r].child.write_all(fleet.claude.message(text))? } catch { e => {
+        s.note = "Could not reach Claude: ${e}"
+        stop(mut runs, r)
+        return
+    } }
+    runs[r].rests = 0
+    s.chats[at].chat.begin(.You)
+    s.chats[at].chat.append(text)
+    s.chats[at].chat.begin(.Agent)
+    s.chats[at].busy = true
     s.draft = ""
     s.up = 0.0
-    s.busy = true
+    s.note = ""
+    save_chat(mut s, at)
+    if info.title.is_empty() {
+        s.lib.projects[p].chats[c].title = fleet.store.title_of(text)
+        save_library(mut s)
+    }
 }
 
-/// Options for measuring: `--fill N` preloads N messages, `--ask TEXT` sends one at startup.
+/// Applies one event to its chat. Returns whether the turn is over.
+fn apply(mut s: State, id: str, event: fleet.claude.Event) -> bool needs { std.sys.Fs } {
+    let at = s.chat_at(id) ?? return true
+    match event {
+        .Started => {
+            if s.lib.find(id) is .Some((p, c)) && !s.lib.projects[p].chats[c].started {
+                s.lib.projects[p].chats[c].started = true
+                save_library(mut s)
+            }
+            false
+        }
+        .Block => {
+            let said = s.chats[at].chat.messages
+            if said.len() > 0 && !said[said.len() - 1].text.is_empty() { s.chats[at].chat.append("\n\n") }
+            false
+        }
+        .Text(text) => { s.chats[at].chat.append(text); false }
+        .Failed(why) => { s.chats[at].chat.append("[${why}]"); true }
+        .Done => true
+        .Other => false
+    }
+}
+
+fn finish(mut s: State, id: str) needs { std.sys.Fs } {
+    let at = s.chat_at(id) ?? return
+    s.chats[at].busy = false
+    save_chat(mut s, at)
+}
+
+/// Moves whatever the agents have written so far into their chats, without waiting.
+fn pump(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
+    let i: u64 = 0
+    while i < runs.len_linear() {
+        let id = runs[i].id.clone()
+        let ended = false
+        loop {
+            let got = try { runs[i].child.read_within(mut runs[i].buf, 0)? } catch { e => {
+                if !(e.kind is .TimedOut) { ended = true }
+                break
+            } }
+            if got == 0 { ended = true; break }
+        }
+        let all = std.mem.replace(mut runs[i].buf, std.bytes.Bytes.new())
+        let bytes = all.view_of()
+        let from: u64 = 0
+        for n in 0..bytes.len() {
+            if bytes[n] == '\n' {
+                let line = std.text.from_utf8_slice(bytes[from..n]) ?? ""
+                if apply(mut s, id, fleet.claude.parse(line)) { finish(mut s, id) }
+                from = n + 1
+            }
+        }
+        runs[i].buf.push_bytes(bytes[from..bytes.len()])
+        if ended {
+            if s.is_busy(id) {
+                let _ = apply(mut s, id, .Failed("Claude stopped before finishing"))
+                finish(mut s, id)
+            }
+            stop(mut runs, i)
+        } else { i += 1 }
+    }
+}
+
+/// Closes agents that have waited too long, to free their memory.
+fn rest(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process } {
+    let i: u64 = 0
+    while i < runs.len_linear() {
+        runs[i].rests = if s.is_busy(runs[i].id) { 0 } else { runs[i].rests + 1 }
+        if runs[i].rests >= std.num.max<u64>(s.settings.keep_ready_minutes * 2, 1) { stop(mut runs, i) } else { i += 1 }
+    }
+}
+
+fn load(mut s: State) needs { std.sys.Fs } {
+    try { s.settings = fleet.store.load_settings(s.dir)? } catch { e => s.note = "Using default settings: ${e}" }
+    s.width = s.settings.window_width
+    let trouble = s.note.clone()
+    try { s.lib = fleet.store.load_library(s.dir)? } catch { e => trouble = "Could not read the saved chats: ${e}" }
+    let id = s.lib.open.clone()
+    if s.lib.find(id) is .Some(_) { open(mut s, id) }
+    if !trouble.is_empty() { s.note = trouble }
+}
+
+/// Options for trying things out: `--data FOLDER` keeps everything in another folder,
+/// `--ask TEXT` sends a message in the open chat at startup.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let s = State {}
         let args = std.os.args()
         for i in 0..args.len() {
-            if i + 1 < args.len() && args[i] == "--fill" {
-                for m in 0..(std.num.parse_u64(args[i + 1]) ?? 0) {
-                    s.chat.begin(if m % 2 == 0 { .You } else { .Agent })
-                    s.chat.append("Message ${m}. This line stands in for ordinary chat text, long enough that it has to wrap onto another line in the window.\nA second paragraph follows it.")
-                }
-            }
+            if i + 1 < args.len() && args[i] == "--data" { s.dir = args[i + 1].clone() }
             if i + 1 < args.len() && args[i] == "--ask" { s.draft = args[i + 1].clone() }
         }
-        let child = try { start_claude("haiku")? } catch { _ => {
-            std.sys.Stdio.eprintln("Could not start claude. Is it installed and on PATH?")
-            return 1
-        } }
-        defer child.abort()
-        if !s.draft.is_empty() { send(mut s, mut child) }
-        let buf = std.bytes.Bytes.new()
+        if s.dir.is_empty() { s.dir = "${std.os.env("LOCALAPPDATA") ?? "."}\\Fleet" }
+        try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => s.note = "Could not create ${s.dir}: ${e}" }
+        load(mut s)
+        let runs = Vec.new_linear<Run>()
+        defer runs.drain_with({ move run => run.child.abort() })
+        let picker = Vec.new_linear<Picker>()
+        defer picker.drain_with({ move p => p.child.abort() })
+        if !s.draft.is_empty() { send(mut s, mut runs) }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         while r.next(mut s, { s, mut sh =>
-            sh.window(ui.app.MAIN, "Fleet", WIDTH, HEIGHT)
-            // Only ticks during a reply, so an idle window does no work.
-            if s.busy { sh.every("claude", std.time.millis(33), .Tick) }
+            sh.window(ui.app.MAIN, "Fleet", s.settings.window_width, s.settings.window_height)
+            sh.on_change({ info => .Resized(info.w) })
+            // No fast timer unless an agent is replying or a folder is being picked, so an idle window does no work.
+            if s.any_busy() || s.picking { sh.every("agents", std.time.millis(33), .Tick) }
+            sh.every("rest", std.time.millis(30000), .Rest)
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut _cmds =>
             match move msg {
+                .AddProject => pick_folder(mut s, mut picker)
+                .NewChat(p) => new_chat(mut s, p)
+                .Open(id) => open(mut s, id)
+                .Model(name) => choose_model(mut s, name)
                 .Typed(text) => s.draft = move text
-                .Send => send(mut s, mut child)
-                .Tick => pump(mut s, mut child, mut buf)
+                .Send => send(mut s, mut runs)
+                .Tick => { pump(mut s, mut runs); poll_picker(mut s, mut picker) }
+                .Rest => { pump(mut s, mut runs); rest(mut s, mut runs) }
+                .Resized(w) => {
+                    s.width = w
+                    for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
+                }
                 .Wheel { dy, most } => scroll(mut s, dy, most)
             }
         }) {}
+        // Closing mid-reply keeps what has arrived so far.
+        for i in 0..s.chats.len() { if s.chats[i].busy { save_chat(mut s, i) } }
         0
     }
 }

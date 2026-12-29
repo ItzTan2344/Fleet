@@ -1,0 +1,48 @@
+namespace fleet.store_tests
+
+test "projects, chats and messages come back after saving" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let lib = fleet.store.load_library("d")?
+        assert lib.projects.len() == 0
+        let p = lib.add_project("C:\\code\\Fleet")
+        assert lib.add_project("C:\\code\\Fleet") == p
+        lib.projects[p].chats.push(fleet.store.ChatInfo { id: "a", title: "Tàu \"chiến\"", model: "opus" })
+        fleet.store.save_library("d", lib)?
+        assert fleet.store.load_library("d")? == lib
+        assert lib.projects[p].name() == "Fleet"
+        let said: Vec<fleet.chat.Message> = [fleet.chat.Message { who: .You, text: "xin chào\n\"hi\"" }]
+        fleet.store.save_chat("d", "a", said)?
+        assert fleet.store.load_chat("d", "a")? == said
+    }
+}
+
+test "a damaged file is set aside instead of overwritten" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        std.sys.Fs.write_atomic("d/library.json", "{broken")?
+        assert (try fleet.store.load_library("d")).is_err()
+        assert std.sys.Fs.read_text("d/library.json.damaged")? == "{broken"
+        assert fleet.store.load_library("d")?.projects.len() == 0
+    }
+}
+
+test "settings are written once and may be partial" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        assert fleet.store.load_settings("d")? == fleet.store.Settings {}
+        assert std.sys.Fs.exists("d/settings.json")?
+        std.sys.Fs.write_atomic("d/settings.json", "{\"theme\":{\"primary\":\"#ff0000\"}}")?
+        let s = fleet.store.load_settings("d")?
+        assert s.theme.primary == "#ff0000" && s.theme.font_size == 14.0 && s.models.len() == 4
+    }
+}
+
+test "colors and titles" {
+    assert fleet.store.parse_color("#ff0010") == .Some((0xff0010u32, 1.0))
+    assert fleet.store.parse_color("#000000FF") == .Some((0u32, 1.0))
+    assert fleet.store.parse_color("red") is .None
+    assert fleet.store.short("ệệệệệ", 5) == "ệệệệệ"
+    assert fleet.store.short("ệệệệệệ", 5) == "ệệ..."
+    assert fleet.store.title_of("  fix it\nplease") == "fix it"
+}

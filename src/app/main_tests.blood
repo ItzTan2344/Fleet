@@ -1,19 +1,54 @@
 namespace fleet.app
 
+/// A saved project with one open chat.
+fn sample() -> State needs { std.sys.Fs } {
+    let s = State { dir: "d", width: 1100.0 }
+    let p = s.lib.add_project("C:\\code\\Fleet")
+    for id in ["a", "b"] { s.lib.projects[p].chats.push(fleet.store.ChatInfo { id: id.clone(), title: "Chat ${id}", model: "opus" }) }
+    open(mut s, "a")
+    s
+}
+
 fn on_test(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if move msg is .Wheel { dy, most } { scroll(mut s, dy, most) }
     cmds
 }
 
 test "the wheel scrolls the conversation and stops at both ends" {
-    let s = State {}
-    s.chat.begin(.Agent)
-    for i in 0..200 { s.chat.append("line ${i}\n") }
-    let w = ui.Scene.open<Msg>(64, WIDTH, HEIGHT)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Wheel { x: 200.0, y: 200.0, dy: 0.0 - 100.0 }, draw, on_test)
-    assert s.up == 100.0
-    w.input_with(mut s, .Wheel { x: 200.0, y: 200.0, dy: 500.0 }, draw, on_test)
-    assert s.up == 0.0
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].chat.begin(.Agent)
+        for i in 0..200 { s.chats[0].chat.append("line ${i}\n") }
+        let w = ui.Scene.open<Msg>(64, 1100.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 0.0 - 100.0 }, draw, on_test)
+        assert s.up == 100.0
+        w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 500.0 }, draw, on_test)
+        assert s.up == 0.0
+    }
+}
+
+test "a reply keeps arriving in its own chat after switching away, and is saved" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].chat.begin(.Agent)
+        s.chats[0].busy = true
+        open(mut s, "b")
+        assert !apply(mut s, "a", .Started)
+        assert !apply(mut s, "a", .Block)
+        assert !apply(mut s, "a", .Text("one"))
+        assert !apply(mut s, "a", .Block)
+        assert !apply(mut s, "a", .Text("two"))
+        assert apply(mut s, "a", .Done)
+        finish(mut s, "a")
+        assert s.chats[s.chat_at("b") ?? 9].chat.messages.len() == 0
+        open(mut s, "b")
+        assert s.chat_at("a") is .None
+        open(mut s, "a")
+        assert s.chats[s.chat_at("a") ?? 9].chat.messages[0].text == "one\n\ntwo"
+        assert fleet.store.load_library("d")?.projects[0].chats[0].started
+    }
 }

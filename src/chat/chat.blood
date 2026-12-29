@@ -1,8 +1,14 @@
-/// One conversation as fixed-height visual lines, so any length scrolls by index.
+/// One conversation: its messages, and those messages as fixed-height visual lines, so any length scrolls by index.
 namespace fleet.chat
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Who { You, Agent, Blank }
+
+@derive(Eq, Show, std.Json)
+pub struct Message {
+    pub who: Who
+    pub text: str
+}
 
 pub struct Line {
     pub who: Who
@@ -10,18 +16,29 @@ pub struct Line {
 }
 
 pub struct Chat {
+    pub messages: Vec<Message> = []
     pub lines: Vec<Line> = []
     /// Raw text of the paragraph still being streamed.
     priv tail: str = ""
     /// Index of the first line drawn from `tail`.
     priv tail_at: u64 = 0
     priv who: Who = .Blank
+    /// Characters per line.
+    priv wrap: u64 = 92
 }
 
-pub fn Chat.new() -> Chat { Chat {} }
+/// shortcut: wraps by character count, so wide scripts such as Chinese run past the edge. Switch to
+/// measured text when that matters.
+pub fn Chat.new(messages: Vec<Message>, wrap: u64) -> Chat {
+    let c = Chat { wrap }
+    for m in messages { c.begin(m.who); c.append(m.text) }
+    c
+}
 
-/// shortcut: wraps by character count, switch to measured text when the window becomes resizable.
-pub const WRAP: u64 = 92
+/// Lays the conversation out again for a new line length.
+pub fn Chat.set_wrap(mut c: Chat, wrap: u64) {
+    if wrap != c.wrap { c = Chat.new(c.messages, wrap) }
+}
 
 /// Splits `text` into pieces of at most `max` characters, breaking at a space when there is one.
 pub fn wrap(text: str, max: u64) -> Vec<str> {
@@ -50,19 +67,21 @@ pub fn wrap(text: str, max: u64) -> Vec<str> {
 
 priv fn Chat.relayout(mut c: Chat) {
     while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
-    for piece in wrap(c.tail, WRAP) { c.lines.push(Line { who: c.who, text: piece.clone() }) }
+    for piece in wrap(c.tail, c.wrap) { c.lines.push(Line { who: c.who, text: piece.clone() }) }
 }
 
 /// Starts a new message from `who`.
 pub fn Chat.begin(mut c: Chat, who: Who) {
     if c.lines.len() > 0 { c.lines.push(Line { who: .Blank, text: "" }) }
+    c.messages.push(Message { who, text: "" })
     c.who = who
     c.tail = ""
     c.tail_at = c.lines.len()
 }
 
-/// Appends streamed text to the message in progress. Only its last paragraph is wrapped again.
+/// Appends streamed text to the message in progress, which `begin` must have started. Only its last paragraph is wrapped again.
 pub fn Chat.append(mut c: Chat, text: str) {
+    c.messages[c.messages.len() - 1].text.push(text)
     let parts = text.split("\n")
     for i in 0..parts.len() {
         if i > 0 { c.tail = ""; c.tail_at = c.lines.len() }

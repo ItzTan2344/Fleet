@@ -5,6 +5,7 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 | Folder | Holds |
 |---|---|
 | `src/app` | Window, drawing, input. The only place that uses `ui`. |
+| `src/store` | Settings, projects and chats on disk. |
 | `src/chat` | Conversation state and line wrapping. No I/O. |
 | `src/agent` | Starting agents and reading their output. No UI. |
 | `docs` | Design and measurements. |

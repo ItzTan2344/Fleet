@@ -3,15 +3,29 @@ namespace fleet.claude
 
 @derive(Eq, Show)
 pub enum Event {
+    /// The session exists from here on, so the chat can be resumed.
+    Started
+    /// Another stretch of reply text begins, for example after using a tool.
+    Block
     Text(str)
     Done
+    Failed(str)
     Other
 }
 
 /// Reads one output line. Only visible reply text and the end of a turn matter here.
 pub fn parse(line: str) -> Event {
     // Quotes inside JSON strings are escaped, so these markers cannot appear in message text.
-    if line.contains("\"type\":\"result\"") { return .Done }
+    if line.contains("\"type\":\"result\"") {
+        if !line.contains("\"is_error\":true") { return .Done }
+        for key in ["\"errors\":[", "\"result\":"] {
+            let at = (line.find(key) ?? continue) + key.len()
+            return .Failed(std.json.get_str(line, mut at) ?? continue)
+        }
+        return .Failed("Claude reported an error")
+    }
+    if line.contains("\"subtype\":\"init\"") { return .Started }
+    if line.contains("\"content_block\":{\"type\":\"text\"") { return .Block }
     let mark = "\"type\":\"text_delta\",\"text\":"
     let found = line.find(mark) ?? return .Other
     let at = found + mark.len()
@@ -25,4 +39,16 @@ pub fn message(text: str) -> str {
     out.push(std.json.encode(text))
     out.push("}}\n")
     out
+}
+
+/// Starts Claude in `folder`, on a new session named `id` or resuming it.
+pub fn start(folder: str, id: str, resume: bool, model: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("claude")
+    cmd.cwd = folder.clone()
+    for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+              "--include-partial-messages", "--verbose", "--model", model.clone(),
+              if resume { "--resume" } else { "--session-id" }, id.clone()] {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.spawn_stdin(cmd)?
 }

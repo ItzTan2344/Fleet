@@ -1,0 +1,51 @@
+/// What the user can change in `settings.json`. A key left out keeps its default.
+namespace fleet.store
+
+@derive(Eq, Show, std.Json)
+pub struct Settings {
+    /// Names passed to `claude --model`. New chats start with the first.
+    pub models: Vec<str> = ["opus", "sonnet", "haiku", "fable"]
+    /// How long a chat's Claude stays ready after its last reply. It takes about 4 s to start again.
+    pub keep_ready_minutes: u64 = 5
+    pub window_width: f32 = 1100.0
+    pub window_height: f32 = 760.0
+    pub theme: Theme = Theme {}
+}
+
+/// Colors are `#rrggbb` or `#rrggbbaa`. Sizes are in points. Defaults follow T3 Code's dark theme.
+@derive(Eq, Show, std.Json)
+pub struct Theme {
+    pub background: str = "#000000"
+    pub sidebar: str = "#111111"
+    pub text: str = "#f5f5f5"
+    pub muted: str = "#a3a3a3"
+    pub primary: str = "#3f6ae8"
+    pub hover: str = "#1a1a1a"
+    pub selected: str = "#262626"
+    pub input: str = "#141414"
+    pub input_border: str = "#2e2e2e"
+    pub your_message: str = "#1a1a1a"
+    pub font_size: f32 = 14.0
+    pub small_font_size: f32 = 12.0
+    pub line_height: f32 = 22.0
+    pub sidebar_width: f32 = 256.0
+    pub sidebar_row_height: f32 = 30.0
+    /// Widest the conversation gets before it is centered.
+    pub chat_width: f32 = 768.0
+    pub padding: f32 = 10.0
+    pub radius: f32 = 8.0
+}
+
+/// Reads a `#rrggbb` or `#rrggbbaa` color as (rgb, opacity).
+pub fn parse_color(text: str) -> Option<(u32, f32)> {
+    if !text.starts_with("#") || (text.len() != 7 && text.len() != 9) { return .None }
+    let n: u64 = 0
+    for i in 1..text.len() {
+        let b = text.byte(i)
+        let digit = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 }
+            else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return .None }
+        n = n * 16 + digit.to_u64()
+    }
+    if text.len() == 7 { return .Some((n.to_u32(), 1.0)) }
+    .Some(((n / 256).to_u32(), (n % 256).to_f32() / 255.0))
+}
