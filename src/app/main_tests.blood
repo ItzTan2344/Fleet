@@ -280,3 +280,21 @@ test "a link leads to a page or a file on this computer, and to nothing else" {
     assert of("src/a.blood") == "C:\\code\\src\\a.blood" && of("./a.txt") == "C:\\code\\a.txt"
     for bad in ["file://server/share/a", "\\\\server\\a", "//server/a", "/a", "conversation://1", "javascript:alert(1)", "ms-settings:x", "https://a b", "http://a\"b", "a%22b", "a\nb", "C:a.txt", "a.txt:stream", ""] { assert of(bad) == "no" }
 }
+
+test "switching chats keeps each chat's unsent draft and updates the window title" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        assert window_title(s) == "Chat a — Fleet"
+        s.draft.put("half written")
+        attach(mut s, "C:\\a.png")
+        open(mut s, "b")
+        assert window_title(s) == "Chat b — Fleet"
+        assert s.draft.text() == "" && s.draft.files.is_empty()
+        s.draft.put("other draft")
+        open(mut s, "a")
+        assert s.draft.text() == "half written" && s.draft.files == ["C:\\a.png"]
+        open(mut s, "b")
+        assert s.draft.text() == "other draft" && s.draft.files.is_empty()
+    }
+}

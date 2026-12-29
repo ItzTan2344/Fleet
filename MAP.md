@@ -50,11 +50,11 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 
 ## Small fixes, any time
 
-- [ ] Chinese and Japanese text runs past the edge
+- [x] Chinese and Japanese text stays inside the edge
 - [x] Steps taken by a helper agent, except Antigravity's, which does not report them
 - [x] Work left running after a reply shows as working, and what follows arrives at once
 - [x] Links in replies
-- [ ] Own app icon
+- [x] Own app icon
 - [x] Drop files on the window
 - [ ] Modern folder and file pickers, waiting for [a fix in Blood](https://github.com/anomalyco/blood/issues/214)
 

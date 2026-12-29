@@ -79,16 +79,19 @@ pub fn Library.add_project(mut lib: Library, path: str) -> u64 {
 /// The first line of a message, shortened to serve as a chat title.
 pub fn title_of(text: str) -> str { short(text.trim().split("\n")[0], 60) }
 
-/// At most `max` characters, ending in "..." when something was cut.
+/// At most `max` display columns, ending in "..." when something was cut.
 pub fn short(text: str, max: u64) -> str {
-    let count: u64 = 0
+    let cols: u64 = 0
     let at: u64 = 0
     let cut: u64 = 0
+    let limit = if max > 3 { max - 3 } else { 0 }
     while at < text.len() {
-        if count + 3 == max { cut = at }
-        if count == max { return "${text[0..cut]}..." }
-        at += std.text.decode_char(text, at).len
-        count += 1
+        let d = std.text.decode_char(text, at)
+        let w = fleet.chat.char_width(d.c)
+        if cols + w > max { return "${text[0..cut]}..." }
+        cols += w
+        at += d.len
+        if cols <= limit { cut = at }
     }
     text.clone()
 }

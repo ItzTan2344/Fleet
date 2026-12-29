@@ -68,8 +68,7 @@ pub struct Chat {
     priv wrap: u64 = 92
 }
 
-/// shortcut: wraps by character count, so wide scripts such as Chinese run past the edge. Switch to
-/// measured text when that matters.
+/// Lays out messages wrapped to `wrap` display columns.
 pub fn Chat.new(messages: Vec<Message>, wrap: u64) -> Chat {
     let c = Chat { messages: messages.clone(), wrap }
     c.lay_out()
@@ -238,26 +237,53 @@ pub fn Chat.excerpt(c: Chat, from_line: u64, from: u64, to_line: u64, to: u64) -
     out
 }
 
-/// Splits `text` into pieces of at most `max` characters, breaking at a space when there is one.
+/// Display columns taken by one Unicode scalar: 0 for combining marks, 2 for wide scripts
+/// such as Chinese, Japanese, Korean and emoji, 1 for everything else.
+pub fn char_width(c: u32) -> u64 {
+    if (c >= 0x0300 && c <= 0x036F)
+        || (c >= 0x1AB0 && c <= 0x1AFF)
+        || (c >= 0x1DC0 && c <= 0x1DFF)
+        || (c >= 0x200B && c <= 0x200F)
+        || (c >= 0x20D0 && c <= 0x20FF)
+        || (c >= 0xFE00 && c <= 0xFE0F)
+        || (c >= 0xFE20 && c <= 0xFE2F)
+        || (c >= 0xE0100 && c <= 0xE01EF) { return 0 }
+    if (c >= 0x1100 && c <= 0x115F)
+        || c == 0x2329 || c == 0x232A
+        || (c >= 0x2E80 && c <= 0x303E)
+        || (c >= 0x3040 && c <= 0xA4CF)
+        || (c >= 0xAC00 && c <= 0xD7A3)
+        || (c >= 0xF900 && c <= 0xFAFF)
+        || (c >= 0xFE10 && c <= 0xFE19)
+        || (c >= 0xFE30 && c <= 0xFE6F)
+        || (c >= 0xFF00 && c <= 0xFF60)
+        || (c >= 0xFFE0 && c <= 0xFFE6)
+        || (c >= 0x1F300 && c <= 0x1FAFF)
+        || (c >= 0x20000 && c <= 0x3FFFD) { return 2 }
+    1
+}
+
+/// Splits `text` into pieces of at most `max` display columns, breaking at spaces or wide characters when possible.
 pub fn wrap(text: str, max: u64) -> Vec<str> {
     let out: Vec<str> = []
     let start: u64 = 0
-    let space: u64 = 0
+    let cut_at: u64 = 0
     let at: u64 = 0
-    let count: u64 = 0
+    let cols: u64 = 0
     let n = text.len()
     while at < n {
         let d = std.text.decode_char(text, at)
-        if count >= max {
-            let cut = if space > start { space } else { at }
+        let w = char_width(d.c)
+        if cols > 0 && cols + w > max {
+            let cut = if cut_at > start { cut_at } else { at }
             out.push(text[start..cut].clone())
             start = cut
-            count = 0
-            for c in text[start..at].chars() { let _ = c; count += 1 }
+            cols = 0
+            for c in text[start..at].chars() { cols += char_width(c) }
         }
         at += d.len
-        count += 1
-        if d.c == ' ' { space = at }
+        cols += w
+        if d.c == ' ' || w == 2 { cut_at = at }
     }
     out.push(text[start..n].clone())
     out

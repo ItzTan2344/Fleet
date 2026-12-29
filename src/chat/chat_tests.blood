@@ -13,6 +13,19 @@ test "wrap splits a long word and keeps characters whole" {
     assert std.text.join(parts, "") == "ệệệệệ"
 }
 
+test "wrap counts Chinese and Japanese characters as double width" {
+    let zh = fleet.chat.wrap("你好世界朋友", 6)
+    assert zh.len() == 2 && zh[0] == "你好世" && zh[1] == "界朋友"
+    let ja = fleet.chat.wrap("こんにちは世界", 8)
+    assert ja.len() == 2 && ja[0] == "こんにち" && ja[1] == "は世界"
+    let mixed = fleet.chat.wrap("Note: 你好世界", 10)
+    assert mixed.len() == 2 && mixed[0] == "Note: 你好" && mixed[1] == "世界"
+    let after_cjk = fleet.chat.wrap("你好hello", 6)
+    assert after_cjk.len() == 2 && after_cjk[0] == "你好" && after_cjk[1] == "hello"
+    let tight = fleet.chat.wrap("你", 1)
+    assert tight.len() == 1 && tight[0] == "你"
+}
+
 test "streamed pieces give the same lines as the whole text" {
     let a = fleet.chat.Chat.new([], 92)
     a.say("one two\nthree")

@@ -1,0 +1,38 @@
+# Chinese and Japanese text wraps inside the chat column and shortens cleanly in titles.
+project src
+say 这是一段很长的中文测试文本，用来确认窗口里的中文内容会自动换行而不会超出聊天区域的右边界，同时也检查侧边栏和标题栏里的中文标题是否正确截断。日本語のテキストも同様に折り返されて右端からはみ出さないことを確認します。
+wait 10
+expect 这是一段很长的中文测试文本
+shot cjk.png
+
+# Unsent drafts stay with their chat when switching away and back.
+type unsent draft text
+key Ctrl+n
+expect New chat
+expect-not unsent draft text
+say second chat
+wait 10
+expect You said: second chat
+click 这是一段
+expect unsent draft text
+
+# F2 starts renaming, and Escape cancels both renaming and deleting.
+key F2
+expect Save
+key Escape
+expect-not Save
+click Delete
+expect Delete this chat for good?
+key Escape
+expect-not Delete this chat for good?
+
+# Scrolling up shows a jump-to-latest button that snaps back to the newest line.
+fill 200
+expect Answer 199
+wheel 600 300 -2000
+expect-not Answer 199
+expect ↓ Latest
+shot latest.png
+click ↓ Latest
+expect Answer 199
+expect-not ↓ Latest

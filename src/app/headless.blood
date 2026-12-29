@@ -170,6 +170,7 @@ fn key_of(name: str) -> (ui.KeyIn, ui.Mods) fails { Stuck } {
         "Right" => .Right
         "Up" => .Up
         "Down" => .Down
+        "F2" => .F { n: 2u8 }
         _ => if last.len() == 1 { .Char { ch: last.byte(0).to_u32() } } else { fail stuck("Unknown key: ${name}") }
     }
     (key, mods)
