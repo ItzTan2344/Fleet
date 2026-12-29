@@ -4,6 +4,8 @@ A light native Windows app for talking to coding agents, written entirely in
 [Blood](https://github.com/anomalyco/blood). Early: projects with saved Claude chats, several at once, and a
 model choice per chat. It shows each tool Claude uses and the lines it changes, and can stop it.
 
+Enter sends, Shift+Enter starts a new line. Drag over a chat and press Ctrl+C to copy.
+
 Inspired by [T3 Code](https://github.com/pingdotgg/t3code). Unofficial, and it shares no code or branding with it.
 
 ## Build

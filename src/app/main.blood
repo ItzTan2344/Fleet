@@ -6,7 +6,16 @@ enum Msg {
     NewChat(u64)
     Open(str)
     Model(str)
-    Typed(str)
+    /// Text typed into the message.
+    Put(str)
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Composing(str)
+    DraftFocus(bool)
+    /// The mouse went down at this byte of the message.
+    Point { at: u64, extend: bool, word: bool }
+    PointTo(u64)
+    PointEnd
+    DraftScroll(bool)
     Send
     Stop
     /// Show or hide the details of the tool at this message.
@@ -17,7 +26,43 @@ enum Msg {
     Rest
     Resized(f32)
     Wheel { dy: f32, most: f32 }
+    /// The mouse went down at this place in the conversation.
+    Pick(Spot, bool)
+    /// It moved there while down, `push` past the top or bottom edge.
+    PickTo { to: Spot, push: f32, most: f32 }
+    PickEnd
+    Copy { from_line: u64, from: u64, to_line: u64, to: u64 }
+    /// Keep what has arrived of replies still running.
+    Save
+    AskRename
+    Naming(str)
+    Rename
+    AskDelete
+    Delete
+    /// Leave the rename box or the delete question.
+    Cancel
+    RemoveProject(u64)
 }
+
+/// A place in the conversation: a line, and how far across it. `draw` turns that into a character.
+@derive(Copy, Eq)
+struct Spot {
+    line: u64
+    x: f32
+}
+
+/// Selected conversation text.
+@derive(Copy)
+struct Picked {
+    from: Spot
+    to: Spot
+    /// Whether whole words are selected, after a double-click.
+    word: bool
+    held: bool = true
+}
+
+/// What the header of the open chat shows.
+enum Header { Title, Renaming(str), Deleting }
 
 /// A chat held in memory: the one on screen, and any still being answered.
 struct OpenChat {
@@ -26,6 +71,8 @@ struct OpenChat {
     busy: bool = false
     /// Whether the user asked the reply to stop.
     stopping: bool = false
+    /// Whether something arrived since the last save.
+    unsaved: bool = false
 }
 
 struct State {
@@ -33,7 +80,9 @@ struct State {
     settings: fleet.store.Settings = fleet.store.Settings {}
     lib: fleet.store.Library = fleet.store.Library {}
     chats: Vec<OpenChat> = []
-    draft: str = ""
+    draft: Draft = Draft.new("")
+    picked: Option<Picked> = .None
+    header: Header = .Title
     /// Distance scrolled up from the newest line, so new text stays in view at zero.
     up: f32 = 0.0
     note: str = ""
@@ -74,25 +123,36 @@ fn State.any_busy(s: State) -> bool {
 
 fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(s.up - dy, 0.0, most) }
 
+fn State.wrap(s: State) -> u64 { wrap_for(s.settings.theme, s.width) }
+
 fn save_library(mut s: State) needs { std.sys.Fs } {
     try { fleet.store.save_library(s.dir, s.lib)? } catch { e => s.note = "Could not save: ${e}" }
 }
 
 fn save_chat(mut s: State, at: u64) needs { std.sys.Fs } {
-    try { fleet.store.save_chat(s.dir, s.chats[at].id, s.chats[at].chat.messages)? } catch { e => s.note = "Could not save: ${e}" }
+    try { fleet.store.save_chat(s.dir, s.chats[at].id, s.chats[at].chat.messages)?; s.chats[at].unsaved = false } catch { e => s.note = "Could not save: ${e}" }
+}
+
+/// Saves replies that are still arriving, so a crash costs two seconds of text at most.
+fn save_replies(mut s: State) needs { std.sys.Fs } {
+    for i in 0..s.chats.len() { if s.chats[i].unsaved { save_chat(mut s, i) } }
 }
 
 fn open(mut s: State, id: str) needs { std.sys.Fs } {
     s.note = ""
     if s.chat_at(id) is .None {
         let said = try { fleet.store.load_chat(s.dir, id)? } catch { e => { s.note = "Could not open this chat: ${e}"; return } }
-        s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new(said, wrap_for(s.settings.theme, s.width)) })
+        s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new(said, s.wrap()) })
+        // A tool still marked as running was cut off by a crash.
+        s.chats[s.chats.len() - 1].chat.settle()
     }
     s.chats.retain({ c => c.busy || c.id == id })
     s.up = 0.0
+    s.picked = .None
+    s.header = .Title
     if s.lib.open != id {
         s.lib.open = id.clone()
-        s.draft = ""
+        s.draft = Draft.new("")
         save_library(mut s)
     }
 }
@@ -105,6 +165,77 @@ fn new_chat(mut s: State, p: u64) needs { std.sys.Fs, std.sys.Random, std.sys.Cl
     let info = fleet.store.ChatInfo { id: id.clone(), model: if s.settings.models.is_empty() { "opus" } else { s.settings.models[0].clone() } }
     s.lib.projects[p].chats.insert(0, info) ?? return
     open(mut s, id)
+}
+
+fn rename(mut s: State) needs { std.sys.Fs } {
+    if s.header is .Renaming(name) && !name.trim().is_empty() && s.lib.find(s.lib.open) is .Some((p, c)) {
+        s.lib.projects[p].chats[c].title = name.trim().clone()
+        save_library(mut s)
+    }
+    s.header = .Title
+}
+
+/// Deletes the open chat for good, stopping its Claude first.
+fn delete_chat(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
+    s.header = .Title
+    let id = s.lib.open.clone()
+    let (p, c) = s.lib.find(id) ?? return
+    let before = s.lib.clone()
+    let _ = s.lib.projects[p].chats.remove(c) ?? return
+    s.lib.open = ""
+    // The list goes first: a chat still listed must never have lost its messages.
+    try { fleet.store.save_library(s.dir, s.lib)? } catch { e => {
+        s.lib = before
+        s.note = "Could not delete this chat: ${e}"
+        return
+    } }
+    if run_at(runs, id) is .Some(r) { stop(mut runs, r) }
+    s.chats.retain({ x => x.id != id })
+    s.draft = Draft.new("")
+    s.picked = .None
+    s.note = ""
+    try { fleet.store.delete_chat(s.dir, id)? } catch { e => s.note = "The chat is off the list, but its file could not be deleted: ${e}" }
+}
+
+/// Takes a project off the list. Its folder and saved chats stay, and adding the folder again brings them back.
+fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Process, std.sys.Fs } {
+    let project = s.lib.projects[p].clone()
+    for c in project.chats {
+        if s.is_busy(c.id) { s.note = "Claude is still working in ${project.name()}. Stop it first."; return }
+    }
+    s.lib.projects[p].hidden = true
+    s.note = ""
+    for c in project.chats {
+        if run_at(runs, c.id) is .Some(r) { stop(mut runs, r) }
+        if s.lib.open == c.id {
+            s.lib.open = ""
+            s.draft = Draft.new("")
+            s.picked = .None
+            s.header = .Title
+        }
+    }
+    let open = s.lib.open.clone()
+    s.chats.retain({ x => x.busy || x.id == open })
+    save_library(mut s)
+}
+
+fn to_clipboard(mut s: State, host: u64, text: str) needs { ui.WindowHost } {
+    if !ui.engine.host_clipboard_write(host, text) { s.note = "Could not copy. Another app may be using the clipboard." }
+}
+
+/// Applies a key to the message being written.
+fn edit_draft(mut s: State, host: u64, key: ui.KeyIn, mods: ui.Mods) needs { ui.WindowHost } {
+    match ui.edit_key(key, mods) {
+        .Copy => { let text = s.draft.selected(); to_clipboard(mut s, host, text) }
+        .Cut => if !s.draft.sel.is_empty() {
+            let text = s.draft.selected()
+            if ui.engine.host_clipboard_write(host, text) { s.draft.put("") } else { s.note = "Could not cut. Another app may be using the clipboard." }
+        }
+        .Paste => if ui.engine.host_clipboard_read(host) is .Some(text) { s.draft.paste(text) }
+        _ => { let wrap = s.wrap(); s.draft.key(key, mods, wrap) }
+    }
+    let wrap = s.wrap()
+    s.draft.reveal(wrap)
 }
 
 fn choose_model(mut s: State, model: str) needs { std.sys.Fs } {
@@ -123,7 +254,7 @@ fn stop(mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
 }
 
 fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
-    let text = s.draft.trim().clone()
+    let text = s.draft.text().trim().clone()
     let (p, c) = s.lib.find(s.lib.open) ?? return
     let at = s.chat_at(s.lib.open) ?? return
     if s.chats[at].busy || text.is_empty() { return }
@@ -146,7 +277,7 @@ fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } 
     runs[r].rests = 0
     s.chats[at].chat.ask(text)
     s.chats[at].busy = true
-    s.draft = ""
+    s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
     s.up = 0.0
     s.note = ""
     save_chat(mut s, at)
@@ -192,6 +323,7 @@ fn describe(name: str, input: str, folder: str) -> str {
 /// Shows or hides a tool's details, keeping the clicked line where it is.
 fn toggle(mut s: State, message: u64, view_h: f32) {
     let at = s.chat_at(s.lib.open) ?? return
+    s.picked = .None
     let before = s.chats[at].chat.lines.len().to_f32()
     s.chats[at].chat.toggle(message)
     let after = s.chats[at].chat.lines.len().to_f32()
@@ -202,6 +334,7 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
 /// Applies one event to its chat. Returns whether the turn is over.
 fn apply(mut s: State, id: str, event: fleet.claude.Event) -> bool needs { std.sys.Fs } {
     let at = s.chat_at(id) ?? return true
+    s.chats[at].unsaved = true
     match event {
         .Started => {
             if s.lib.find(id) is .Some((p, c)) && !s.lib.projects[p].chats[c].started {
@@ -302,7 +435,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         for i in 0..args.len() {
             if i + 1 < args.len() && args[i] == "--data" { s.dir = args[i + 1].clone() }
-            if i + 1 < args.len() && args[i] == "--ask" { s.draft = args[i + 1].clone() }
+            if i + 1 < args.len() && args[i] == "--ask" { s.draft = Draft.new(args[i + 1]) }
         }
         if s.dir.is_empty() { s.dir = "${std.os.env("LOCALAPPDATA") ?? "."}\\Fleet" }
         try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => s.note = "Could not create ${s.dir}: ${e}" }
@@ -311,22 +444,35 @@ pub fn main() -> u8 {
         defer runs.drain_with({ move run => run.child.abort() })
         let picker = Vec.new_linear<Picker>()
         defer picker.drain_with({ move p => p.child.abort() })
-        if !s.draft.is_empty() { send(mut s, mut runs) }
+        if s.draft.doc.len() > 0 { send(mut s, mut runs) }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
+        // The native window, for the clipboard.
+        let host: u64 = 0
         while r.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, "Fleet", s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w) })
             // No fast timer unless an agent is replying or a folder is being picked, so an idle window does no work.
             if s.any_busy() || s.picking { sh.every("agents", std.time.millis(33), .Tick) }
+            if s.any_busy() { sh.every("save", std.time.millis(2000), .Save) }
             sh.every("rest", std.time.millis(30000), .Rest)
-        }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut _cmds =>
+        }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
             match move msg {
                 .AddProject => pick_folder(mut s, mut picker)
-                .NewChat(p) => new_chat(mut s, p)
-                .Open(id) => open(mut s, id)
+                .NewChat(p) => { new_chat(mut s, p); cmds.focus(draft_id()) }
+                .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
                 .Model(name) => choose_model(mut s, name)
-                .Typed(text) => s.draft = move text
+                .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap) }
+                .Key { key, mods } => edit_draft(mut s, host, key, mods)
+                .Composing(text) => s.draft.composing = move text
+                .DraftFocus(on) => { s.draft.focused = on; if !on { s.draft.composing = "" } }
+                .Point { at, extend, word } => {
+                    if word { s.draft.select_word(at) } else { s.draft.place(at, extend) }
+                    s.draft.held = true
+                }
+                .PointTo(at) => s.draft.place(at, true)
+                .PointEnd => s.draft.held = false
+                .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
                 .Send => send(mut s, mut runs)
                 .Stop => stop_reply(mut s, mut runs)
                 .Toggle { at, view_h } => toggle(mut s, at, view_h)
@@ -334,11 +480,33 @@ pub fn main() -> u8 {
                 .Rest => { pump(mut s, mut runs); rest(mut s, mut runs) }
                 .Resized(w) => {
                     s.width = w
+                    s.picked = .None
                     for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
                 }
                 .Wheel { dy, most } => scroll(mut s, dy, most)
+                .Pick(at, word) => s.picked = .Some(Picked { from: at, to: at, word })
+                .PickTo { to, push, most } => {
+                    if s.picked is .Some(p) { s.picked = .Some(Picked { to, ..p }) }
+                    if push != 0.0 { scroll(mut s, push, most) }
+                }
+                .PickEnd => if s.picked is .Some(p) { s.picked = .Some(Picked { held: false, ..p }) }
+                .Copy { from_line, from, to_line, to } => if s.chat_at(s.lib.open) is .Some(at) {
+                    let text = s.chats[at].chat.excerpt(from_line, from, to_line, to)
+                    to_clipboard(mut s, host, text)
+                }
+                .Save => save_replies(mut s)
+                .AskRename => if s.lib.find(s.lib.open) is .Some((p, c)) {
+                    s.header = .Renaming(s.lib.projects[p].chats[c].title.clone())
+                    cmds.focus(name_id())
+                }
+                .Naming(name) => s.header = .Renaming(move name)
+                .Rename => { rename(mut s); cmds.focus(draft_id()) }
+                .AskDelete => s.header = .Deleting
+                .Delete => delete_chat(mut s, mut runs)
+                .Cancel => { s.header = .Title; cmds.focus(draft_id()) }
+                .RemoveProject(p) => remove_project(mut s, mut runs, p)
             }
-        }) {}
+        }) { host = r.window_handle(ui.app.MAIN) }
         // Closing mid-reply keeps what has arrived so far.
         for i in 0..s.chats.len() { if s.chats[i].busy { s.chats[i].chat.settle(); save_chat(mut s, i) } }
         0

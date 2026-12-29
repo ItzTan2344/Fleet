@@ -32,3 +32,14 @@ The two scrolling runs used different window sizes and wheel timing, so do not c
 | Fleet, Claude working and replying | 94 MB | 1.9% |
 
 The 5 seconds of "working and replying" may include Claude starting up, so it can read lower than pure streaming.
+
+## After everyday comfort, same day
+
+| | Memory | CPU |
+|---|---|---|
+| Fleet, idle, 1,000 messages loaded | 93 MB | under 0.1% |
+| Fleet, scrolling | 93 MB | 1% |
+| Fleet, Claude replying | 96 MB | 3.4% |
+
+Every other message was a formatted reply. The wheel turned about 12 times a second, slower than a hard scroll by
+hand, so do not compare the scrolling row with the ones above.

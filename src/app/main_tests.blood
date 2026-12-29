@@ -10,7 +10,18 @@ fn sample() -> State needs { std.sys.Fs } {
 }
 
 fn on_test(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if move msg is .Wheel { dy, most } { scroll(mut s, dy, most) }
+    match move msg {
+        .Wheel { dy, most } => scroll(mut s, dy, most)
+        .Put(text) => s.draft.put(text)
+        .Key { key, mods } => s.draft.key(key, mods, 40)
+        .Send => s.note = "sent"
+        .Pick(at, word) => s.picked = .Some(Picked { from: at, to: at, word })
+        .PickTo { to, .. } => if s.picked is .Some(p) { s.picked = .Some(Picked { to, ..p }) }
+        .Copy { from_line, from, to_line, to } => s.note = s.chats[0].chat.excerpt(from_line, from, to_line, to)
+        .Naming(name) => s.header = .Renaming(move name)
+        .Rename => s.note = "rename"
+        _ => ()
+    }
     cmds
 }
 
@@ -84,5 +95,148 @@ test "stopping a reply marks it and what was running" {
         let said = fleet.store.load_chat("d", "a")?
         assert said[0].progress is .Failed && said[1].text == "[Stopped]"
         assert !s.chats[0].busy && !s.chats[0].stopping
+    }
+}
+
+test "the message box takes several lines, and only Enter alone sends" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        let w = ui.Scene.open<Msg>(64, 1100.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Focus { id: draft_id() }, draw, on_test)
+        w.input_with(mut s, .Commit { text: "one" }, draw, on_test)
+        w.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { shift: true } }, draw, on_test)
+        w.input_with(mut s, .Commit { text: "two" }, draw, on_test)
+        assert s.draft.text() == "one\ntwo" && s.note == ""
+        w.input_with(mut s, .Key { key: .Up }, draw, on_test)
+        w.input_with(mut s, .Key { key: .Backspace }, draw, on_test)
+        assert s.draft.text() == "on\ntwo"
+        w.input_with(mut s, .Key { key: .Enter }, draw, on_test)
+        assert s.note == "sent"
+    }
+}
+
+test "dragging over the conversation selects text that can be copied" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].chat.say("first line\nsecond **bold** line")
+        let w = ui.Scene.open<Msg>(64, 1100.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let list = w.slab.shown.presented[w.slab.shown.find(ui.key("root").child("main").child("chat")) ?? 0]
+        w.input_with(mut s, .Down { x: list.x + 10.0, y: list.y + 5.0 }, draw, on_test)
+        w.input_with(mut s, .Move { x: list.x + 700.0, y: list.y + 30.0 }, draw, on_test)
+        w.input_with(mut s, .Up { x: list.x + 700.0, y: list.y + 30.0 }, draw, on_test)
+        assert s.picked is .Some(p) && p.to.line == 1 && p.from.line == 0
+        // Shortcuts work from the frame on screen, so show one.
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }, draw, on_test)
+        assert s.note == "first line\nsecond bold line"
+    }
+}
+
+test "the draft edits across lines, undoes, and pastes with plain line breaks" {
+    let d = Draft.new("abc")
+    d.paste("\r\nlonger line\rz")
+    assert d.text() == "abc\nlonger line\nz"
+    d.key(.Up, ui.Mods {}, 40)
+    assert d.sel.caret == 5
+    d.key(.End, ui.Mods { shift: true }, 40)
+    assert d.selected() == "onger line"
+    d.paste("onger line")
+    assert d.sel.is_empty() && d.sel.caret == 15
+    d.key(.Home, ui.Mods {}, 40)
+    d.key(.Right, ui.Mods {}, 40)
+    d.key(.End, ui.Mods { shift: true }, 40)
+    d.key(.Delete, ui.Mods {}, 40)
+    assert d.text() == "abc\nl\nz"
+    d.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, 40)
+    assert d.text() == "abc\nlonger line\nz"
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, 40)
+    d.put("ệ")
+    d.key(.Backspace, ui.Mods {}, 40)
+    assert d.text() == "" && d.height(40) == 1
+}
+
+test "a long draft scrolls to keep the caret in view" {
+    let d = Draft.new("1\n2\n3\n4\n5\n6\n7\n8\n9\n10")
+    d.reveal(40)
+    assert d.height(40) == DRAFT_ROWS && d.top == 2
+    d.place(0, false)
+    d.reveal(40)
+    assert d.top == 0
+    // Where a long line breaks, End stays on its own row.
+    let e = Draft.new("aaa bbb ccc")
+    e.place(0, false)
+    e.key(.End, ui.Mods {}, 7)
+    assert e.sel.caret == 3
+}
+
+test "a chat is renamed, but never to nothing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.header = .Renaming("  Better name ")
+        rename(mut s)
+        assert s.lib.projects[0].chats[0].title == "Better name"
+        s.header = .Renaming("  ")
+        rename(mut s)
+        assert fleet.store.load_library("d")?.projects[0].chats[0].title == "Better name"
+    }
+}
+
+test "deleting a chat removes its file and leaves the others" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        for i in 0..2 { fleet.store.save_chat("d", if i == 0 { "a" } else { "b" }, s.chats[0].chat.messages)? }
+        let runs = Vec.new_linear<Run>()
+        defer runs.drain_with({ move run => run.child.abort() })
+        delete_chat(mut s, mut runs)
+        assert !std.sys.Fs.exists("d/chats/a.json")? && std.sys.Fs.exists("d/chats/b.json")?
+        let lib = fleet.store.load_library("d")?
+        assert lib.find("a") is .None && lib.find("b") is .Some(_) && lib.open == ""
+        assert s.chats.is_empty()
+        // Nothing is open now, so a second press does nothing.
+        delete_chat(mut s, mut runs)
+        assert s.lib.find("b") is .Some(_)
+    }
+}
+
+test "a removed project keeps its chats and gets them back when added again" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        fleet.store.save_chat("d", "a", s.chats[0].chat.messages)?
+        let runs = Vec.new_linear<Run>()
+        defer runs.drain_with({ move run => run.child.abort() })
+        s.chats[0].busy = true
+        remove_project(mut s, mut runs, 0)
+        assert !s.lib.projects[0].hidden && !s.note.is_empty()
+        s.chats[0].busy = false
+        remove_project(mut s, mut runs, 0)
+        assert fleet.store.load_library("d")?.projects[0].hidden && s.lib.open == ""
+        assert std.sys.Fs.exists("d/chats/a.json")?
+        assert s.lib.add_project("C:\\code\\Fleet") == 0
+        assert !s.lib.projects[0].hidden && s.lib.projects[0].chats.len() == 2
+    }
+}
+
+test "a reply is saved while it is still arriving, and its open tool is not running after a crash" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].busy = true
+        assert !apply(mut s, "a", .Text("half an ans"))
+        assert !apply(mut s, "a", .Tool { id: "t1", name: "Bash", input: "ls" })
+        save_replies(mut s)
+        assert !s.chats[0].unsaved
+        let after = State { dir: "d", width: 1100.0, lib: s.lib.clone() }
+        open(mut after, "a")
+        assert after.chats[0].chat.messages[0].text == "half an ans"
+        assert after.chats[0].chat.messages[1].progress is .Failed
     }
 }

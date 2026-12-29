@@ -29,3 +29,16 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Stop interrupts, a second press kills.** Interrupting keeps Claude running and ready. If it does not react,
   the second press ends its process, and the next message resumes the session.
 - **Long output is cut** at 300 lines or 20,000 bytes per tool, to keep saved chats small.
+
+## Everyday comfort
+
+- **Only the formatting replies really use:** bold, inline code, headings, lists and code blocks. Anything else, such
+  as tables and italics, shows as Claude wrote it. Your own messages are never reformatted. Copying gives the text as shown, without the marks.
+- **Own message box.** Blood's one-line field drops line breaks and its larger editor does not take keys on Windows,
+  so Fleet draws the box itself. Enter sends, Shift+Enter starts a new line, and it scrolls after 8 lines.
+- **Removing a project only hides it.** Its folder and chats stay, and adding the folder again brings the chats back.
+  A project with a reply in progress cannot be removed.
+- **Deleting a chat is final** and also stops its Claude. The list is saved before the file goes, so a crash in
+  between leaves an unused file, never a chat that cannot open.
+- **Replies are saved every 2 seconds** while they arrive, so a crash loses at most the last moments. The chat then
+  continues in the same Claude session.
