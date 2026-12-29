@@ -16,6 +16,21 @@ mistakes, `list` for all topics.
 
 If `blood` is not found, add `%LOCALAPPDATA%\Programs\Blood\bin` to `PATH`.
 
+## Finding things cheaply
+
+Reading whole files and Blood's library source is what fills a thread here. Go down this list and stop when you have the answer:
+
+1. **Where to change something:** the table in the README of [src/app](src/app/README.md), [src/agent](src/agent/README.md) or
+   [src/chat](src/chat/README.md). Read only the one you need.
+2. **What a file holds:** `blood map --outline src/app/draw.blood` lists every function with its purpose, at a tenth of the size.
+3. **One function or type:** `blood show fleet.app.sidebar`. Who uses it: `blood show --callers fleet.app.item`.
+4. **The window library:** [docs/blood-ui.md](docs/blood-ui.md), before writing any drawing or input code.
+5. **Anything else in Blood:** `blood show --docs NAME` for one name you know, `blood map --sig "*clipboard*"` to search.
+   **Never list a whole package:** `blood map --sig "ui.*"` prints about 250 KB. Pipe searches through `Select-Object -First 40`.
+6. **Library source** only when all of that fails, and then only the lines you need. Add what you learned to `docs/blood-ui.md`.
+
+Print only the part of long output you need, and do not open a picture again unless it changed.
+
 ## Commands
 
 Everything runs without a window, a login or the network, so never ask the user to look at or click something you can
@@ -71,4 +86,4 @@ sample output lines for agents, never a real agent or the real disk.
 
 `.agents/skills/blood` is an unedited copy from the Blood install, currently 0.0.26. After a Blood update, copy
 `SKILL.md`, `references` and `examples` again from `%LOCALAPPDATA%\Programs\Blood\share\blood\skill`, and update the
-version here and in the README. `.claude/skills/blood` only points Claude Code to that copy.
+version here, in the README and in `docs/blood-ui.md`, checking that file's signatures with `blood show`. `.claude/skills/blood` only points Claude Code to that copy.
