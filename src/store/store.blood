@@ -10,6 +10,8 @@ pub struct ChatInfo {
     pub title: str = ""
     pub agent: fleet.agent.Kind = .Claude
     pub model: str
+    /// How long the agent thinks, one of its own level names. Empty until chosen: the agent then decides.
+    pub effort: str = ""
     /// The ID that Codex or Antigravity gave this chat.
     pub session: str = ""
     /// Whether the agent has a session to resume.
@@ -20,6 +22,8 @@ pub struct ChatInfo {
     pub folder: str = ""
     /// The chat whose agent started this one, empty when the user did.
     pub by: str = ""
+    /// Whether a reply ended while another chat was on screen.
+    pub unseen: bool = false
 }
 
 @derive(Eq, Show, std.Json)

@@ -50,6 +50,8 @@ pub struct Link {
     pub kind: Kind
     pub folder: str
     pub model: str
+    /// Empty leaves it to the agent.
+    pub effort: str = ""
     /// The chat's ID for Claude, otherwise the agent's own ID, empty until it has given one.
     pub session: str = ""
     pub resume: bool = false
@@ -84,7 +86,7 @@ pub fn Link.new(kind: Kind, folder: str, model: str, session: str, resume: bool)
 
 pub fn start(l: Link) -> std.sys.PipeChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     match l.kind {
-        .Claude => fleet.claude.start(l.folder, l.session, l.resume, l.model, l.tools)?
+        .Claude => fleet.claude.start(l.folder, l.session, l.resume, l.model, l.effort, l.tools)?
         .Codex => fleet.codex.start()?
         .Antigravity => fleet.antigravity.start(l.folder)?
     }
@@ -107,7 +109,7 @@ pub fn Link.send(mut l: Link, text: str) -> str {
     l.alone = false
     match l.kind {
         .Claude => fleet.claude.message(text)
-        .Codex => { l.turn = ""; l.request("turn/start", fleet.codex.message(l.session, text)) }
+        .Codex => { l.turn = ""; l.request("turn/start", fleet.codex.message(l.session, text, l.effort)) }
         .Antigravity => l.request("session/prompt", fleet.antigravity.message(l.session, text))
     }
 }
@@ -210,7 +212,7 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
         return Heard { events: if l.kind is .Antigravity { fleet.antigravity.ended(result) } else { [] } }
     }
     let codex = l.kind is .Codex
-    // The handshake: 1 hello, 2 session, and for Antigravity 3 model.
+    // The handshake: 1 hello, 2 session, and for Antigravity 3 model and 4 effort.
     match l.asked {
         1 => Heard { reply: if codex {
             let hi = "{\"method\":\"initialized\"}\n"
@@ -220,8 +222,10 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
         2 => {
             if !l.resume { l.session = if codex { text_at(at(result, "thread"), "id") } else { text_at(result, "sessionId") } }
             if l.session.is_empty() { return Heard { events: [.Failed("${l.kind.name()} did not open a session")] } }
-            if codex { l.begin() } else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.model(l.session, l.model)) } }
+            if codex { l.begin() } else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.option(l.session, "model", l.model)) } }
         }
+        3 => if l.effort.is_empty() || !fleet.antigravity.has_efforts(result) { l.begin() }
+            else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.option(l.session, "thought_level", l.effort)) } }
         _ => l.begin()
     }
 }

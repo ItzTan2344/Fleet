@@ -175,6 +175,23 @@ test "a long draft scrolls to keep the caret in view" {
     assert e.sel.caret == 3
 }
 
+test "a chat whose reply ended elsewhere is marked until it is opened" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].busy = true
+        open(mut s, "b")
+        finish(mut s, "a")
+        // The mark is saved, so closing Fleet does not lose it.
+        assert fleet.store.load_library("d")?.projects[0].chats[0].unseen
+        open(mut s, "a")
+        assert !fleet.store.load_library("d")?.projects[0].chats[0].unseen
+        s.chats[s.chat_at("a") ?? 0].busy = true
+        finish(mut s, "a")
+        assert !s.lib.projects[0].chats[0].unseen
+    }
+}
+
 test "a chat is renamed, but never to nothing" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d/chats")?

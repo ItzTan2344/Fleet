@@ -67,6 +67,31 @@ test "Antigravity: opens a session, sets the model, sends, and ends" {
     assert l.read(r##"{"jsonrpc":"2.0","id":5,"result":{"stopReason":"max_tokens"}}"##).events == [.Failed("Antigravity stopped early: max tokens")]
 }
 
+test "the chosen effort reaches Codex with each message, and Antigravity once its model offers levels" {
+    let c = link(.Codex, "")
+    c.effort = "low"
+    let _ = c.hello()
+    let _ = c.send("hi")
+    let _ = c.read(r##"{"id":1,"result":{}}"##)
+    assert c.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##).reply.contains("\"effort\":\"low\"")
+
+    for levels in [true, false] {
+        let l = link(.Antigravity, "s")
+        l.effort = "low"
+        let _ = l.hello()
+        let _ = l.send("hi")
+        let _ = l.read(r##"{"id":1,"result":{}}"##)
+        let _ = l.read(r##"{"id":2,"result":{}}"##)
+        let options = if levels { r##"{"id":"model"},{"id":"thought_level"}"## } else { r##"{"id":"model"}"## }
+        let next = l.read("{\"id\":3,\"result\":{\"configOptions\":[${options}]}}").reply
+        if levels {
+            assert next.contains("\"thought_level\"") && next.contains("\"value\":\"low\"")
+            next = l.read(r##"{"id":4,"result":{}}"##).reply
+        }
+        assert next.contains("\"session/prompt\"")
+    }
+}
+
 test "Antigravity: only the lines an edit changed are shown, and a failed command is marked" {
     let edit = std.json.decode_value_bytes(r##"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed","content":[{"type":"diff","path":"a","oldText":"one\ntwo\nthree\n","newText":"one\nTWO\n2\nthree\n"}]}"##, 100)?
     assert fleet.antigravity.parse(edit) == [.ToolDone { id: "e", failed: false, output: "-two\n+TWO\n+2", added: 2, removed: 1 }]

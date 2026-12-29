@@ -112,12 +112,17 @@ fn text_line(mut v: ui.View<Msg>, pieces: Vec<Piece>, row: f32, mark: Option<(f3
 
 /// A clickable text row that lights up under the pointer.
 fn item(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selected: bool, w: ui.Sizing, left: f32, move msg: Msg) {
+    item_in(mut v, key, label, t, selected, if selected { t.text } else { t.muted }, w, left, move msg)
+}
+
+/// `item` with its text in the color `hex`.
+fn item_in(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selected: bool, hex: str, w: ui.Sizing, left: f32, move msg: Msg) {
     let box = v.style(ui.Style {
         bg: if selected { .Some(color(t.selected)) } else { .None }
         hover_bg: .Some(color(t.hover)), radius: t.radius
         pad: ui.Insets { left, right: t.padding, top: 0.0, bottom: 0.0 }
     })
-    let text = ink(mut v, if selected { t.text } else { t.muted }, t.small_font_size + 1.0, false)
+    let text = ink(mut v, hex, t.small_font_size + 1.0, false)
     v.row(key, ui.Box { w, h: .Fixed(t.sidebar_row_height), align: .Center, style: box }) { mut v =>
         v.on_click(move msg)
         v.text("label", label, text)
@@ -144,8 +149,11 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
                 for c in 0..project.chats.len() {
                     let chat = project.chats[c]
                     let name = if chat.title.is_empty() { "New chat" } else { chat.title }
-                    let mark = if s.is_working(chat.id) { "• " } else { "" }
-                    item(mut v, chat.id, "${mark}${fleet.store.short(name, fits)}", t, chat.id == s.lib.open, .Fill, t.padding * 2.0, .Open(chat.id.clone()))
+                    // A reply to read matters more than work the agent left running after it.
+                    let unseen = chat.unseen && !s.is_busy(chat.id)
+                    let mark = if unseen { "✓ " } else if s.is_working(chat.id) { "• " } else { "" }
+                    let on = chat.id == s.lib.open
+                    item_in(mut v, chat.id, "${mark}${fleet.store.short(name, fits)}", t, on, if on || unseen { t.text } else { t.muted }, .Fill, t.padding * 2.0, .Open(chat.id.clone()))
                 }
             }
         }
@@ -448,6 +456,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].is_working() { s.note }
                         else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, muted)
                     }
+                    // Beside the models these would leave no room for the names in a small window.
+                    v.text("effort", "Effort", muted)
+                    for e in s.settings.efforts { item(mut v, "effort-${e}", e, t, e == info.effort, .Hug, t.padding, .Effort(e.clone())) }
                     if s.up > t.line_height * 2.0 { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
                 }
                 composer(s, info, w, mut v)

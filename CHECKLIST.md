@@ -16,10 +16,10 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
       answer it. Record what each agent really sends first.
 - [ ] **Send while the agent is still replying** (M). Done 56 times, in 43 chats. Now Send does nothing until the reply ends.
       T3 was set to pass the message on at once (steer), not to queue it. Queue it where an agent cannot take it.
-- [ ] **Working, do not touch:** **Effort per chat** (S). 82 chats ran on low or high instead of medium. Claude takes `--effort`, Antigravity has it
+- [x] **Effort per chat** (S). 82 chats ran on low or high instead of medium. Claude takes `--effort`, Antigravity has it
       in the model name, and Codex takes it as a setting of its own.
-- [ ] **Working, do not touch:** **Mark chats that finished while you were elsewhere** (S). Chats were opened about 11,000 times, so there is a lot of
-      switching. Fleet marks a working chat, but not one with a reply you have not seen.
+- [x] **Mark chats that finished while you were elsewhere** (S). Chats were opened about 11,000 times, so there is a lot of
+      switching. A ✓ now marks a chat with a reply you have not seen.
 - [ ] **Put finished chats away** (M). 407 of the 428 chats ended up settled, many of them by T3 itself. In Fleet a chat
       stays in the list until it is deleted.
 - [ ] **See all changes in one view** (M). Asked for by the user. As T3's "Changes vs origin/main": the number of added and

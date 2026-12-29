@@ -5,7 +5,7 @@
 /// `stream` writes for ten seconds, `fail` ends in an error, `crash` ends the program, `where` names the folder it works
 /// in, `helper` has a helper agent run a command, `later` leaves work running and goes on by itself two seconds after the
 /// reply, `litter` leaves a file there, `commit` commits in it, and `delegate TEXT` asks Fleet to start another chat with TEXT, when Fleet offers
-/// that. Anything else is repeated back.
+/// that. `effort` names the effort it was given. Anything else is repeated back.
 namespace fleet.fake
 
 /// Which program this stands in for, going by how Fleet starts it.
@@ -120,7 +120,7 @@ priv fn end_line(k: fleet.agent.Kind, id: str, how: str) -> str {
 priv fn put(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(text)? }
 
 /// Replies to one message. Returns whether the program should go on.
-priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
+priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool, effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
     match k {
         .Claude => put("{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"stream_event\",\"event\":{\"content_block\":{\"type\":\"text\",\"text\":\"\"}}}\n")?
         .Codex => put("${answer(id, "{}")}${note("turn/started", "\"turn\":{\"id\":\"u\"}")}")?
@@ -134,6 +134,7 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool) -> bool ne
     if text.contains("later") && k is .Antigravity { put(note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"l","name":"run_command","title":"npm start"}"##))? }
     if offered && text.starts_with("delegate ") { put(start_lines(k, text["delegate ".len()..text.len()]))? }
     if text.contains("where") { put(text_line(k, "Working in ${std.sys.cwd()?}. "))? }
+    if text.contains("effort") { put(text_line(k, "Effort is ${if effort.is_empty() { "not set" } else { effort }}. "))? }
     if text.contains("litter") { std.sys.write_text("litter.txt", "work in progress")? }
     if text.contains("commit") {
         let cmd = std.sys.command("git")
@@ -150,21 +151,25 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool) -> bool ne
 }
 
 /// Handles one line from Fleet. `last` is the request being answered, for a stop, and `offered` whether Fleet gave it
-/// its tools.
-priv fn hear(k: fleet.agent.Kind, line: str, mut last: str, mut offered: bool) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
+/// its tools. `effort` is the level it chose.
+priv fn hear(k: fleet.agent.Kind, line: str, mut last: str, mut offered: bool, mut effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
     let v = std.json.decode_value_bytes(line, 100) ?? return true
     if line.contains("\"${fleet.tools.FLAG}\"") { offered = true }
     if k is .Claude {
         if fleet.agent.text_at(v, "type") == "control_request" { put(end_line(k, "", "stopped"))?; return true }
-        return reply(k, "", fleet.agent.text_at(fleet.agent.at(v, "message"), "content"), offered)?
+        return reply(k, "", fleet.agent.text_at(fleet.agent.at(v, "message"), "content"), offered, effort)?
     }
     let id = fleet.agent.number_at(v, "id")
     let params = fleet.agent.at(v, "params")
     match fleet.agent.text_at(v, "method") {
         "thread/start" => put(answer(id, "{\"thread\":{\"id\":\"fake\"}}"))?
         "session/new" => put(answer(id, "{\"sessionId\":\"fake\"}"))?
-        "turn/start" => { last = id.clone(); return reply(k, id, said(params, "input"), offered)? }
-        "session/prompt" => { last = id.clone(); return reply(k, id, said(params, "prompt"), offered)? }
+        "turn/start" => { last = id.clone(); return reply(k, id, said(params, "input"), offered, fleet.agent.text_at(params, "effort"))? }
+        "session/prompt" => { last = id.clone(); return reply(k, id, said(params, "prompt"), offered, effort)? }
+        "session/set_config_option" => {
+            if fleet.agent.text_at(params, "configId") == "thought_level" { effort = fleet.agent.text_at(params, "value") }
+            put(answer(id, "{\"configOptions\":[{\"id\":\"model\"},{\"id\":\"thought_level\"}]}"))?
+        }
         "turn/interrupt" => { put(answer(id, "{}"))?; put(end_line(k, last, "stopped"))? }
         "session/cancel" => put(end_line(k, last, "stopped"))?
         _ => if !id.is_empty() { put(answer(id, "{}"))? }
@@ -182,6 +187,9 @@ pub fn main() -> u8 {
         let k = kind_of(std.os.args())
         // Claude hears about the tools when it starts, the others with their session.
         let offered = std.text.join(std.os.args(), " ").contains(fleet.tools.FLAG)
+        let args = std.os.args()
+        // The same goes for Claude's effort. Antigravity is told once its session is open, and Codex with each message.
+        let effort = if args.find_index({ a => a == "--effort" }) is .Some(i) { args[i + 1].clone() } else { "" }
         let last = ""
         let buf = std.bytes.Bytes.new()
         loop {
@@ -192,7 +200,7 @@ pub fn main() -> u8 {
             let from: u64 = 0
             for n in 0..bytes.len() {
                 if bytes[n] == '\n' {
-                    let go = try { hear(k, std.text.from_utf8_slice(bytes[from..n]) ?? "", mut last, mut offered)? } catch { std.sys.IoError { .. } => false }
+                    let go = try { hear(k, std.text.from_utf8_slice(bytes[from..n]) ?? "", mut last, mut offered, mut effort)? } catch { std.sys.IoError { .. } => false }
                     if !go { return 1 }
                     from = n + 1
                 }

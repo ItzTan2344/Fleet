@@ -1,0 +1,36 @@
+# Every agent gets the chosen effort, also when it changes later, and the choice stays with the chat.
+project src
+say effort before choosing
+wait 10
+expect Effort is not set.
+click low
+say effort one
+wait 10
+expect Effort is low.
+click high
+say effort two
+wait 10
+expect Effort is high.
+
+project docs
+click Codex
+click low
+say effort one
+wait 10
+expect Effort is low.
+click high
+say effort two
+wait 10
+expect Effort is high.
+
+project scripts
+click Antigravity
+click low
+say effort one
+wait 10
+expect Effort is low.
+click high
+say effort two
+wait 10
+expect Effort is high.
+shot effort.png

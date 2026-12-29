@@ -17,6 +17,8 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   about 1.5 s. It stays for 5 idle minutes and then closes to free its memory. The next message resumes the
   same session. Changing the model also restarts it.
 - **Replies continue in the background.** Switching chats does not stop them.
+- **✓ marks a chat whose reply ended while another was open.** It is saved with the list, so it survives a restart, and opening
+  the chat clears it.
 - **Every color and size lives in `settings.json`.** Nothing in the drawing code picks its own colors, except the
   white text on the Send button. Defaults follow T3 Code's dark theme.
 
@@ -64,6 +66,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   that for both. Each has its own small reader that turns its messages into the same events as Claude's.
 - **The agent is fixed once a chat has a message.** Agents cannot read each other's sessions, so switching would
   lose the conversation. The model can still change.
+- **Effort stays the agent's own choice until the user picks one,** and there is then no way back to "none", because Codex and
+  Antigravity may keep the last level in their session. All three share one list, `efforts` in `settings.json`. Changing it restarts the agent, as
+  with the model. A level the model does not offer shows as that agent's own error, and an Antigravity model without levels gets none.
 - **Codex starts through a shell,** because npm installs it as a script. That shell runs in Codex's own folder, because in the
   project folder a file with the right name could take the place of Node.
 - **Requests from an agent are refused, not ignored.** Fleet offers no approvals or questions, and an unanswered

@@ -11,8 +11,9 @@ pub fn session(l: fleet.agent.Link) -> str {
     "{\"cwd\":${fleet.agent.quote(l.folder)},\"model\":${fleet.agent.quote(l.model)},\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\"${which}${offer}}"
 }
 
-pub fn message(thread: str, text: str) -> str {
-    "{\"threadId\":${fleet.agent.quote(thread)},\"input\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
+pub fn message(thread: str, text: str, effort: str) -> str {
+    let how = if effort.is_empty() { "" } else { "\"effort\":${fleet.agent.quote(effort)}," }
+    "{\"threadId\":${fleet.agent.quote(thread)},${how}\"input\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
 }
 
 /// Reads one notification.

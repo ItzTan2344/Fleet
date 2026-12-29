@@ -7,6 +7,7 @@ enum Msg {
     Open(str)
     Agent(fleet.agent.Kind)
     Model(str)
+    Effort(str)
     /// Work in an own copy of the project, or not.
     OwnCopy
     /// Choose files to send along.
@@ -189,6 +190,7 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
             else { let _ = s.drafts.remove(s.lib.open) }
         }
         s.lib.open = id.clone()
+        if s.lib.find(id) is .Some((p, c)) { s.lib.projects[p].chats[c].unseen = false }
         s.draft = if s.drafts.remove(id) is .Some((text, files)) { Draft { files, ..Draft.new(text) } } else { Draft.new("") }
         save_library(mut s)
     }
@@ -316,6 +318,14 @@ fn choose_model(mut s: State, model: str) needs { std.sys.Fs } {
     }
 }
 
+fn choose_effort(mut s: State, effort: str) needs { std.sys.Fs } {
+    if s.is_busy(s.lib.open) { return }
+    if s.lib.find(s.lib.open) is .Some((p, c)) {
+        s.lib.projects[p].chats[c].effort = effort.clone()
+        save_library(mut s)
+    }
+}
+
 /// Turns the own copy of an unused chat on or off.
 fn choose_copy(mut s: State) needs { std.sys.Process, std.sys.Fs } {
     let at = s.chat_at(s.lib.open) ?? return
@@ -355,12 +365,13 @@ fn with_files(text: str, files: Vec<str>) -> str {
 fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let info = s.lib.projects[p].chats[c].clone()
-    // The model is fixed when an agent starts, so another model needs a fresh start.
-    if run_at(runs, id) is .Some(r) && runs[r].link.model != info.model { stop(mut s, mut runs, r) }
+    // Model and effort are fixed when an agent starts, so another choice needs a fresh start.
+    if run_at(runs, id) is .Some(r) && (runs[r].link.model != info.model || runs[r].link.effort != info.effort) { stop(mut s, mut runs, r) }
     let fresh = false
     if run_at(runs, id) is .None {
         let session = if info.agent is .Claude { info.id } else { info.session }
         let link = fleet.agent.Link.new(info.agent, folder_of(s.lib.projects[p], info), info.model, session, info.started)
+        link.effort = info.effort.clone()
         // A chat started by an agent cannot start more, so a misunderstanding cannot multiply.
         if info.by.is_empty() { link.tools = s.exe.clone() }
         let child = try { fleet.agent.start(link)? } catch { e => return "Could not start ${info.agent.name()} in ${link.folder}: ${e}" }
@@ -421,10 +432,11 @@ fn start_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, from: str, m
     let id = try { std.Uuid.v7()?.text() } catch { e => { s.note = "Could not start a chat: ${e}"; return } }
     let kind = agent ?? asker.agent
     let model = if kind == asker.agent { asker.model } else { s.settings.models_of(kind)[0].clone() }
+    let effort = if kind == asker.agent { asker.effort } else { "" }
     // The unused chat stays on top, where + looks for it.
     let chats = s.lib.projects[p].chats
     let top: u64 = if chats[0].title.is_empty() { 1 } else { 0 }
-    s.lib.projects[p].chats.insert(top, fleet.store.ChatInfo { id: id.clone(), title: fleet.store.title_of(text), agent: kind, model, own_copy, by: from.clone() }) ?? return
+    s.lib.projects[p].chats.insert(top, fleet.store.ChatInfo { id: id.clone(), title: fleet.store.title_of(text), agent: kind, model, effort, own_copy, by: from.clone() }) ?? return
     save_library(mut s)
     s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new([], s.wrap()) })
     let why = post(mut s, mut runs, mut jobs, id, text, [])
@@ -541,6 +553,10 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     s.chats[at].busy = false
     s.chats[at].stopping = false
     save_chat(mut s, at)
+    if id != s.lib.open && s.lib.find(id) is .Some((p, c)) && !s.lib.projects[p].chats[c].unseen {
+        s.lib.projects[p].chats[c].unseen = true
+        save_library(mut s)
+    }
 }
 
 /// Moves whatever the agents have written so far into their chats, without waiting.
@@ -613,6 +629,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
         .Agent(kind) => { choose_agent(mut s, kind); cmds.focus(draft_id()) }
         .Model(name) => choose_model(mut s, name)
+        .Effort(level) => choose_effort(mut s, level)
         .OwnCopy => { choose_copy(mut s); cmds.focus(draft_id()) }
         .Attach => { pick_files(mut s, mut jobs); cmds.focus(draft_id()) }
         .Dropped(paths) => {
