@@ -26,17 +26,17 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 - [x] Stop button and Escape
 - [x] Full access
 
-## 4. Everyday comfort (next)
+## 4. Everyday comfort
 
-- [ ] Formatted replies: bold, headings, lists, code blocks
-- [ ] Rename a chat
-- [ ] Delete a chat, asking first
-- [ ] Remove a project from the list, leaving its folder alone
-- [ ] Copy text out of a chat
-- [ ] Write messages of more than one line
-- [ ] Save during a long reply, so a crash loses nothing
+- [x] Formatted replies: bold, headings, lists, code blocks
+- [x] Rename a chat
+- [x] Delete a chat, asking first
+- [x] Remove a project from the list, leaving its folder alone
+- [x] Copy text out of a chat
+- [x] Write messages of more than one line
+- [x] Save during a long reply, so a crash loses nothing
 
-## 5. More agents
+## 5. More agents (next)
 
 - [ ] Codex chats
 - [ ] Antigravity chats
