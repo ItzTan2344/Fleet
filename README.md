@@ -25,4 +25,4 @@ Fleet writes `%LOCALAPPDATA%\Fleet\settings.json` on first start. Edit it to cha
 the model list and how long Claude stays ready, then restart Fleet. Delete a line to get its default back.
 Chats are saved next to it as plain JSON.
 
-See [docs/design.md](docs/design.md) for the plan. [MIT license](LICENSE).
+See [MAP.md](MAP.md) for what is done and what comes next, and [docs/design.md](docs/design.md) for the reasons. [MIT license](LICENSE).

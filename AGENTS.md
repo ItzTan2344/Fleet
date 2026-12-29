@@ -11,3 +11,4 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 | `docs` | Design and measurements. |
 
 Windows is the target platform. Redraw only when something changed.
+`MAP.md` is the checklist: work from it, and tick items there when they are done.

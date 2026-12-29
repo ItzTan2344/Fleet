@@ -1,0 +1,60 @@
+# Map
+
+What Fleet has, and what comes next, in order. Tick an item only once it works in the real app and is pushed.
+The reasons behind choices are in [docs/design.md](docs/design.md).
+
+**Every stop keeps to this:** under 200 MB, nearly idle when nothing happens, smooth in a long chat.
+Measure again after each one and add the result to [docs/measurements.md](docs/measurements.md).
+
+## 1. Speed test
+
+- [x] One window, one Claude chat, live replies
+- [x] Under 200 MB and nearly idle with 1,000 messages
+
+## 2. Projects and chats
+
+- [x] Sidebar with projects and their chats
+- [x] Saved chats that Claude still remembers after a restart
+- [x] Several chats replying at once
+- [x] Model choice per chat
+- [x] Colors, sizes and models editable in `settings.json`
+
+## 3. See and stop the work
+
+- [x] One line per step Claude takes, details on click
+- [x] Changed lines for each edit
+- [x] Stop button and Escape
+- [x] Full access
+
+## 4. Everyday comfort (next)
+
+- [ ] Formatted replies: bold, headings, lists, code blocks
+- [ ] Rename a chat
+- [ ] Delete a chat, asking first
+- [ ] Remove a project from the list, leaving its folder alone
+- [ ] Copy text out of a chat
+- [ ] Write messages of more than one line
+- [ ] Save during a long reply, so a crash loses nothing
+
+## 5. More agents
+
+- [ ] Codex chats
+- [ ] Antigravity chats
+- [ ] Choose the agent when starting a chat
+
+## 6. Bigger tools
+
+- [ ] Attach images and files
+- [ ] Git worktrees: a chat works on its own copy of the project
+- [ ] Agents starting other chats
+
+## Small fixes, any time
+
+- [ ] Chinese and Japanese text runs past the edge
+- [ ] Steps taken by a helper agent are not shown
+- [ ] Own app icon
+- [ ] Modern folder picker, waiting for [a fix in Blood](https://github.com/anomalyco/blood/issues/214)
+
+## Not planned
+
+Phone app, built-in browser, approval modes other than full access.
