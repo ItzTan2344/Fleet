@@ -7,7 +7,7 @@ click opus · medium ▾
 expect-not Codex
 expect Smarter
 shot started.png
-drag 546 647 720 700
+drag 546 647 780 700
 expect max
 drag 700 647 300 647
 key Escape

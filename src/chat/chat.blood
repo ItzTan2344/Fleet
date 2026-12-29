@@ -14,6 +14,8 @@ pub struct Message {
     pub text: str
     /// Paths of what the user attached.
     pub files: Vec<str> = []
+    /// Titles of chats the user attached.
+    pub chats: Vec<str> = []
     // The rest is for tools only.
     pub id: str = ""
     /// For a step of a helper agent, the ID of the tool that runs the helper.
@@ -111,6 +113,7 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
     if !(m.who is .Tool) {
         if !m.text.is_empty() { c.flow(i, m.text) }
         for f in m.files { c.put(i, .You, "Attached: ${fleet.store.name_of(f)}", [], c.wrap, 0, 0) }
+        for ch in m.chats { c.put(i, .You, "Attached chat: ${ch}", [], c.wrap, 0, 0) }
         return
     }
     c.lines.push(Line { look: .Tool, text: m.text.clone(), at: i, indent: if m.by.is_empty() { 0 } else { 3 } })
@@ -650,6 +653,9 @@ priv fn Chat.add(mut c: Chat, move m: Message) {
 
 /// Adds a message from the user.
 pub fn Chat.ask(mut c: Chat, text: str, files: Vec<str>) { c.add(Message { who: .You, text: text.clone(), files: files.clone() }) }
+
+/// Adds a message from the user with optional attached files and chat titles.
+pub fn Chat.ask_with_chats(mut c: Chat, text: str, files: Vec<str>, chats: Vec<str>) { c.add(Message { who: .You, text: text.clone(), files: files.clone(), chats: chats.clone() }) }
 
 /// Adds a short notice inside the conversation, such as when the agent shortened its memory.
 pub fn Chat.notice(mut c: Chat, text: str) { c.add(Message { who: .Notice, text: text.clone() }) }

@@ -88,12 +88,72 @@ priv fn later_lines(k: fleet.agent.Kind) -> str {
 
 /// Asks Fleet to start a chat, in the words of the real agents when they use its tool.
 priv fn start_lines(k: fleet.agent.Kind, text: str) -> str {
-    let args = "{\"message\":${fleet.agent.quote(text)}}"
+    mcp_tool_line(k, "s", "start_chat", "{\"message\":${fleet.agent.quote(text)}}")
+}
+
+/// Emits one Fleet MCP tool call line in the agent's own format.
+priv fn mcp_tool_line(k: fleet.agent.Kind, id: str, tool: str, args: str) -> str {
     match k {
-        .Claude => "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"s\",\"name\":\"mcp__fleet__start_chat\",\"input\":${args}}]},\"parent_tool_use_id\":null}\n"
-        .Codex => note("item/started", "\"item\":{\"type\":\"mcpToolCall\",\"id\":\"s\",\"server\":\"fleet\",\"tool\":\"start_chat\",\"arguments\":${args}}")
-        .Antigravity => note("session/update", "\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"s\",\"name\":\"call_mcp_tool\",\"kind\":\"execute\",\"title\":\"MCP Tool start_chat\",\"rawInput\":{\"Arguments\":${args},\"ServerName\":\"fleet\",\"ToolName\":\"start_chat\"}}")
+        .Claude => "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":${fleet.agent.quote(id)},\"name\":\"mcp__fleet__${tool}\",\"input\":${args}}]},\"parent_tool_use_id\":null}\n"
+        .Codex => note("item/started", "\"item\":{\"type\":\"mcpToolCall\",\"id\":${fleet.agent.quote(id)},\"server\":\"fleet\",\"tool\":${fleet.agent.quote(tool)},\"arguments\":${args}}")
+        .Antigravity => note("session/update", "\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":${fleet.agent.quote(id)},\"name\":\"call_mcp_tool\",\"kind\":\"execute\",\"title\":\"MCP Tool ${tool}\",\"rawInput\":{\"Arguments\":${args},\"ServerName\":\"fleet\",\"ToolName\":${fleet.agent.quote(tool)}}}")
     }
+}
+
+/// Emits one Fleet MCP tool completion line in the agent's own format.
+priv fn mcp_done_line(k: fleet.agent.Kind, id: str, output: str) -> str {
+    let q = fleet.agent.quote(output)
+    match k {
+        .Claude => "{\"type\":\"user\",\"message\":{\"content\":[{\"tool_use_id\":${fleet.agent.quote(id)},\"type\":\"tool_result\",\"content\":${q}}]},\"parent_tool_use_id\":null}\n"
+        .Codex => note("item/completed", "\"item\":{\"type\":\"mcpToolCall\",\"id\":${fleet.agent.quote(id)},\"status\":\"completed\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":${q}}]}}")
+        .Antigravity => note("session/update", "\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":${fleet.agent.quote(id)},\"status\":\"completed\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":${q}}}]}")
+    }
+}
+
+/// Extracts `command` and `args` from a Fleet MCP server JSON object.
+priv fn mcp_from(v: std.json.Value) -> (str, Vec<str>) {
+    let cmd = fleet.agent.text_at(v, "command")
+    let args: Vec<str> = []
+    for a in fleet.agent.items(fleet.agent.at(v, "args")) {
+        if a is .Str { value } { args.push(value.clone()) }
+    }
+    (cmd, args)
+}
+
+/// Calls one tool on Fleet's real MCP tool server (`fleet.exe --tools ...`) and returns its text output.
+priv fn call_mcp(mcp_cmd: str, mcp_args: Vec<str>, tool: str, args_json: str) -> str needs { std.sys.Process } {
+    if mcp_cmd.is_empty() { return "" }
+    let cmd = std.sys.command(mcp_cmd)
+    for a in mcp_args { std.sys.arg(mut cmd, a) }
+    let child = std.sys.spawn_stdin(cmd) ?? return ""
+    let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":${fleet.agent.quote(tool)},\"arguments\":${args_json}}}\n"
+    if (try child.write_all(req)).is_err() { child.abort(); return "" }
+    child.close_stdin()
+    let out = try { child.close()? } catch { std.sys.IoError { .. } => return "" }
+    let text = out.stdout
+    for line in text.lines() {
+        let v = std.json.decode_value_bytes(line, 100) ?? continue
+        let content = fleet.agent.items(fleet.agent.at(fleet.agent.at(v, "result"), "content"))
+        if !content.is_empty() { return fleet.agent.text_at(content[0], "text") }
+    }
+    ""
+}
+
+/// Extracts the chat ID from an attached chat line `"Title (id)"` or `readchat ID`.
+priv fn extract_chat_id(text: str) -> str {
+    if text.contains("Attached chats") {
+        let lines = text.lines()
+        for i in 0..lines.len() {
+            let l = lines[lines.len() - 1 - i].trim()
+            if l.ends_with(")") {
+                let at = l.rfind("(") ?? continue
+                return l[at + 1..l.len() - 1].clone()
+            }
+        }
+    }
+    let idx = text.find("readchat ") ?? return ""
+    let rest = text[idx + "readchat ".len()..text.len()].trim()
+    rest.split(" ")[0].split("\n")[0].clone()
 }
 
 /// How a reply ends. `id` is the request it answers, for Antigravity.
@@ -120,11 +180,18 @@ priv fn end_line(k: fleet.agent.Kind, id: str, how: str) -> str {
 priv fn put(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(text)? }
 
 /// Replies to one message. Returns whether the program should go on.
-priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool, effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
+priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: Vec<str>, effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
+    let offered = !mcp_cmd.is_empty() && !mcp_args.contains(fleet.tools.NO_DELEGATE)
     match k {
         .Claude => put("{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"stream_event\",\"event\":{\"content_block\":{\"type\":\"text\",\"text\":\"\"}}}\n")?
         .Codex => put("${answer(id, "{}")}${note("turn/started", "\"turn\":{\"id\":\"u\"}")}")?
         .Antigravity => ()
+    }
+    // Delivered delegated task results are simply acknowledged, without re-triggering keywords inside them.
+    if text.starts_with("[Delegated task ") {
+        put(text_line(k, "Got result: ${text}"))?
+        put(end_line(k, id, "done"))?
+        return true
     }
     if text.contains("slow") { put(text_line(k, "Working on it"))?; return true }
     if text.contains("crash") { put(text_line(k, "About to crash"))?; return false }
@@ -136,6 +203,63 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool, effort: st
     if text.contains("helper") { put(helper_lines(k))? }
     if text.contains("later") && k is .Antigravity { put(note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"l","name":"run_command","title":"npm start"}"##))? }
     if offered && text.starts_with("delegate ") { put(start_lines(k, text["delegate ".len()..text.len()]))? }
+    if offered && text.starts_with("taskwait ") {
+        let sub = text["taskwait ".len()..text.len()].clone()
+        let args = "{\"task\":${fleet.agent.quote(sub)},\"mode\":\"wait\",\"timeout_ms\":10000}"
+        put(mcp_tool_line(k, "tw", "delegate_task", args))?
+        let res = call_mcp(mcp_cmd, mcp_args, "delegate_task", args)
+        put(mcp_done_line(k, "tw", res))?
+        let rv = std.json.decode_value_bytes(res, 100) ?? .Null
+        put(text_line(k, "Waited: ${fleet.agent.text_at(rv, "status")} - ${fleet.agent.text_at(rv, "summary")}"))?
+        put(end_line(k, id, "done"))?
+        return true
+    }
+    if offered && text.starts_with("taskcancel ") {
+        let sub = text["taskcancel ".len()..text.len()].clone()
+        let args = "{\"task\":${fleet.agent.quote("slow ${sub}")},\"mode\":\"async\"}"
+        put(mcp_tool_line(k, "tc1", "delegate_task", args))?
+        let res = call_mcp(mcp_cmd, mcp_args, "delegate_task", args)
+        put(mcp_done_line(k, "tc1", res))?
+        let rv = std.json.decode_value_bytes(res, 100) ?? .Null
+        let tid = fleet.agent.text_at(rv, "taskId")
+        let cargs = "{\"task_id\":${fleet.agent.quote(tid)}}"
+        put(mcp_tool_line(k, "tc2", "task_cancel", cargs))?
+        let cres = call_mcp(mcp_cmd, mcp_args, "task_cancel", cargs)
+        put(mcp_done_line(k, "tc2", cres))?
+        let crv = std.json.decode_value_bytes(cres, 100) ?? .Null
+        put(text_line(k, "Cancel status: ${fleet.agent.text_at(crv, "status")}"))?
+        put(end_line(k, id, "done"))?
+        return true
+    }
+    if offered && text.starts_with("task ") {
+        let sub = text["task ".len()..text.len()].clone()
+        let args = "{\"task\":${fleet.agent.quote(sub)},\"mode\":\"async\"}"
+        put(mcp_tool_line(k, "ta", "delegate_task", args))?
+        let res = call_mcp(mcp_cmd, mcp_args, "delegate_task", args)
+        put(mcp_done_line(k, "ta", res))?
+        let rv = std.json.decode_value_bytes(res, 100) ?? .Null
+        put(text_line(k, "Delegated ${fleet.agent.text_at(rv, "taskId")}"))?
+        put(end_line(k, id, "done"))?
+        return true
+    }
+    if !mcp_cmd.is_empty() && text.contains("listchats") {
+        put(mcp_tool_line(k, "lc", "list_chats", "{}"))?
+        let res = call_mcp(mcp_cmd, mcp_args, "list_chats", "{}")
+        put(mcp_done_line(k, "lc", res))?
+        put(text_line(k, "Chats: ${res}"))?
+        put(end_line(k, id, "done"))?
+        return true
+    }
+    if !mcp_cmd.is_empty() && text.contains("readchat") {
+        let cid = extract_chat_id(text)
+        let args = "{\"chat_id\":${fleet.agent.quote(cid)}}"
+        put(mcp_tool_line(k, "rc", "read_chat", args))?
+        let res = call_mcp(mcp_cmd, mcp_args, "read_chat", args)
+        put(mcp_done_line(k, "rc", res))?
+        put(text_line(k, "Read: ${res}"))?
+        put(end_line(k, id, "done"))?
+        return true
+    }
     if text.contains("where") { put(text_line(k, "Working in ${std.sys.cwd()?}. "))? }
     if text.contains("effort") { put(text_line(k, "Effort is ${effort}. "))? }
     if text.contains("litter") { std.sys.write_text("litter.txt", "work in progress")? }
@@ -174,22 +298,32 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool, effort: st
     true
 }
 
-/// Handles one line from Fleet. `last` is the request being answered, for a stop, and `offered` whether Fleet gave it
-/// its tools. `effort` is the level it chose.
-priv fn hear(k: fleet.agent.Kind, line: str, mut last: str, mut offered: bool, mut effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
+/// Handles one line from Fleet. `last` is the request being answered, for a stop, and `mcp_cmd`/`mcp_args` hold
+/// Fleet's MCP tool server config when offered. `effort` is the level it chose.
+priv fn hear(k: fleet.agent.Kind, line: str, mut last: str, mut mcp_cmd: str, mut mcp_args: Vec<str>, mut effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
     let v = std.json.decode_value_bytes(line, 100) ?? return true
-    if line.contains("\"${fleet.tools.FLAG}\"") { offered = true }
     if k is .Claude {
         if fleet.agent.text_at(v, "type") == "control_request" { put(end_line(k, "", "stopped"))?; return true }
-        return reply(k, "", fleet.agent.text_at(fleet.agent.at(v, "message"), "content"), offered, effort)?
+        return reply(k, "", fleet.agent.text_at(fleet.agent.at(v, "message"), "content"), mcp_cmd, mcp_args, effort)?
     }
     let id = fleet.agent.number_at(v, "id")
     let params = fleet.agent.at(v, "params")
     match fleet.agent.text_at(v, "method") {
-        "thread/start" => put(answer(id, "{\"thread\":{\"id\":\"fake\"}}"))?
-        "session/new" => put(answer(id, "{\"sessionId\":\"fake\"}"))?
-        "turn/start" => { last = id.clone(); return reply(k, id, said(params, "input"), offered, fleet.agent.text_at(params, "effort"))? }
-        "session/prompt" => { last = id.clone(); return reply(k, id, said(params, "prompt"), offered, effort)? }
+        "thread/start" | "thread/resume" => {
+            let (c, a) = mcp_from(fleet.agent.at(fleet.agent.at(fleet.agent.at(params, "config"), "mcp_servers"), "fleet"))
+            if !c.is_empty() { mcp_cmd = c; mcp_args = a }
+            put(answer(id, "{\"thread\":{\"id\":\"fake\"}}"))?
+        }
+        "session/new" | "session/resume" => {
+            let servers = fleet.agent.items(fleet.agent.at(params, "mcpServers"))
+            if !servers.is_empty() {
+                let (c, a) = mcp_from(servers[0])
+                if !c.is_empty() { mcp_cmd = c; mcp_args = a }
+            }
+            put(answer(id, "{\"sessionId\":\"fake\"}"))?
+        }
+        "turn/start" => { last = id.clone(); return reply(k, id, said(params, "input"), mcp_cmd, mcp_args, fleet.agent.text_at(params, "effort"))? }
+        "session/prompt" => { last = id.clone(); return reply(k, id, said(params, "prompt"), mcp_cmd, mcp_args, effort)? }
         "session/set_config_option" => {
             if fleet.agent.text_at(params, "configId") == "thought_level" { effort = fleet.agent.text_at(params, "value") }
             put(answer(id, "{\"configOptions\":[{\"id\":\"model\"},{\"id\":\"thought_level\"}]}"))?
@@ -216,7 +350,14 @@ pub fn main() -> u8 {
         }
         let k = kind_of(args)
         // Claude hears about the tools when it starts, the others with their session.
-        let offered = std.text.join(args, " ").contains(fleet.tools.FLAG)
+        let mcp_cmd = ""
+        let mcp_args: Vec<str> = []
+        if args.find_index({ a => a == "--mcp-config" }) is .Some(i) && i + 1 < args.len() {
+            let cfg = std.json.decode_value_bytes(args[i + 1], 100) ?? .Null
+            let (c, a) = mcp_from(fleet.agent.at(fleet.agent.at(cfg, "mcpServers"), "fleet"))
+            mcp_cmd = c
+            mcp_args = a
+        }
         // The same goes for Claude's effort. Antigravity is told once its session is open, and Codex with each message.
         let effort = if args.find_index({ a => a == "--effort" }) is .Some(i) { args[i + 1].clone() } else { "" }
         let last = ""
@@ -229,7 +370,7 @@ pub fn main() -> u8 {
             let from: u64 = 0
             for n in 0..bytes.len() {
                 if bytes[n] == '\n' {
-                    let go = try { hear(k, std.text.from_utf8_slice(bytes[from..n]) ?? "", mut last, mut offered, mut effort)? } catch { std.sys.IoError { .. } => false }
+                    let go = try { hear(k, std.text.from_utf8_slice(bytes[from..n]) ?? "", mut last, mut mcp_cmd, mut mcp_args, mut effort)? } catch { std.sys.IoError { .. } => false }
                     if !go { return 1 }
                     from = n + 1
                 }

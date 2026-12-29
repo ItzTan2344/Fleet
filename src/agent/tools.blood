@@ -1,38 +1,281 @@
-/// The tool server Fleet offers its agents, so they can start other chats. Agents run it themselves, as
-/// `fleet.exe --tools`, and speak the Model Context Protocol to it over pipes.
+/// The tool server Fleet offers its agents, so they can read other chats and delegate tasks. Agents run it
+/// themselves, as `fleet.exe --tools --data DIR --chat ID`, and speak the Model Context Protocol over pipes.
 ///
-/// It only checks and confirms the request. Fleet acts on the same request when it reads it in the agent's own output,
-/// so the two programs never need to find each other.
+/// Read-only tools (`list_chats`, `read_chat`, `task_status`) read Fleet's JSON files directly.
+/// Delegation tools (`delegate_task`, `task_cancel`) exchange small JSON files in `<dir>/tasks/` with the running
+/// Fleet process. `start_chat` still works through the agent's own output stream.
 namespace fleet.tools
 
 pub const FLAG: str = "--tools"
+pub const NO_DELEGATE: str = "--no-delegate"
 
-const LIST: str = r##"{"tools":[{"name":"start_chat","description":"Starts a new chat in Fleet, the app this conversation runs in, with another coding agent working on the same project. Use it only when the user asks for another chat, agent or thread. The new agent sees nothing of this conversation, so the message must say everything it needs. The user follows it in Fleet: its reply does not come back here.","inputSchema":{"type":"object","properties":{"message":{"type":"string","description":"The first message to the new agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Left out: the same agent as this one."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch, from the last commit, instead of the project folder."}},"required":["message"]}}]}"##
+/// Context passed on the command line when an agent starts `fleet.exe --tools`.
+pub struct Ctx {
+    pub dir: str = ""
+    pub chat_id: str = ""
+    pub allow_delegate: bool = true
+}
 
-/// How to start the server, as agents want it written.
-pub fn server(program: str) -> str { "{\"command\":${fleet.agent.quote(program)},\"args\":[\"${FLAG}\"]}" }
+/// Parses `--data`, `--chat`, and `--no-delegate` from command-line arguments.
+pub fn parse_args(args: Vec<str>) -> Ctx {
+    let dir = ""
+    let chat_id = ""
+    let allow_delegate = true
+    for i in 0..args.len() {
+        if i + 1 < args.len() && args[i] == "--data" { dir = args[i + 1].clone() }
+        if i + 1 < args.len() && args[i] == "--chat" { chat_id = args[i + 1].clone() }
+        if args[i] == NO_DELEGATE { allow_delegate = false }
+    }
+    Ctx { dir, chat_id, allow_delegate }
+}
 
-priv fn said(text: str, failed: bool) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}],\"isError\":${failed}}" }
+/// The JSON array of arguments passed to `fleet.exe` as an MCP server.
+pub fn args_json(dir: str, chat_id: str, allow_delegate: bool) -> str {
+    let parts: Vec<str> = [fleet.agent.quote(FLAG)]
+    if !dir.is_empty() { parts.push(fleet.agent.quote("--data")); parts.push(fleet.agent.quote(dir)) }
+    if !chat_id.is_empty() { parts.push(fleet.agent.quote("--chat")); parts.push(fleet.agent.quote(chat_id)) }
+    if !allow_delegate { parts.push(fleet.agent.quote(NO_DELEGATE)) }
+    "[${std.text.join(parts, ",")}]"
+}
 
-priv fn call(params: std.json.Value) -> str {
-    let args = fleet.agent.at(params, "arguments")
+/// How to start the server, as Claude and Codex want it written.
+pub fn server(program: str, dir: str, chat_id: str, allow_delegate: bool) -> str {
+    "{\"command\":${fleet.agent.quote(program)},\"args\":${args_json(dir, chat_id, allow_delegate)}}"
+}
+
+/// How to start the server, as Antigravity wants it written.
+pub fn antigravity_server(program: str, dir: str, chat_id: str, allow_delegate: bool) -> str {
+    "{\"name\":\"fleet\",\"command\":${fleet.agent.quote(program)},\"args\":${args_json(dir, chat_id, allow_delegate)},\"env\":[]}"
+}
+
+const READ_TOOLS: str = r##"{"name":"list_chats","description":"Lists chats in Fleet. Defaults to the current project; pass project=\"all\" to list across all projects.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Filter by project path or folder name, or \"all\" for every project."},"query":{"type":"string","description":"Filter chats whose title contains this text."},"limit":{"type":"integer","description":"Maximum number of chats to return (default 20, max 100)."}}}},{"name":"read_chat","description":"Reads the transcript of another chat in Fleet by its chat_id (from list_chats, delegate_task, or an attached chat reference).","inputSchema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The ID of the chat to read."},"tail":{"type":"integer","description":"Return the last N messages (default 20, max 200)."},"include_tools":{"type":"boolean","description":"Include detailed tool outputs (default false)."}},"required":["chat_id"]}}"##
+
+const DELEGATE_TOOLS: str = r##",{"name":"delegate_task","description":"Delegates a task to a child coding agent in Fleet and gets its result back. The child sees nothing of this conversation, so task must include all context it needs. In mode=\"async\" (default), returns immediately with taskId and Fleet delivers the result back to you when the child finishes. In mode=\"wait\", waits up to timeout_ms (default 30000, max 45000) and returns the result directly if finished in time.","inputSchema":{"type":"object","properties":{"task":{"type":"string","description":"Clear task description for the child agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Agent to run (defaults to this chat's agent)."},"model":{"type":"string","description":"Optional model name."},"effort":{"type":"string","description":"Optional effort level (low, medium, high, max)."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch from the last commit."},"mode":{"type":"string","enum":["async","wait"],"description":"\"async\" (default) returns taskId immediately; \"wait\" waits for completion up to timeout_ms."},"timeout_ms":{"type":"integer","description":"Wait timeout in milliseconds when mode is \"wait\" (default 30000, max 45000)."},"title":{"type":"string","description":"Optional short title for the child chat."}},"required":["task"]}},{"name":"task_status","description":"Checks the status and final summary of a delegated task by its task_id. Do not poll in a loop; Fleet delivers async results automatically.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"task_cancel","description":"Stops a running delegated task by its task_id.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"start_chat","description":"Starts a new top-level chat in Fleet for the user, with another coding agent working on the same project. Use it only when the user asks for a new chat. Its reply is for the user and does not come back here; use delegate_task when you want the result back.","inputSchema":{"type":"object","properties":{"message":{"type":"string","description":"The first message to the new agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Left out: the same agent as this one."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch, from the last commit, instead of the project folder."}},"required":["message"]}}"##
+
+priv fn tools_list(allow_delegate: bool) -> str {
+    if allow_delegate { "{\"tools\":[${READ_TOOLS}${DELEGATE_TOOLS}]}" }
+    else { "{\"tools\":[${READ_TOOLS}]}" }
+}
+
+priv fn said(text: str, failed: bool) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}],\"isError\":${failed}}"
+}
+
+const READ_CAP: u64 = 24000
+const REPLY_WAIT_MS: u64 = 5000
+
+priv fn list_chats(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs } {
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let lib = try { fleet.store.load_library(ctx.dir)? } catch { e => return said("Could not load chats: ${e}", true) }
+    let cur_project = if !ctx.chat_id.is_empty() && lib.find(ctx.chat_id) is .Some((p, _)) { lib.projects[p].path.clone() } else { "" }
+    let filter_proj = fleet.agent.text_at(args, "project").trim().clone()
+    let filter_proj_lo = std.text.lower(filter_proj)
+    let query = std.text.lower(fleet.agent.text_at(args, "query").trim())
+    let raw_limit = fleet.agent.u64_at(args, "limit")
+    let limit = if raw_limit == 0 { 20 } else { std.num.clamp<u64>(raw_limit, 1, 100) }
+    let rows: Vec<str> = []
+    for p in 0..lib.projects.len() {
+        let proj = lib.projects[p]
+        if proj.hidden { continue }
+        let proj_lo = std.text.lower(proj.path)
+        let name_lo = std.text.lower(proj.name())
+        if filter_proj.is_empty() {
+            if !cur_project.is_empty() && proj.path != cur_project { continue }
+        } else if filter_proj_lo != "all" {
+            if !proj_lo.contains(filter_proj_lo) && !name_lo.contains(filter_proj_lo) { continue }
+        }
+        for c in 0..proj.chats.len() {
+            if rows.len() >= limit { break }
+            let info = proj.chats[c]
+            if info.title.is_empty() && info.id != ctx.chat_id { continue }
+            if !query.is_empty() && !std.text.lower(info.title).contains(query) { continue }
+            let title = if info.title.is_empty() { "New chat" } else { info.title }
+            let branch = if info.own_copy { fleet.store.branch_of(info.id) } else { "" }
+            let row = "{\"id\":${fleet.agent.quote(info.id)},\"title\":${fleet.agent.quote(title)},\"project\":${fleet.agent.quote(proj.path)},\"agent\":${fleet.agent.quote(info.agent.name())},\"model\":${fleet.agent.quote(info.model)},\"branch\":${fleet.agent.quote(branch)},\"parentId\":${fleet.agent.quote(info.by)},\"delegated\":${info.delegated}}"
+            rows.push(row)
+        }
+    }
+    said("{\"currentChatId\":${fleet.agent.quote(ctx.chat_id)},\"chats\":[${std.text.join(rows, ",")}]}", false)
+}
+
+priv fn read_chat(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs } {
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let chat_id = fleet.agent.text_at(args, "chat_id").trim().clone()
+    if chat_id.is_empty() { return said("chat_id is required.", true) }
+    let lib = try { fleet.store.load_library(ctx.dir)? } catch { e => return said("Could not load chats: ${e}", true) }
+    let (p, c) = lib.find(chat_id) ?? return said("Chat not found: ${chat_id}", true)
+    let proj = lib.projects[p]
+    let info = proj.chats[c]
+    let msgs = try { fleet.store.load_chat(ctx.dir, chat_id)? } catch { e => return said("Could not read chat ${chat_id}: ${e}", true) }
+    let raw_tail = fleet.agent.u64_at(args, "tail")
+    let tail = if raw_tail == 0 { 20 } else { std.num.clamp<u64>(raw_tail, 1, 200) }
+    let include_tools = fleet.agent.is_true(args, "include_tools")
+    let start: u64 = if msgs.len() > tail { msgs.len() - tail } else { 0 }
+    let title = if info.title.is_empty() { "New chat" } else { info.title }
+    let out = "Chat: ${title} (${info.id})\nProject: ${proj.path}\nAgent: ${info.agent.name()} (${info.model})"
+    if info.own_copy { out.push("\nBranch: ${fleet.store.branch_of(info.id)}") }
+    if msgs.is_empty() { out.push("\n\n(No messages yet.)"); return said(out, false) }
+    if start > 0 { out.push("\nShowing messages ${start + 1}..${msgs.len()} of ${msgs.len()}. Pass a larger tail to read earlier messages.") }
+    out.push("\n")
+    for i in start..msgs.len() {
+        let m = msgs[i]
+        let block = match m.who {
+            .You => {
+                let s = "\n[User]\n${m.text}"
+                if !m.files.is_empty() { s.push("\nAttached files: ${std.text.join(m.files, ", ")}") }
+                if !m.chats.is_empty() { s.push("\nAttached chats: ${std.text.join(m.chats, ", ")}") }
+                s
+            }
+            .Agent => "\n[Assistant]\n${m.text}"
+            .Tool => {
+                let s = "\n[Tool: ${m.text}]"
+                if include_tools && !m.detail.is_empty() { s.push("\n${m.detail}") }
+                s
+            }
+            .Notice => "\n[Notice] ${m.text}"
+        }
+        if out.len() + block.len() > READ_CAP {
+            out.push("\n...[truncated]")
+            break
+        }
+        out.push(block)
+    }
+    said(out, false)
+}
+
+/// Extracts the final assistant reply from a chat's saved messages.
+pub fn last_reply(msgs: Vec<fleet.chat.Message>) -> str {
+    let from: u64 = 0
+    for i in 0..msgs.len() {
+        if msgs[i].who is .You { from = i + 1 }
+    }
+    let parts: Vec<str> = []
+    for i in from..msgs.len() {
+        if msgs[i].who is .Agent && !msgs[i].text.trim().is_empty() { parts.push(msgs[i].text.trim().clone()) }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn wait_reply(dir: str, req_id: str) -> Option<fleet.store.TaskReply> needs { std.sys.Fs, std.sys.Clock } {
+    let waited: u64 = 0
+    while waited < REPLY_WAIT_MS {
+        if (fleet.store.read_task_reply(dir, req_id) ?? .None) is .Some(reply) {
+            let _ = try std.sys.Fs.remove("${dir}/tasks/res_${req_id}.json")
+            return .Some(reply)
+        }
+        std.sys.Clock.sleep(std.time.millis(25))
+        waited += 25
+    }
+    let _ = try std.sys.Fs.remove("${dir}/tasks/req_${req_id}.json")
+    .None
+}
+
+priv fn delegate_task(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !ctx.allow_delegate { return said("Delegated chats cannot delegate further tasks.", true) }
+    if ctx.dir.is_empty() || ctx.chat_id.is_empty() { return said("Fleet delegation context is not configured.", true) }
+    let task = fleet.agent.text_at(args, "task").trim().clone()
+    if task.is_empty() { return said("The task is empty.", true) }
+    let agent = fleet.agent.text_at(args, "agent").trim().clone()
+    if !agent.is_empty() && fleet.agent.KINDS.find_index({ k => k.name() == agent }) is .None {
+        return said("The agent must be Claude, Codex or Antigravity.", true)
+    }
+    let mode = fleet.agent.text_at(args, "mode").trim().clone()
+    if !mode.is_empty() && mode != "async" && mode != "wait" {
+        return said("mode must be \"async\" or \"wait\".", true)
+    }
+    let req_id = try { std.Uuid.v7()?.text() } catch { e => return said("Could not create request ID: ${e}", true) }
+    let req = fleet.store.TaskRequest {
+        id: req_id.clone()
+        kind: "delegate"
+        from: ctx.chat_id.clone()
+        task
+        agent
+        model: fleet.agent.text_at(args, "model").trim().clone()
+        effort: fleet.agent.text_at(args, "effort").trim().clone()
+        own_copy: fleet.agent.is_true(args, "own_copy")
+        title: fleet.agent.text_at(args, "title").trim().clone()
+    }
+    try { fleet.store.write_task_request(ctx.dir, req)? } catch { e => return said("Could not submit task: ${e}", true) }
+    let reply = wait_reply(ctx.dir, req_id) ?? return said("Fleet did not respond in time.", true)
+    if !reply.ok { return said(if reply.error.is_empty() { "Could not delegate task." } else { reply.error }, true) }
+    if mode == "wait" {
+        let raw_timeout = fleet.agent.u64_at(args, "timeout_ms")
+        let timeout = if raw_timeout == 0 { 30000 } else { std.num.clamp<u64>(raw_timeout, 500, 45000) }
+        let waited: u64 = 0
+        while waited < timeout {
+            if (fleet.store.load_task_state(ctx.dir, reply.task_id) ?? .None) is .Some(st) && st.status != "working" {
+                let _ = try fleet.store.mark_task_acked(ctx.dir, reply.task_id)
+                return said("{\"taskId\":${fleet.agent.quote(st.task_id)},\"status\":${fleet.agent.quote(st.status)},\"branch\":${fleet.agent.quote(st.branch)},\"summary\":${fleet.agent.quote(st.summary)},\"error\":${fleet.agent.quote(st.error)}}", false)
+            }
+            std.sys.Clock.sleep(std.time.millis(50))
+            waited += 50
+        }
+        return said("{\"taskId\":${fleet.agent.quote(reply.task_id)},\"status\":\"working\",\"timedOut\":true,\"next\":\"The task is still running. Fleet will deliver the result to you when it finishes, or call task_status later.\"}", false)
+    }
+    said("{\"taskId\":${fleet.agent.quote(reply.task_id)},\"status\":\"working\",\"next\":\"Do not poll. Fleet will deliver the result to you when the delegated task finishes, or call task_status later.\"}", false)
+}
+
+priv fn task_status(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs } {
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let task_id = fleet.agent.text_at(args, "task_id").trim().clone()
+    if task_id.is_empty() { return said("task_id is required.", true) }
+    if (fleet.store.load_task_state(ctx.dir, task_id) ?? .None) is .Some(st) {
+        return said("{\"taskId\":${fleet.agent.quote(st.task_id)},\"title\":${fleet.agent.quote(st.title)},\"agent\":${fleet.agent.quote(st.agent)},\"branch\":${fleet.agent.quote(st.branch)},\"status\":${fleet.agent.quote(st.status)},\"summary\":${fleet.agent.quote(st.summary)},\"error\":${fleet.agent.quote(st.error)}}", false)
+    }
+    let lib = try { fleet.store.load_library(ctx.dir)? } catch { e => return said("Could not load chats: ${e}", true) }
+    let (p, c) = lib.find(task_id) ?? return said("Task not found: ${task_id}", true)
+    let info = lib.projects[p].chats[c]
+    let msgs = fleet.store.load_chat(ctx.dir, task_id) ?? []
+    let summary = last_reply(msgs)
+    let branch = if info.own_copy { fleet.store.branch_of(info.id) } else { "" }
+    let status = if summary.is_empty() { "working" } else { "completed" }
+    said("{\"taskId\":${fleet.agent.quote(info.id)},\"title\":${fleet.agent.quote(info.title)},\"agent\":${fleet.agent.quote(info.agent.name())},\"branch\":${fleet.agent.quote(branch)},\"status\":${fleet.agent.quote(status)},\"summary\":${fleet.agent.quote(summary)},\"error\":\"\"}", false)
+}
+
+priv fn task_cancel(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !ctx.allow_delegate { return said("Delegated chats cannot cancel tasks.", true) }
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let task_id = fleet.agent.text_at(args, "task_id").trim().clone()
+    if task_id.is_empty() { return said("task_id is required.", true) }
+    let req_id = try { std.Uuid.v7()?.text() } catch { e => return said("Could not create request ID: ${e}", true) }
+    let req = fleet.store.TaskRequest { id: req_id.clone(), kind: "cancel", from: ctx.chat_id.clone(), task_id: task_id.clone() }
+    try { fleet.store.write_task_request(ctx.dir, req)? } catch { e => return said("Could not cancel task: ${e}", true) }
+    let reply = wait_reply(ctx.dir, req_id) ?? return said("Fleet did not respond in time.", true)
+    if !reply.ok { return said(if reply.error.is_empty() { "Could not cancel task." } else { reply.error }, true) }
+    said("{\"taskId\":${fleet.agent.quote(task_id)},\"status\":${fleet.agent.quote(reply.status)}}", false)
+}
+
+priv fn start_chat_call(ctx: Ctx, args: std.json.Value) -> str {
+    if !ctx.allow_delegate { return said("This chat cannot start more chats.", true) }
     let agent = fleet.agent.text_at(args, "agent")
-    if fleet.agent.text_at(params, "name") != "start_chat" { return said("Fleet has no such tool.", true) }
     if fleet.agent.text_at(args, "message").trim().is_empty() { return said("The message is empty.", true) }
     if !(fleet.agent.at(args, "agent") is .Null) && fleet.agent.KINDS.find_index({ k => k.name() == agent }) is .None { return said("The agent must be Claude, Codex or Antigravity.", true) }
     said("Fleet is starting the chat. The user can follow it there.", false)
 }
 
-/// What to write back for one line. Empty when it needs no answer.
-pub fn answer(line: str) -> str {
+priv fn call(ctx: Ctx, params: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let args = fleet.agent.at(params, "arguments")
+    match fleet.agent.text_at(params, "name") {
+        "list_chats" => list_chats(ctx, args)
+        "read_chat" => read_chat(ctx, args)
+        "delegate_task" => delegate_task(ctx, args)
+        "task_status" => task_status(ctx, args)
+        "task_cancel" => task_cancel(ctx, args)
+        "start_chat" => start_chat_call(ctx, args)
+        _ => said("Fleet has no such tool.", true)
+    }
+}
+
+/// What to write back for one line, using context `ctx`. Empty when it needs no answer.
+pub fn answer(line: str, ctx: Ctx) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let v = std.json.decode_value_bytes(line, 100) ?? return ""
     let id = fleet.agent.at(v, "id")
     if id is .Null { return "" }
     let params = fleet.agent.at(v, "params")
     let body = match fleet.agent.text_at(v, "method") {
         "initialize" => "\"result\":{\"protocolVersion\":${std.json.encode(fleet.agent.at(params, "protocolVersion"))},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"fleet\",\"version\":\"0.1.0\"}}"
-        "tools/list" => "\"result\":${LIST}"
-        "tools/call" => "\"result\":${call(params)}"
+        "tools/list" => "\"result\":${tools_list(ctx.allow_delegate)}"
+        "tools/call" => "\"result\":${call(ctx, params)}"
         "ping" => "\"result\":{}"
         _ => "\"error\":{\"code\":-32601,\"message\":\"Not supported by Fleet\"}"
     }
@@ -40,7 +283,8 @@ pub fn answer(line: str) -> str {
 }
 
 /// Answers until the agent closes the pipe.
-pub fn serve() -> u8 needs { std.sys.Stdio } {
+pub fn serve() -> u8 needs { std.sys.Host } {
+    let ctx = parse_args(std.os.args())
     let buf = std.bytes.Bytes.new()
     loop {
         let got = std.sys.Stdio.read_in(mut buf) ?? 0
@@ -50,7 +294,7 @@ pub fn serve() -> u8 needs { std.sys.Stdio } {
         let from: u64 = 0
         for n in 0..bytes.len() {
             if bytes[n] == '\n' {
-                let reply = answer(std.text.from_utf8_slice(bytes[from..n]) ?? "")
+                let reply = answer(std.text.from_utf8_slice(bytes[from..n]) ?? "", ctx)
                 if !reply.is_empty() && (try std.sys.Stdio.write_out(reply)).is_err() { return 1 }
                 from = n + 1
             }

@@ -1,0 +1,63 @@
+# Agents can delegate tasks and get results back (async, wait, cancel), list and read other chats, and users can attach chats.
+project tests
+say remember secret-alpha-42
+wait 20
+expect You said: remember secret-alpha-42
+
+# New chat: attach the first chat using the + Chat picker and let the agent read it.
+click +
+click + Chat
+expect Attach a chat
+click remember secret-alpha-42
+expect Chat: remember secret...
+say readchat please
+wait 20
+expect Attached chat: remember secret-alpha-42
+expect Read chat
+expect secret-alpha-42
+
+# List chats from the agent.
+say listchats
+wait 20
+expect List chats
+expect remember secret-alpha-42
+
+# Delegate a task asynchronously and receive its result back in the parent chat.
+say task compute-beta-99
+wait 20
+expect Delegate task compute-beta-99
+expect Got result: [Delegated task "compute-beta-99"
+expect You said: compute-beta-99
+
+# Delegate a task in wait mode and receive its result directly.
+say taskwait quick-gamma-7
+wait 20
+expect Delegate task quick-gamma-7
+expect Waited: completed - You said: quick-gamma-7
+
+# Delegate a slow task and cancel it.
+say taskcancel hang-delta-3
+wait 20
+expect Cancel task
+expect Cancel status: cancelled
+
+# Also verify delegation works with Codex and Antigravity.
+project scripts
+click ▾
+click Codex
+key Escape
+say task codex-subtask-1
+wait 20
+expect Delegate task codex-subtask-1
+expect Got result: [Delegated task "codex-subtask-1"
+expect You said: codex-subtask-1
+
+project docs
+click ▾
+click Antigravity
+key Escape
+say taskwait agy-subtask-2
+wait 20
+expect Delegate task agy-subtask-2
+expect Waited: completed - You said: agy-subtask-2
+shot together.png
