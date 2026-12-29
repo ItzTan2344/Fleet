@@ -7,7 +7,9 @@ expect You said: helper please
 shot helpers.png
 
 project docs
+click ▾
 click Codex
+key Escape
 say helper please
 wait 10
 expect git log

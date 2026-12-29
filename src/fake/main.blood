@@ -134,7 +134,7 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool, effort: st
     if text.contains("later") && k is .Antigravity { put(note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"l","name":"run_command","title":"npm start"}"##))? }
     if offered && text.starts_with("delegate ") { put(start_lines(k, text["delegate ".len()..text.len()]))? }
     if text.contains("where") { put(text_line(k, "Working in ${std.sys.cwd()?}. "))? }
-    if text.contains("effort") { put(text_line(k, "Effort is ${if effort.is_empty() { "not set" } else { effort }}. "))? }
+    if text.contains("effort") { put(text_line(k, "Effort is ${effort}. "))? }
     if text.contains("litter") { std.sys.write_text("litter.txt", "work in progress")? }
     if text.contains("commit") {
         let cmd = std.sys.command("git")

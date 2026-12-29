@@ -104,11 +104,10 @@ pub fn start(folder: str, id: str, resume: bool, model: str, effort: str, tools:
     let cmd = std.sys.command("claude")
     cmd.cwd = folder.clone()
     for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-              "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--model", model.clone(),
+              "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--model", model.clone(), "--effort", effort.clone(),
               if resume { "--resume" } else { "--session-id" }, id.clone()] {
         std.sys.arg(mut cmd, a)
     }
-    if !effort.is_empty() { for a in ["--effort", effort.clone()] { std.sys.arg(mut cmd, a) } }
     if !tools.is_empty() {
         for a in ["--mcp-config", "{\"mcpServers\":{\"fleet\":${fleet.tools.server(tools)}}}"] { std.sys.arg(mut cmd, a) }
     }

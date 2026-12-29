@@ -1,36 +1,56 @@
-# Every agent gets the chosen effort, also when it changes later, and the choice stays with the chat.
+# The pop-up chooses agent, model and effort. Every agent gets the chosen effort, also when it changes later.
 project src
-say effort before choosing
+say effort at first
 wait 10
-expect Effort is not set.
-click low
+expect Effort is medium.
+click opus · medium ▾
+expect-not Codex
+expect Smarter
+shot started.png
+drag 546 647 720 700
+expect max
+drag 700 647 300 647
+key Escape
+expect-not Smarter
+expect opus · low ▾
 say effort one
 wait 10
 expect Effort is low.
-click high
-say effort two
-wait 10
-expect Effort is high.
 
 project docs
+click ▾
 click Codex
-click low
-say effort one
-wait 10
-expect Effort is low.
-click high
+click gpt-6-luna
+expect-not Smarter
+expect gpt-6-luna · medium ▾
+click ▾
+key Right
+key Right
+key Right
+key Right
+expect max
+shot unused.png
+click-at 600 627
+expect Smarter
+click-at 900 200
+expect-not Smarter
+expect gpt-6-luna · max ▾
 say effort two
 wait 10
-expect Effort is high.
+expect Effort is max.
 
 project scripts
+click ▾
 click Antigravity
-click low
+key Left
+key Escape
 say effort one
 wait 10
 expect Effort is low.
-click high
+click ▾
+key Right
+key Right
+key Escape
 say effort two
 wait 10
 expect Effort is high.
-shot effort.png

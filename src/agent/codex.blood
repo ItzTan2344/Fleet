@@ -12,8 +12,7 @@ pub fn session(l: fleet.agent.Link) -> str {
 }
 
 pub fn message(thread: str, text: str, effort: str) -> str {
-    let how = if effort.is_empty() { "" } else { "\"effort\":${fleet.agent.quote(effort)}," }
-    "{\"threadId\":${fleet.agent.quote(thread)},${how}\"input\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
+    "{\"threadId\":${fleet.agent.quote(thread)},\"effort\":${fleet.agent.quote(effort)},\"input\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
 }
 
 /// Reads one notification.

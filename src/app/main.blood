@@ -7,7 +7,10 @@ enum Msg {
     Open(str)
     Agent(fleet.agent.Kind)
     Model(str)
-    Effort(str)
+    /// Set the effort to this level. `held` while the bar is being dragged.
+    Effort { at: u64, held: bool }
+    /// Open or close the pop-up with models and effort.
+    Picker(bool)
     /// Work in an own copy of the project, or not.
     OwnCopy
     /// Choose files to send along.
@@ -102,6 +105,10 @@ struct State {
     drafts: Map<str, (str, Vec<str>)> = Map.new()
     picked: Option<Picked> = .None
     header: Header = .Title
+    /// Whether the pop-up with models and effort is open.
+    picker: bool = false
+    /// Whether the mouse is dragging the effort bar.
+    sliding: bool = false
     /// Distance scrolled up from the newest line, so new text stays in view at zero.
     up: f32 = 0.0
     note: str = ""
@@ -306,6 +313,7 @@ fn choose_agent(mut s: State, agent: fleet.agent.Kind) needs { std.sys.Fs } {
     if s.lib.find(s.lib.open) is .Some((p, c)) {
         s.lib.projects[p].chats[c].agent = agent
         s.lib.projects[p].chats[c].model = s.settings.models_of(agent)[0].clone()
+        if !agent.efforts().contains(s.lib.projects[p].chats[c].effort) { s.lib.projects[p].chats[c].effort = fleet.agent.EFFORT.clone() }
         save_library(mut s)
     }
 }
@@ -318,10 +326,13 @@ fn choose_model(mut s: State, model: str) needs { std.sys.Fs } {
     }
 }
 
-fn choose_effort(mut s: State, effort: str) needs { std.sys.Fs } {
+fn choose_effort(mut s: State, at: u64, held: bool) needs { std.sys.Fs } {
+    s.sliding = held
     if s.is_busy(s.lib.open) { return }
     if s.lib.find(s.lib.open) is .Some((p, c)) {
-        s.lib.projects[p].chats[c].effort = effort.clone()
+        let levels = s.lib.projects[p].chats[c].agent.efforts()
+        if at >= levels.len() || levels[at] == s.lib.projects[p].chats[c].effort { return }
+        s.lib.projects[p].chats[c].effort = levels[at].clone()
         save_library(mut s)
     }
 }
@@ -432,7 +443,7 @@ fn start_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, from: str, m
     let id = try { std.Uuid.v7()?.text() } catch { e => { s.note = "Could not start a chat: ${e}"; return } }
     let kind = agent ?? asker.agent
     let model = if kind == asker.agent { asker.model } else { s.settings.models_of(kind)[0].clone() }
-    let effort = if kind == asker.agent { asker.effort } else { "" }
+    let effort = if kind == asker.agent { asker.effort } else { fleet.agent.EFFORT.clone() }
     // The unused chat stays on top, where + looks for it.
     let chats = s.lib.projects[p].chats
     let top: u64 = if chats[0].title.is_empty() { 1 } else { 0 }
@@ -627,9 +638,10 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .AddProject => pick_folder(mut s, mut jobs)
         .NewChat(p) => { new_chat(mut s, p); cmds.focus(draft_id()) }
         .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
-        .Agent(kind) => { choose_agent(mut s, kind); cmds.focus(draft_id()) }
-        .Model(name) => choose_model(mut s, name)
-        .Effort(level) => choose_effort(mut s, level)
+        .Agent(kind) => choose_agent(mut s, kind)
+        .Model(name) => { choose_model(mut s, name); s.picker = false; cmds.focus(draft_id()) }
+        .Effort { at, held } => choose_effort(mut s, at, held)
+        .Picker(on) => { s.picker = on && !s.is_busy(s.lib.open); s.sliding = false; if !s.picker { cmds.focus(draft_id()) } }
         .OwnCopy => { choose_copy(mut s); cmds.focus(draft_id()) }
         .Attach => { pick_files(mut s, mut jobs); cmds.focus(draft_id()) }
         .Dropped(paths) => {

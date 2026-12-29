@@ -10,8 +10,8 @@ pub struct ChatInfo {
     pub title: str = ""
     pub agent: fleet.agent.Kind = .Claude
     pub model: str
-    /// How long the agent thinks, one of its own level names. Empty until chosen: the agent then decides.
-    pub effort: str = ""
+    /// How long the agent thinks, one of its `efforts`.
+    pub effort: str = fleet.agent.EFFORT
     /// The ID that Codex or Antigravity gave this chat.
     pub session: str = ""
     /// Whether the agent has a session to resume.

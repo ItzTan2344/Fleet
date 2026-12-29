@@ -15,6 +15,17 @@ pub fn Kind.name(k: Kind) -> str {
     }
 }
 
+/// The effort of a new chat.
+pub const EFFORT: str = "medium"
+
+/// The effort levels that all current models of an agent take, lowest first.
+pub fn Kind.efforts(k: Kind) -> Vec<str> {
+    match k {
+        .Antigravity => ["low", "medium", "high"]
+        _ => ["low", "medium", "high", "xhigh", "max"]
+    }
+}
+
 @derive(Eq, Show)
 pub enum Event {
     /// The session exists from here on, so the chat can be resumed. Carries the agent's own name for it,
@@ -50,8 +61,7 @@ pub struct Link {
     pub kind: Kind
     pub folder: str
     pub model: str
-    /// Empty leaves it to the agent.
-    pub effort: str = ""
+    pub effort: str = EFFORT
     /// The chat's ID for Claude, otherwise the agent's own ID, empty until it has given one.
     pub session: str = ""
     pub resume: bool = false
@@ -224,7 +234,7 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
             if l.session.is_empty() { return Heard { events: [.Failed("${l.kind.name()} did not open a session")] } }
             if codex { l.begin() } else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.option(l.session, "model", l.model)) } }
         }
-        3 => if l.effort.is_empty() || !fleet.antigravity.has_efforts(result) { l.begin() }
+        3 => if !fleet.antigravity.has_efforts(result) { l.begin() }
             else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.option(l.session, "thought_level", l.effort)) } }
         _ => l.begin()
     }
