@@ -59,3 +59,42 @@ test "a tool cut off midway does not look as if it still runs" {
     c.settle()
     assert c.messages[0].progress is .Failed
 }
+
+test "bold and code lose their marks, and marks without a partner stay" {
+    let (text, spans) = fleet.chat.inline("a **b `c` d** e")
+    assert text == "a b c d e"
+    assert spans.len() == 5
+    assert spans[1].ink is .Bold && spans[1].to == 4
+    assert spans[2].ink is .Code && spans[3].ink is .Bold && spans[4].ink is .Plain
+    let (typed, none) = fleet.chat.inline("2 ** 3, *.txt, `open and **ệ")
+    assert typed == "2 ** 3, *.txt, `open and **ệ" && none.len() == 0
+}
+
+test "headings, lists and code blocks are laid out, also when streamed in pieces" {
+    let whole = "# Big **one**\n- first item here\n  2. two\n```rust\n# not a heading\n\n```\nafter"
+    let a = fleet.chat.Chat.new([], 14)
+    a.say(whole)
+    let b = fleet.chat.Chat.new([], 14)
+    for ch in whole.chars() { b.say(std.text.from_scalar(ch)) }
+    assert a.lines.len() == b.lines.len()
+    for i in 0..a.lines.len() { assert a.lines[i].text == b.lines[i].text && a.lines[i].look == b.lines[i].look }
+    assert a.lines[0].look is .Heading && a.lines[0].text == "Big one"
+    assert a.lines[1].text == "• first " && a.lines[1].indent == 0
+    assert a.lines[2].text == "item here" && a.lines[2].indent == 2 && a.lines[2].joined
+    assert a.lines[3].text == "2. two" && a.lines[3].indent == 2
+    assert a.lines[4].look is .Code && a.lines[4].text == "# not a "
+    let last = a.lines.len() - 1
+    assert a.lines[last - 1].look is .Code && a.lines[last - 1].text == ""
+    assert a.lines[last].look is .Agent && a.lines[last].text == "after"
+}
+
+test "copied text has its own line breaks, not the ones made to fit" {
+    let c = fleet.chat.Chat.new([], 7)
+    c.say("aaa bbb ccc\nddd")
+    assert c.lines.len() == 3
+    assert c.excerpt(0, 1, 2, 2) == "aa bbb ccc\ndd"
+    assert c.excerpt(0, 0, 9, 99) == "aaa bbb ccc\nddd"
+    let you = fleet.chat.Chat.new([], 40)
+    you.ask("# as **typed**")
+    assert you.lines[0].text == "# as **typed**" && you.lines[0].look is .You
+}

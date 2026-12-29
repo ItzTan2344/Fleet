@@ -1,0 +1,160 @@
+/// The message being written: its text, caret, selection and undo history.
+/// shortcut: undo steps back one typed character at a time. Group them if that gets tiresome.
+namespace fleet.app
+
+/// Most lines the message box shows at once.
+const DRAFT_ROWS: u64 = 8
+
+struct Draft {
+    doc: ui.doc.Document
+    sel: ui.doc.Selection = ui.doc.Selection {}
+    /// Text an input method is still composing, shown at the caret.
+    composing: str = ""
+    /// First line in view, when there are more than fit.
+    top: u64 = 0
+    focused: bool = false
+    /// Whether the mouse is selecting.
+    held: bool = false
+}
+
+fn Draft.new(text: str) -> Draft {
+    let end = ui.doc.Selection { anchor: text.len(), caret: text.len() }
+    Draft { doc: ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit { edits: 2000 }), sel: end }
+}
+
+fn Draft.text(d: Draft) -> str { d.doc.to_str() }
+
+fn Draft.selected(d: Draft) -> str { d.doc.text()[d.sel.start()..d.sel.end()].clone() }
+
+/// What is on screen: the text with the composition in it, and where the caret is.
+fn Draft.shown(d: Draft) -> (str, u64) {
+    let text = d.doc.text()
+    if d.composing.is_empty() { return (d.doc.to_str(), d.sel.caret) }
+    ("${text[0..d.sel.start()]}${d.composing}${text[d.sel.end()..text.len()]}", d.sel.start() + d.composing.len())
+}
+
+/// The visual lines of `text` as byte ranges. A line that was too long is followed by one starting where it ends.
+fn rows_of(text: str, wrap: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    for part in text.split("\n") {
+        for piece in fleet.chat.wrap(part, wrap) {
+            out.push((at, at + piece.len()))
+            at += piece.len()
+        }
+        at += 1
+    }
+    out
+}
+
+fn row_with(rows: Vec<(u64, u64)>, at: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..rows.len() { if rows[i].0 <= at { found = i } }
+    found
+}
+
+/// The last caret place on a row. Where a long line was broken, the break itself belongs to the next row.
+fn row_end(text: str, rows: Vec<(u64, u64)>, i: u64) -> u64 {
+    let (from, to) = rows[i]
+    if i + 1 < rows.len() && rows[i + 1].0 == to && to > from { text.prev_grapheme(to) } else { to }
+}
+
+/// How many lines the message box shows.
+fn Draft.height(d: Draft, wrap: u64) -> u64 {
+    let (text, _) = d.shown()
+    std.num.min<u64>(rows_of(text, wrap).len(), DRAFT_ROWS)
+}
+
+/// Scrolls so the caret is in view.
+fn Draft.reveal(mut d: Draft, wrap: u64) {
+    let (text, caret) = d.shown()
+    let rows = rows_of(text, wrap)
+    let row = row_with(rows, caret)
+    if row < d.top { d.top = row }
+    if row >= d.top + DRAFT_ROWS { d.top = row + 1 - DRAFT_ROWS }
+    d.top = std.num.min<u64>(d.top, rows.len() - std.num.min<u64>(rows.len(), DRAFT_ROWS))
+}
+
+fn Draft.scroll(mut d: Draft, down: bool, wrap: u64) {
+    let (text, _) = d.shown()
+    let most = rows_of(text, wrap).len() - d.height(wrap)
+    d.top = if down { std.num.min<u64>(d.top + 1, most) } else if d.top > 0 { d.top - 1 } else { 0 }
+}
+
+/// Replaces the selection, or inserts at the caret.
+fn Draft.put(mut d: Draft, text: str) {
+    d.composing = ""
+    if d.doc.apply(d.doc.rev(), .Replace { selection: d.sel, text: text.clone() }) is .Some(change) { d.follow(change) }
+        // Putting back exactly what was selected changes nothing, but still ends the selection.
+        else { d.sel = ui.doc.Selection { anchor: d.sel.end(), caret: d.sel.end() } }
+}
+
+/// Moves the caret to where the last change ended.
+fn Draft.follow(mut d: Draft, change: ui.doc.EditDelta) {
+    let at = ui.doc.boundary(d.doc.text(), change.at + change.inserted_len, .After)
+    d.sel = ui.doc.Selection { anchor: at, caret: at }
+}
+
+/// Pastes with plain line breaks, whatever kind the source used.
+fn Draft.paste(mut d: Draft, text: str) { d.put(text.replace("\r\n", "\n").replace("\r", "\n")) }
+
+fn Draft.place(mut d: Draft, at: u64, extend: bool) {
+    let to = ui.doc.boundary(d.doc.text(), at, .Before)
+    d.sel = ui.doc.Selection { anchor: if extend { d.sel.anchor } else { to }, caret: to }
+}
+
+fn Draft.select_word(mut d: Draft, at: u64) {
+    let (from, to) = ui.edit_run(d.doc.text(), 0, d.doc.len(), at)
+    d.sel = ui.doc.Selection { anchor: from, caret: to }
+}
+
+/// The caret one line up or down, about as many characters in.
+/// shortcut: counts characters instead of measuring them, so the caret can drift sideways a little.
+fn Draft.line_step(d: Draft, down: bool, wrap: u64) -> u64 {
+    let text = d.doc.text()
+    let rows = rows_of(text, wrap)
+    let row = row_with(rows, d.sel.caret)
+    if down && row + 1 == rows.len() { return text.len() }
+    if !down && row == 0 { return 0 }
+    let column: u64 = 0
+    let at = rows[row].0
+    while at < d.sel.caret { at = text.next_grapheme(at); column += 1 }
+    let next = if down { row + 1 } else { row - 1 }
+    let end = row_end(text, rows, next)
+    let to = rows[next].0
+    while column > 0 && to < end { to = text.next_grapheme(to); column -= 1 }
+    to
+}
+
+fn Draft.step(d: Draft, unit: ui.CaretUnit, right: bool, wrap: u64) -> u64 {
+    let text = d.doc.text()
+    if !(unit is .Line) { return ui.edit_step(text, 0, text.len(), d.sel.caret, right, unit) }
+    let rows = rows_of(text, wrap)
+    let row = row_with(rows, d.sel.caret)
+    if right { row_end(text, rows, row) } else { rows[row].0 }
+}
+
+/// Applies a key that moves, deletes, selects or steps through history. Copy, cut and paste need the
+/// system clipboard, so `edit_draft` handles them.
+fn Draft.key(mut d: Draft, key: ui.KeyIn, mods: ui.Mods, wrap: u64) {
+    if key is .Up | .Down {
+        let to = d.line_step(key is .Down, wrap)
+        d.place(to, mods.shift)
+        return
+    }
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => {
+            let to = if !extend && unit is .Grapheme && !d.sel.is_empty() { if right { d.sel.end() } else { d.sel.start() } }
+                else { d.step(unit, right, wrap) }
+            d.place(to, extend)
+        }
+        .Delete { unit, right } => {
+            if d.sel.is_empty() { d.sel = ui.doc.Selection { anchor: d.sel.caret, caret: d.step(unit, right, wrap) } }
+            d.put("")
+        }
+        .SelectAll => d.sel = ui.doc.Selection { anchor: 0, caret: d.doc.len() }
+        .Undo => if d.doc.apply(d.doc.rev(), .Undo) is .Some(change) { d.follow(change) }
+        .Redo => if d.doc.apply(d.doc.rev(), .Redo) is .Some(change) { d.follow(change) }
+        _ => ()
+    }
+}

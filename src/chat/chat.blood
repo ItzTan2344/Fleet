@@ -24,13 +24,29 @@ pub struct Message {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Look { Blank, You, Agent, Tool, Detail, Added, Removed }
+pub enum Look { Blank, You, Agent, Heading, Code, Tool, Detail, Added, Removed }
+
+@derive(Copy, Eq, Show)
+pub enum Ink { Plain, Bold, Code }
+
+/// A stretch of a line in one ink. It starts where the one before it ends.
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub to: u64
+    pub ink: Ink
+}
 
 pub struct Line {
     pub look: Look
     pub text: str
     /// Index of the message this line belongs to.
     pub at: u64
+    /// Empty when the whole line is plain.
+    pub spans: Vec<Span> = []
+    /// Characters of empty space before the text.
+    pub indent: u64 = 0
+    /// Whether this only continues the line above, which was too long.
+    pub joined: bool = false
 }
 
 pub struct Chat {
@@ -40,6 +56,8 @@ pub struct Chat {
     priv tail: str = ""
     /// Index of the first line drawn from `tail`.
     priv tail_at: u64 = 0
+    /// Whether `tail` sits inside a code block.
+    priv fenced: bool = false
     /// Characters per line.
     priv wrap: u64 = 92
 }
@@ -68,14 +86,113 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
     if i > 0 && !(m.who is .Tool && c.messages[i - 1].who is .Tool) { c.lines.push(Line { look: .Blank, text: "", at: i }) }
     c.tail = ""
     c.tail_at = c.lines.len()
+    c.fenced = false
     if !(m.who is .Tool) { c.flow(i, m.text); return }
     c.lines.push(Line { look: .Tool, text: m.text.clone(), at: i })
     if !m.open { return }
     let diff = m.added + m.removed > 0
     for row in m.detail.split("\n") {
         let look: Look = if diff && row.starts_with("+") { .Added } else if diff && row.starts_with("-") { .Removed } else { .Detail }
-        for piece in wrap(row, c.wrap) { c.lines.push(Line { look, text: piece.clone(), at: i }) }
+        c.put(i, look, row, [], c.wrap, 0, 0)
     }
+}
+
+/// Adds one paragraph as lines of at most `max` characters. Lines after the first are indented by `hang` more.
+priv fn Chat.put(mut c: Chat, at: u64, look: Look, text: str, spans: Vec<Span>, max: u64, indent: u64, hang: u64) {
+    let from: u64 = 0
+    for piece in wrap(text, max) {
+        let to = from + piece.len()
+        let own: Vec<Span> = []
+        let start: u64 = 0
+        for s in spans {
+            if s.to > from && start < to { own.push(Span { to: std.num.min<u64>(s.to, to) - from, ink: s.ink }) }
+            start = s.to
+        }
+        c.lines.push(Line { look, text: piece.clone(), at, spans: own, indent: if from > 0 { indent + hang } else { indent }, joined: from > 0 })
+        from = to
+    }
+}
+
+fn is_fence(text: str) -> bool { text.trim().starts_with("```") }
+
+/// Takes the marks out of `**bold**` and `` `code` ``. Marks without a partner stay as typed.
+pub fn inline(text: str) -> (str, Vec<Span>) {
+    let out: str = ""
+    let spans: Vec<Span> = []
+    let n = text.len()
+    let bold = false
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < n {
+        let b = text.byte(at)
+        let code_end = if b == '`' { text.find_from("`", at + 1) ?? 0 } else { 0 }
+        let star = b == '*' && at + 1 < n && text.byte(at + 1) == '*'
+        let opens = star && !bold && at + 3 < n && text.byte(at + 2) != ' ' && (text.find_from("**", at + 3) ?? 0) > 0
+        if code_end > at + 1 || opens || (star && bold) {
+            if at > from {
+                out.push(text[from..at])
+                spans.push(Span { to: out.len(), ink: if bold { .Bold } else { .Plain } })
+            }
+            if star { bold = !bold; at += 2 }
+            else {
+                out.push(text[at + 1..code_end])
+                spans.push(Span { to: out.len(), ink: .Code })
+                at = code_end + 1
+            }
+            from = at
+        } else { at += 1 }
+    }
+    if n > from {
+        out.push(text[from..n])
+        if spans.len() > 0 || bold { spans.push(Span { to: out.len(), ink: if bold { .Bold } else { .Plain } }) }
+    }
+    (out, spans)
+}
+
+/// Lays out one paragraph of a reply: a heading, a list item, a line of code or ordinary text.
+priv fn Chat.lay_reply(mut c: Chat, at: u64, text: str) {
+    if is_fence(text) { return }
+    if c.fenced { c.put(at, .Code, text, [], c.wrap, 0, 0); return }
+    let n = text.len()
+    let hashes: u64 = 0
+    while hashes < n && text.byte(hashes) == '#' { hashes += 1 }
+    if hashes > 0 && hashes < 7 && hashes < n && text.byte(hashes) == ' ' {
+        let (plain, _) = inline(text[hashes..n].trim())
+        // Headings are drawn larger, so fewer characters fit.
+        c.put(at, .Heading, plain, [], std.num.max<u64>(c.wrap * 4 / 5, 1), 0, 0)
+        return
+    }
+    let lead: u64 = 0
+    while lead < n && text.byte(lead) == ' ' { lead += 1 }
+    let digits = lead
+    while digits < n && text.byte(digits) >= '0' && text.byte(digits) <= '9' { digits += 1 }
+    let bullet = lead + 1 < n && (text.byte(lead) == '-' || text.byte(lead) == '*' || text.byte(lead) == '+') && text.byte(lead + 1) == ' '
+    let number = digits > lead && digits + 1 < n && (text.byte(digits) == '.' || text.byte(digits) == ')') && text.byte(digits + 1) == ' '
+    if !bullet && !number {
+        let (plain, spans) = inline(text)
+        c.put(at, .Agent, plain, spans, c.wrap, 0, 0)
+        return
+    }
+    let body = if bullet { lead + 2 } else { digits + 2 }
+    let (plain, spans) = inline(if bullet { "• ${text[body..n]}" } else { text[lead..n].clone() })
+    let indent = std.num.min<u64>(lead, c.wrap / 3)
+    let hang = std.num.min<u64>(body - lead, c.wrap / 3)
+    c.put(at, .Agent, plain, spans, std.num.max<u64>(c.wrap - indent - hang, 1), indent, hang)
+}
+
+/// The text between two places, each a line and a byte in it. Long lines come back whole.
+pub fn Chat.excerpt(c: Chat, from_line: u64, from: u64, to_line: u64, to: u64) -> str {
+    let out: str = ""
+    for i in from_line..std.num.min<u64>(to_line + 1, c.lines.len()) {
+        let line = c.lines[i]
+        let n = line.text.len()
+        let a = if i == from_line { line.text.floor_char_boundary(std.num.min<u64>(from, n)) } else { 0 }
+        let b = if i == to_line { line.text.floor_char_boundary(std.num.min<u64>(to, n)) } else { n }
+        if i > from_line && !line.joined { out.push("\n") }
+        if a == 0 && !line.joined { for _ in 0..line.indent { out.push(" ") } }
+        if b > a { out.push(line.text[a..b]) }
+    }
+    out
 }
 
 /// Splits `text` into pieces of at most `max` characters, breaking at a space when there is one.
@@ -105,13 +222,18 @@ pub fn wrap(text: str, max: u64) -> Vec<str> {
 
 /// Adds text to the lines of message `at`. Only its last paragraph is wrapped again.
 priv fn Chat.flow(mut c: Chat, at: u64, text: str) {
-    let look: Look = if c.messages[at].who is .You { .You } else { .Agent }
+    let you = c.messages[at].who is .You
     let parts = text.split("\n")
     for i in 0..parts.len() {
-        if i > 0 { c.tail = ""; c.tail_at = c.lines.len() }
+        if i > 0 {
+            if is_fence(c.tail) { c.fenced = !c.fenced }
+            c.tail = ""
+            c.tail_at = c.lines.len()
+        }
         c.tail.push(parts[i])
         while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
-        for piece in wrap(c.tail, c.wrap) { c.lines.push(Line { look, text: piece.clone(), at }) }
+        let tail = c.tail.clone()
+        if you { c.put(at, .You, tail, [], c.wrap, 0, 0) } else { c.lay_reply(at, tail) }
     }
 }
 

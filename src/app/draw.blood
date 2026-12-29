@@ -4,8 +4,12 @@ namespace fleet.app
 /// shortcut: average character width as a share of the font size, a little wide so lines never
 /// overflow. Measure the text when exact line ends matter.
 const CHAR_WIDTH: f32 = 0.5
-/// Height of everything in the chat column except the conversation.
-const AROUND_CHAT: f32 = 172.0
+/// Height of everything in the chat column except the conversation and the message lines.
+const AROUND_CHAT: f32 = 146.0
+
+fn draft_id() -> ui.Id { ui.key("root").child("main").child("composer").child("draft") }
+
+fn name_id() -> ui.Id { ui.key("root").child("main").child("header").child("name") }
 
 /// An unreadable color shows as magenta, so a typo in the settings is easy to spot.
 fn color(text: str) -> ui.Color {
@@ -32,6 +36,73 @@ fn mono(mut v: ui.View<Msg>, hex: str, t: fleet.store.Theme) -> ui.StyleId {
     v.style(ui.Style { color: .Some(color(hex)), font: ui.Font.sized(t.font_size * 0.82, ui.FACE_MONO) })
 }
 
+/// A piece of a line in one style.
+struct Piece {
+    text: str
+    font: ui.Font
+    style: ui.StyleId
+}
+
+/// How far across a line its byte `to` sits.
+fn reach(mut v: ui.View<Msg>, pieces: Vec<Piece>, to: u64) -> f32 {
+    let x: f32 = 0.0
+    let from: u64 = 0
+    for p in pieces {
+        let n = std.num.min<u64>(p.text.len(), to - from)
+        x += v.measure_text(p.text[0..p.text.floor_char_boundary(n)], p.font)
+        from += n
+    }
+    x
+}
+
+/// Every place a caret can stand on a line, as (distance, byte).
+/// shortcut: adds up single characters, so it can be a point off where a font tightens certain pairs.
+fn stops(mut v: ui.View<Msg>, pieces: Vec<Piece>) -> Vec<(f32, u64)> {
+    let out: Vec<(f32, u64)> = [(0.0, 0)]
+    let x: f32 = 0.0
+    let base: u64 = 0
+    for p in pieces {
+        let at: u64 = 0
+        while at < p.text.len() {
+            let next = p.text.next_grapheme(at)
+            x += v.measure_text(p.text[at..next], p.font)
+            out.push((x, base + next))
+            at = next
+        }
+        base += p.text.len()
+    }
+    out
+}
+
+/// The byte of the caret place closest to `x`.
+fn nearest(stops: Vec<(f32, u64)>, x: f32) -> u64 {
+    for i in 1..stops.len() { if x < (stops[i - 1].0 + stops[i].0) / 2.0 { return stops[i - 1].1 } }
+    stops[stops.len() - 1].1
+}
+
+/// One line of text with an optional highlight and caret behind it, both given as distances.
+fn text_line(mut v: ui.View<Msg>, pieces: Vec<Piece>, row: f32, mark: Option<(f32, f32)>, caret: Option<f32>, t: fleet.store.Theme) {
+    v.stack("line", ui.Box { h: .Fixed(row) }) { mut v =>
+        if mark is .Some((from, to)) {
+            let blue = v.style(ui.Style { bg: .Some(color(t.primary).with_alpha(0.45)) })
+            v.row("mark", ui.Box { h: .Fill }) { mut v =>
+                v.spacer("before", .Fixed(from), .Fill)
+                v.rect("on", ui.Box { w: .Fixed(to - from), h: .Fill, style: blue })
+            }
+        }
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            for i in 0..pieces.len() { v.row_ix(i, ui.Box { w: .Hug, align: .Center }) { mut v => v.text("t", pieces[i].text, pieces[i].style) } }
+        }
+        if caret is .Some(x) {
+            let ink = v.style(ui.Style { bg: .Some(color(t.text)) })
+            v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.spacer("before", .Fixed(x), .Fill)
+                v.rect("bar", ui.Box { w: .Fixed(1.5), h: .Fixed(t.font_size * 1.3), style: ink })
+            }
+        }
+    }
+}
+
 /// A clickable text row that lights up under the pointer.
 fn item(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selected: bool, w: ui.Sizing, left: f32, move msg: Msg) {
     let box = v.style(ui.Style {
@@ -50,16 +121,18 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let bg = v.style(ui.Style { bg: .Some(color(t.sidebar)), pad: ui.Insets.all(8.0), clip_children: true })
     let head = ink(mut v, t.text, t.small_font_size + 1.0, true)
-    // Room for the row's own padding and, on project rows, the "+" beside the name.
-    let fits = std.num.max<f32>((t.sidebar_width - 60.0) / ((t.small_font_size + 1.0) * CHAR_WIDTH), 6.0).to_u64()
+    // Room for the row's own padding and, on project rows, the "+" and "×" beside the name.
+    let fits = std.num.max<f32>((t.sidebar_width - 90.0) / ((t.small_font_size + 1.0) * CHAR_WIDTH), 6.0).to_u64()
     v.col("sidebar", ui.Box { w: .Fixed(t.sidebar_width), h: .Fill, gap: 4.0, style: bg }) { mut v =>
         item(mut v, "add", "+  Add project", t, false, .Fill, t.padding, .AddProject)
         v.scroll("projects", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
             for p in 0..s.lib.projects.len() {
                 let project = s.lib.projects[p]
+                if project.hidden { continue }
                 v.row_at("project", p, ui.Box { h: .Fixed(t.sidebar_row_height + 6.0), align: .Center, pad: ui.Insets { left: t.padding, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
                     v.col("name", ui.Box {}) { mut v => v.text("t", fleet.store.short(project.name(), fits), head) }
                     item(mut v, "new", "+", t, false, .Fixed(30.0), t.padding, .NewChat(p))
+                    item(mut v, "remove", "×", t, false, .Fixed(30.0), t.padding, .RemoveProject(p))
                 }
                 for c in 0..project.chats.len() {
                     let chat = project.chats[c]
@@ -72,15 +145,65 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// The pieces a conversation line is drawn from.
+fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -> Vec<Piece> {
+    let regular = ui.Font.sized(t.font_size, ui.FACE_REGULAR)
+    let small = ui.Font.sized(t.font_size * 0.82, ui.FACE_MONO)
+    let (hex, font) = match line.look {
+        .Detail => (t.muted.clone(), small)
+        .Added => (t.added.clone(), small)
+        .Removed => (t.removed.clone(), small)
+        .Code => (t.text.clone(), small)
+        .Heading => (t.text.clone(), ui.Font.sized(t.font_size * 1.15, ui.FACE_SEMIBOLD))
+        _ => (t.text.clone(), regular)
+    }
+    let ink = color(hex)
+    if line.spans.is_empty() { return [Piece { text: line.text.clone(), font, style: v.style(ui.Style { color: .Some(ink), font }) }] }
+    let out: Vec<Piece> = []
+    let from: u64 = 0
+    for s in line.spans {
+        let face = match s.ink {
+            .Plain => regular
+            .Bold => ui.Font.sized(t.font_size, ui.FACE_SEMIBOLD)
+            .Code => small
+        }
+        let bg: Option<ui.Color> = if s.ink is .Code { .Some(color(t.selected)) } else { .None }
+        out.push(Piece { text: line.text[from..s.to].clone(), font: face, style: v.style(ui.Style { color: .Some(ink), font: face, bg }) })
+        from = s.to
+    }
+    out
+}
+
+/// The selected text as (first line, byte, last line, byte).
+fn picked_range(mut v: ui.View<Msg>, chat: fleet.chat.Chat, p: Picked, t: fleet.store.Theme) -> Option<(u64, u64, u64, u64)> {
+    let count = chat.lines.len()
+    if count == 0 { return .None }
+    let back = p.to.line < p.from.line || (p.to.line == p.from.line && p.to.x < p.from.x)
+    let (first, last) = if back { (p.to, p.from) } else { (p.from, p.to) }
+    let a = std.num.min<u64>(first.line, count - 1)
+    let b = std.num.min<u64>(last.line, count - 1)
+    let left = pieces_of(mut v, chat.lines[a], t)
+    let right = pieces_of(mut v, chat.lines[b], t)
+    let from = nearest(stops(mut v, left), first.x - indent_of(chat.lines[a], t))
+    let to = nearest(stops(mut v, right), last.x - indent_of(chat.lines[b], t))
+    if p.word {
+        let (start, _) = ui.edit_run(chat.lines[a].text, 0, chat.lines[a].text.len(), from)
+        let (_, end) = ui.edit_run(chat.lines[b].text, 0, chat.lines[b].text.len(), to)
+        return .Some((a, start, b, end))
+    }
+    if a == b && from == to { .None } else { .Some((a, from, b, to)) }
+}
+
+fn indent_of(line: fleet.chat.Line, t: fleet.store.Theme) -> f32 { line.indent.to_f32() * t.font_size * CHAR_WIDTH }
+
 fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let row = t.line_height
     let you = v.style(ui.Style { bg: .Some(color(t.your_message)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let agent = v.style(ui.Style { pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
-    let text = ink(mut v, t.text, t.font_size, false)
+    let block = v.style(ui.Style { bg: .Some(color(t.input)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let muted = ink(mut v, t.muted, t.font_size, false)
     let failed = ink(mut v, t.removed, t.font_size, false)
-    let code = mono(mut v, t.muted, t)
     let plus = mono(mut v, t.added, t)
     let minus = mono(mut v, t.removed, t)
     // Leaves room for the sign and the line counts.
@@ -90,11 +213,13 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     let y = most - std.num.min<f32>(s.up, most)
     let first = (y / row).to_u64()
     let end = std.num.min<u64>(first + (h / row).to_u64() + 2, count)
+    let range: Option<(u64, u64, u64, u64)> = if s.picked is .Some(p) { picked_range(mut v, chat, p, t) } else { .None }
+    let held = if s.picked is .Some(p) { p.held } else { false }
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * row - y, sticky: .None, count }
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
-            v.row_ix(i, ui.Box { h: .Fixed(row), gap: 8.0, align: .Center, style: if line.look is .You { you } else { agent } }) { mut v =>
+            v.row_ix(i, ui.Box { h: .Fixed(row), gap: 8.0, align: .Center, style: if line.look is .You { you } else if line.look is .Code { block } else { agent } }) { mut v =>
                 match line.look {
                     .Tool => {
                         let m = chat.messages[line.at]
@@ -105,17 +230,140 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
                         if m.added > 0 { v.text("added", "+${m.added}", plus) }
                         if m.removed > 0 { v.text("removed", "-${m.removed}", minus) }
                     }
-                    .Detail => v.text("t", line.text, code)
-                    .Added => v.text("t", line.text, plus)
-                    .Removed => v.text("t", line.text, minus)
-                    _ => v.text("t", line.text, text)
+                    _ => {
+                        let pieces = pieces_of(mut v, line, t)
+                        let mark: Option<(f32, f32)> = match range {
+                            .Some((a, from, b, to)) if i >= a && i <= b => .Some((
+                                if i == a { reach(mut v, pieces, from) } else { 0.0 },
+                                reach(mut v, pieces, if i == b { to } else { line.text.len() })
+                            ))
+                            _ => .None
+                        }
+                        if line.indent > 0 { v.spacer("indent", .Fixed(std.num.max<f32>(indent_of(line, t) - 8.0, 0.0)), .Fill) }
+                        text_line(mut v, pieces, row, mark, .None, t)
+                    }
                 }
             }
         }
     }
     // Attaches to the list just closed; inside the list it would do nothing.
     v.on_input { move e =>
-        if e.kind is .Wheel { dy, .. } { .Send(.Wheel { dy, most }) } else { .Pass }
+        let line = if count == 0 { 0 } else { std.num.min<u64>((std.num.max<f32>(e.y + y, 0.0) / row).to_u64(), count - 1) }
+        let spot = Spot { line, x: e.x - t.padding }
+        match e.kind {
+            .Wheel { dy, .. } => .Send(.Wheel { dy, most })
+            .Down { button, clicks } => if button is .Left && count > 0 && !(chat.lines[line].look is .Tool) { .Send(.Pick(spot, clicks == 2)) } else { .Pass }
+            .Move => if held { .Send(.PickTo { to: spot, push: if e.y < 0.0 { 0.0 - row } else if e.y > h { row } else { 0.0 }, most }) } else { .Pass }
+            .Up { .. } => if held { .Send(.PickEnd) } else { .Pass }
+            .Cancel => if held { .Send(.PickEnd) } else { .Pass }
+            _ => .Pass
+        }
+    }
+    if range is .Some((from_line, from, to_line, to)) {
+        v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy { from_line, from, to_line, to })
+    }
+}
+
+/// The message box: up to `DRAFT_ROWS` lines, then it scrolls.
+/// shortcut: an input method's candidate window does not follow the caret. The library only places it
+/// for its own one-line fields.
+fn draft_box(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let d = s.draft
+    let row = t.line_height
+    let wrap = s.wrap()
+    let font = ui.Font.sized(t.font_size, ui.FACE_REGULAR)
+    let style = ink(mut v, t.text, t.font_size, false)
+    let hint = ink(mut v, t.muted, t.font_size, false)
+    let (text, caret) = d.shown()
+    let rows = rows_of(text, wrap)
+    let end = std.num.min<u64>(d.top + DRAFT_ROWS, rows.len())
+    let caret_row = row_with(rows, caret)
+    let pieces: Vec<Vec<Piece>> = []
+    let places: Vec<Vec<(f32, u64)>> = []
+    for i in d.top..end {
+        let (from, to) = rows[i]
+        let line: Vec<Piece> = if text.is_empty() { [Piece { text: "Message Claude", font, style: hint }] }
+            else { [Piece { text: text[from..to].clone(), font, style }] }
+        places.push(if text.is_empty() { [(0.0, 0)] } else { stops(mut v, line) })
+        pieces.push(line)
+    }
+    v.col("draft", ui.Box { h: .Fixed((end - d.top).to_f32() * row) }) { mut v =>
+        for i in d.top..end {
+            let (from, to) = rows[i]
+            let line = pieces[i - d.top]
+            let a = std.num.clamp<u64>(d.sel.start(), from, to)
+            let b = std.num.clamp<u64>(d.sel.end(), from, to)
+            let mark: Option<(f32, f32)> = if b > a && d.composing.is_empty() { .Some((reach(mut v, line, a - from), reach(mut v, line, b - from))) } else { .None }
+            let bar: Option<f32> = if d.focused && i == caret_row { .Some(if text.is_empty() { 0.0 } else { reach(mut v, line, caret - from) }) } else { .None }
+            v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v => text_line(mut v, line, row, mark, bar, t) }
+        }
+    }
+    v.describe_label("Message Claude")
+    v.describe(0, text)
+    v.on_input { move e =>
+        let i = std.num.min<u64>((std.num.max<f32>(e.y, 0.0) / row).to_u64(), places.len() - 1)
+        let at = std.num.min<u64>(rows[d.top + i].0 + nearest(places[i], e.x), row_end(text, rows, d.top + i))
+        match e.kind {
+            .Text { text: typed } => .Send(.Put(typed.clone()))
+            .Composing { text: typed, .. } => .Send(.Composing(typed.clone()))
+            .Focus => .Send(.DraftFocus(true))
+            .Blur => .Send(.DraftFocus(false))
+            .Down { button, clicks } => if button is .Left { .Send(.Point { at, extend: e.mods.shift, word: clicks == 2 }) } else { .Pass }
+            .Move => if d.held { .Send(.PointTo(at)) } else { .Pass }
+            .Up { .. } => if d.held { .Send(.PointEnd) } else { .Pass }
+            .Cancel => if d.held { .Send(.PointEnd) } else { .Pass }
+            .Wheel { dy, .. } => .Send(.DraftScroll(dy > 0.0))
+            .Key { key, .. } => draft_key(d, key, e.mods)
+            _ => .Pass
+        }
+    }
+}
+
+/// What a key does in the message box. Enter sends, and Shift+Enter starts a new line.
+fn draft_key(d: Draft, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    if key is .Enter { return if mods.shift { .Send(.Put("\n")) } else { .Send(.Send) } }
+    if key is .Space && !mods.cmd && !mods.ctrl { return .Send(.Put(" ")) }
+    if key is .Up | .Down { return .Send(.Key { key, mods }) }
+    match ui.edit_key(key, mods) {
+        .Pass => .Pass
+        // Without a selection here, the key copies from the conversation instead.
+        .Copy => if d.sel.is_empty() { .Pass } else { .Send(.Key { key, mods }) }
+        _ => .Send(.Key { key, mods })
+    }
+}
+
+/// The open chat's name with its actions, the rename box, or the question before deleting.
+fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let title = ink(mut v, t.text, t.font_size, true)
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    // Leaves room for the project name and the buttons.
+    let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 50.0, 10.0).to_u64()
+    v.row("header", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 10.0, align: .Center }) { mut v =>
+        match s.header {
+            .Title => {
+                v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, fits) }, title)
+                v.text("project", fleet.store.short(project.name(), 24), muted)
+                v.space()
+                item(mut v, "rename", "Rename", t, false, .Hug, t.padding, .AskRename)
+                item(mut v, "delete", "Delete", t, false, .Hug, t.padding, .AskDelete)
+            }
+            .Renaming(name) => {
+                let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), radius: t.radius, font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
+                v.field("name", "Chat name", name, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .Naming(move text) }
+                v.on_key(.Enter, ui.Mods {}, .Rename)
+                v.on_key(.Escape, ui.Mods {}, .Cancel)
+                item(mut v, "save", "Save", t, true, .Hug, t.padding, .Rename)
+                item(mut v, "cancel", "Cancel", t, false, .Hug, t.padding, .Cancel)
+            }
+            .Deleting => {
+                v.text("ask", "Delete this chat for good?", title)
+                v.space()
+                item(mut v, "yes", "Delete", t, true, .Hug, t.padding, .Delete)
+                item(mut v, "no", "Keep", t, false, .Hug, t.padding, .Cancel)
+            }
+        }
     }
 }
 
@@ -125,14 +373,12 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
         bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border))
         radius: t.radius * 1.5, pad: ui.Insets.all(8.0)
     })
-    let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
     let go = v.style(ui.Style { bg: .Some(color(t.primary)), radius: t.radius, pad: ui.Insets { left: 14.0, right: 14.0, top: 0.0, bottom: 0.0 } })
     let halt = v.style(ui.Style { bg: .Some(color(t.selected)), radius: t.radius, pad: ui.Insets { left: 14.0, right: 14.0, top: 0.0, bottom: 0.0 } })
     let go_text = ink(mut v, "#ffffff", t.small_font_size + 1.0, true)
     let busy = s.is_busy(info.id)
     v.col("composer", ui.Box { w: .Fixed(w), gap: 6.0, style: frame }) { mut v =>
-        v.field("draft", "Message Claude", s.draft, ui.FieldSpec { style: typed }) { move text => .Typed(move text) }
-        v.key(.Enter, ui.Mods {}, .Send)
+        draft_box(s, mut v)
         if busy { v.key(.Escape, ui.Mods {}, .Stop) }
         v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             for m in s.settings.models {
@@ -153,22 +399,19 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let title = ink(mut v, t.text, t.font_size, true)
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let w = chat_width(t, v.vp().w)
-    let h = std.num.max<f32>(v.vp().h - AROUND_CHAT, t.line_height)
+    let h = std.num.max<f32>(v.vp().h - AROUND_CHAT - s.draft.height(s.wrap()).to_f32() * t.line_height, t.line_height)
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
         sidebar(s, mut v)
         v.col("main", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 12.0 } }) { mut v =>
             if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
                 let project = s.lib.projects[p]
                 let info = project.chats[c]
-                v.row("header", ui.Box { h: .Fixed(24.0), gap: 10.0, align: .Center }) { mut v =>
-                    v.text("title", if info.title.is_empty() { "New chat" } else { info.title }, title)
-                    v.text("project", project.name(), muted)
-                }
+                header(s, project, info, w, mut v)
                 conversation(s, s.chats[at].chat, w, h, mut v)
-                v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if s.chats[at].busy { "Claude is working..." } else { s.note }, muted)
+                v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].busy { s.note } else { "Claude is working..." }, muted)
                 composer(s, info, w, mut v)
             } else {
-                v.text("empty", if s.lib.projects.is_empty() { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
+                v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
                 v.text("note", s.note, muted)
             }
         }

@@ -18,6 +18,8 @@ pub struct Project {
     pub path: str
     /// Newest first.
     pub chats: Vec<ChatInfo> = []
+    /// Removed from the list. Adding the folder again brings its chats back.
+    pub hidden: bool = false
 }
 
 @derive(Eq, Show, std.Json)
@@ -46,7 +48,7 @@ pub fn Library.find(lib: Library, id: str) -> Option<(u64, u64)> {
 
 /// Adds a folder unless it is already listed, and returns its position.
 pub fn Library.add_project(mut lib: Library, path: str) -> u64 {
-    for i in 0..lib.projects.len() { if lib.projects[i].path == path { return i } }
+    for i in 0..lib.projects.len() { if lib.projects[i].path == path { lib.projects[i].hidden = false; return i } }
     lib.projects.push(Project { path: path.clone() })
     lib.projects.len() - 1
 }
@@ -94,6 +96,11 @@ pub fn load_chat(dir: str, id: str) -> Vec<fleet.chat.Message> needs { std.sys.F
 
 pub fn save_chat(dir: str, id: str, messages: Vec<fleet.chat.Message>) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write_atomic(chat_path(dir, id), std.json.encode(messages))?
+}
+
+pub fn delete_chat(dir: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // A chat without messages has no file yet.
+    if std.sys.Fs.exists(chat_path(dir, id))? { std.sys.Fs.remove(chat_path(dir, id))? }
 }
 
 /// Reads the settings, writing the defaults first when there are none, so there is a file to edit.
