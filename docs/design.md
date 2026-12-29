@@ -42,3 +42,19 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   between leaves an unused file, never a chat that cannot open.
 - **Replies are saved every 2 seconds** while they arrive, so a crash loses at most the last moments. The chat then
   continues in the same Claude session.
+
+## More agents
+
+- **Each maker's own program, as T3 Code does it.** Fleet starts `claude`, `codex app-server` and `agy acp`, the
+  interfaces the makers offer to other apps, and names itself to them as Fleet. The user signs in to those programs
+  directly. Fleet never reads, stores or passes on a login.
+- **One shared link.** Codex and Antigravity both speak JSON-RPC and agree on a session first, so `agent.blood` does
+  that for both. Each has its own small reader that turns its messages into the same events as Claude's.
+- **The agent is fixed once a chat has a message.** Agents cannot read each other's sessions, so switching would
+  lose the conversation. The model can still change.
+- **Codex starts through a shell,** because npm installs it as a script. That shell runs in Codex's own folder, because in the
+  project folder a file with the right name could take the place of Node.
+- **Requests from an agent are refused, not ignored.** Fleet offers no approvals or questions, and an unanswered
+  request would leave the reply hanging.
+- **Antigravity's edits are compared by Fleet,** since it sends the whole file before and after. Two far apart changes
+  in one step also show the lines between them.

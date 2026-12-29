@@ -1,0 +1,121 @@
+/// Talks to `codex app-server`, the interface OpenAI offers to other apps.
+namespace fleet.codex
+
+pub const HELLO: str = "{\"clientInfo\":{\"name\":\"fleet\",\"title\":\"Fleet\",\"version\":\"0.1.0\"}}"
+
+/// Opens a thread with full access, or resumes `thread` when it is not empty.
+pub fn session(folder: str, model: str, thread: str) -> str {
+    let which = if thread.is_empty() { "" } else { ",\"excludeTurns\":true,\"threadId\":${fleet.agent.quote(thread)}" }
+    "{\"cwd\":${fleet.agent.quote(folder)},\"model\":${fleet.agent.quote(model)},\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\"${which}}"
+}
+
+pub fn message(thread: str, text: str) -> str {
+    "{\"threadId\":${fleet.agent.quote(thread)},\"input\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
+}
+
+/// Reads one notification.
+pub fn parse(method: str, params: std.json.Value) -> Vec<fleet.agent.Event> {
+    let item = fleet.agent.at(params, "item")
+    match method {
+        "item/agentMessage/delta" => [.Text(fleet.agent.text_at(params, "delta"))]
+        "item/started" => if fleet.agent.text_at(item, "type") == "agentMessage" { [.Block] } else { began(item) }
+        "item/completed" => ended(item)
+        "turn/completed" => {
+            let turn = fleet.agent.at(params, "turn")
+            match fleet.agent.text_at(turn, "status") {
+                "completed" => [.Done]
+                "interrupted" => [.Failed("Codex was interrupted")]
+                _ => {
+                    let why = fleet.agent.text_at(fleet.agent.at(turn, "error"), "message")
+                    [.Failed(if why.is_empty() { "Codex reported an error" } else { why })]
+                }
+            }
+        }
+        _ => []
+    }
+}
+
+priv fn began(item: std.json.Value) -> Vec<fleet.agent.Event> {
+    let id = fleet.agent.text_at(item, "id")
+    match fleet.agent.text_at(item, "type") {
+        "commandExecution" => {
+            // Without the shell that Codex wraps around it.
+            let parts = [fleet.agent.text_at(a, "command") for a in fleet.agent.items(fleet.agent.at(item, "commandActions"))]
+            [.Tool { id, name: "Run", input: if parts.is_empty() { fleet.agent.text_at(item, "command") } else { std.text.join(parts, "; ") } }]
+        }
+        "fileChange" => {
+            let files = fleet.agent.items(fleet.agent.at(item, "changes"))
+            let first = if files.is_empty() { "" } else { fleet.agent.text_at(files[0], "path") }
+            [.Tool { id, name: "Edit", input: if files.len() > 1 { "${first} and ${files.len() - 1} more" } else { first } }]
+        }
+        "mcpToolCall" => [.Tool { id, name: fleet.agent.text_at(item, "tool"), input: fleet.agent.text_at(item, "server") }]
+        "collabAgentToolCall" => [.Tool { id, name: "Subagent", input: fleet.agent.text_at(item, "prompt") }]
+        _ => []
+    }
+}
+
+priv fn ended(item: std.json.Value) -> Vec<fleet.agent.Event> {
+    let id = fleet.agent.text_at(item, "id")
+    let status = fleet.agent.text_at(item, "status")
+    let failed = status == "failed" || status == "declined"
+    match fleet.agent.text_at(item, "type") {
+        "commandExecution" => {
+            let output = fleet.agent.trim_output(fleet.agent.text_at(item, "aggregatedOutput"))
+            [.ToolDone { id, failed, output, added: 0, removed: 0 }]
+        }
+        "fileChange" => {
+            let (diff, added, removed) = changes(fleet.agent.items(fleet.agent.at(item, "changes")))
+            [.ToolDone { id, failed, output: fleet.agent.trim_output(diff), added, removed }]
+        }
+        "mcpToolCall" => {
+            let output = fleet.agent.text_at(fleet.agent.at(item, "error"), "message")
+            for part in fleet.agent.items(fleet.agent.at(fleet.agent.at(item, "result"), "content")) { output.push(fleet.agent.text_at(part, "text")) }
+            [.ToolDone { id, failed, output: fleet.agent.trim_output(output), added: 0, removed: 0 }]
+        }
+        "collabAgentToolCall" => [.ToolDone { id, failed, output: "", added: 0, removed: 0 }]
+        // Codex only knows what it searched for once the search is over.
+        "webSearch" => [
+            .Tool { id: id.clone(), name: "Search the web", input: fleet.agent.text_at(item, "query") },
+            .ToolDone { id, failed: false, output: "", added: 0, removed: 0 }
+        ]
+        _ => []
+    }
+}
+
+/// The changed lines of an edit, with how many were added and removed.
+priv fn changes(files: Vec<std.json.Value>) -> (str, u64, u64) {
+    let rows: Vec<str> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+    for file in files {
+        if files.len() > 1 { rows.push(fleet.agent.text_at(file, "path")) }
+        // New and deleted files come as plain content, the others as a diff.
+        let mark = match fleet.agent.text_at(fleet.agent.at(file, "kind"), "type") {
+            "add" => "+"
+            "delete" => "-"
+            _ => ""
+        }
+        let first = true
+        for l in fleet.agent.text_at(file, "diff").trim_end().split("\n") {
+            if mark.is_empty() && l.starts_with("@@") {
+                if !first { rows.push("...") }
+                first = false
+                continue
+            }
+            let row = "${mark}${l}"
+            if row.starts_with("+") { added += 1 }
+            if row.starts_with("-") { removed += 1 }
+            rows.push(row)
+        }
+    }
+    (std.text.join(rows, "\n"), added, removed)
+}
+
+pub fn start() -> std.sys.PipeChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    // npm installs Codex as a script, which only a shell can run. It looks for Node in the current folder first, so it
+    // starts in its own folder. The project folder goes in the session.
+    let path = std.sys.which("codex", .AllowScripts) ?? fail std.sys.io(.NotFound, "codex")
+    let cmd = std.sys.shell_command("\"${path}\" app-server")
+    cmd.cwd = path[0..path.rfind("\\") ?? 0].clone()
+    std.sys.spawn_stdin(cmd)?
+}

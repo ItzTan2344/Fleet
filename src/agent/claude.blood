@@ -1,27 +1,8 @@
 /// Talks to the `claude` command line over its line-delimited JSON streams.
 namespace fleet.claude
 
-@derive(Eq, Show)
-pub enum Event {
-    /// The session exists from here on, so the chat can be resumed.
-    Started
-    /// Another stretch of reply text begins, for example after using a tool.
-    Block
-    Text(str)
-    /// A tool starts. `input` is its command, file or search.
-    Tool { id: str, name: str, input: str }
-    /// A tool ended. For file edits `output` is the changed lines, marked with + and -.
-    ToolDone { id: str, failed: bool, output: str, added: u64, removed: u64 }
-    Done
-    Failed(str)
-}
-
-/// Longest tool output kept, in lines and in bytes.
-const KEEP_LINES: u64 = 300
-const KEEP_BYTES: u64 = 20000
-
 /// Reads one output line.
-pub fn parse(line: str) -> Vec<Event> {
+pub fn parse(line: str) -> Vec<fleet.agent.Event> {
     // Quotes inside JSON strings are escaped, so these markers cannot appear in message text.
     if line.starts_with("{\"type\":\"stream_event\"") {
         // A subagent's own words are not part of this conversation.
@@ -32,8 +13,8 @@ pub fn parse(line: str) -> Vec<Event> {
         return [.Text(std.json.get_str(line, mut at) ?? return [])]
     }
     let v = std.json.decode_value_bytes(line, 100) ?? return []
-    match text_at(v, "type") {
-        "system" => if text_at(v, "subtype") == "init" { [.Started] } else { [] }
+    match fleet.agent.text_at(v, "type") {
+        "system" => if fleet.agent.text_at(v, "subtype") == "init" { [.Started("")] } else { [] }
         "result" => [result(v)]
         "assistant" => if from_subagent(v) { [] } else { tools(v) }
         "user" => if from_subagent(v) { [] } else { tool_results(v) }
@@ -41,61 +22,41 @@ pub fn parse(line: str) -> Vec<Event> {
     }
 }
 
-priv fn at(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn from_subagent(v: std.json.Value) -> bool { !fleet.agent.text_at(v, "parent_tool_use_id").is_empty() }
 
-priv fn text_at(v: std.json.Value, key: str) -> str {
-    if at(v, key) is .Str { value } { value } else { "" }
-}
-
-priv fn items(v: std.json.Value) -> Vec<std.json.Value> {
-    let out: Vec<std.json.Value> = []
-    let i: u64 = 0
-    loop {
-        out.push(v.at(i) ?? break)
-        i += 1
-    }
-    out
-}
-
-priv fn from_subagent(v: std.json.Value) -> bool { !text_at(v, "parent_tool_use_id").is_empty() }
-
-priv fn is_true(v: std.json.Value, key: str) -> bool {
-    if at(v, key) is .Bool { value } { value } else { false }
-}
-
-priv fn result(v: std.json.Value) -> Event {
-    if !is_true(v, "is_error") { return .Done }
-    for e in items(at(v, "errors")) { if e is .Str { value } { return .Failed(value.clone()) } }
-    let why = text_at(v, "result")
+priv fn result(v: std.json.Value) -> fleet.agent.Event {
+    if !fleet.agent.is_true(v, "is_error") { return .Done }
+    for e in fleet.agent.items(fleet.agent.at(v, "errors")) { if e is .Str { value } { return .Failed(value.clone()) } }
+    let why = fleet.agent.text_at(v, "result")
     .Failed(if why.is_empty() { "Claude reported an error" } else { why })
 }
 
-priv fn tools(v: std.json.Value) -> Vec<Event> {
-    let out: Vec<Event> = []
-    for block in items(at(at(v, "message"), "content")) {
-        if text_at(block, "type") == "tool_use" {
-            let given = at(block, "input")
+priv fn tools(v: std.json.Value) -> Vec<fleet.agent.Event> {
+    let out: Vec<fleet.agent.Event> = []
+    for block in fleet.agent.items(fleet.agent.at(fleet.agent.at(v, "message"), "content")) {
+        if fleet.agent.text_at(block, "type") == "tool_use" {
+            let given = fleet.agent.at(block, "input")
             let input = ""
             // The one input worth showing, for the tools Claude has built in and most others.
             for key in ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "path", "prompt"] {
-                input = text_at(given, key)
+                input = fleet.agent.text_at(given, key)
                 if !input.is_empty() { break }
             }
-            out.push(.Tool { id: text_at(block, "id"), name: text_at(block, "name"), input })
+            out.push(.Tool { id: fleet.agent.text_at(block, "id"), name: fleet.agent.text_at(block, "name"), input })
         }
     }
     out
 }
 
-priv fn tool_results(v: std.json.Value) -> Vec<Event> {
-    let out: Vec<Event> = []
-    let (diff, added, removed) = changes(at(v, "tool_use_result"))
-    for block in items(at(at(v, "message"), "content")) {
-        if text_at(block, "type") == "tool_result" {
-            let output = text_at(block, "content")
-            for part in items(at(block, "content")) { output.push(text_at(part, "text")) }
+priv fn tool_results(v: std.json.Value) -> Vec<fleet.agent.Event> {
+    let out: Vec<fleet.agent.Event> = []
+    let (diff, added, removed) = changes(fleet.agent.at(v, "tool_use_result"))
+    for block in fleet.agent.items(fleet.agent.at(fleet.agent.at(v, "message"), "content")) {
+        if fleet.agent.text_at(block, "type") == "tool_result" {
+            let output = fleet.agent.text_at(block, "content")
+            for part in fleet.agent.items(fleet.agent.at(block, "content")) { output.push(fleet.agent.text_at(part, "text")) }
             if added + removed > 0 { output = diff.clone() }
-            out.push(.ToolDone { id: text_at(block, "tool_use_id"), failed: is_true(block, "is_error"), output: trim_output(output), added, removed })
+            out.push(.ToolDone { id: fleet.agent.text_at(block, "tool_use_id"), failed: fleet.agent.is_true(block, "is_error"), output: fleet.agent.trim_output(output), added, removed })
         }
     }
     out
@@ -106,12 +67,12 @@ priv fn changes(edit: std.json.Value) -> (str, u64, u64) {
     let rows: Vec<str> = []
     let added: u64 = 0
     let removed: u64 = 0
-    if text_at(edit, "type") == "create" {
-        for l in text_at(edit, "content").trim_end().split("\n") { rows.push("+${l}"); added += 1 }
+    if fleet.agent.text_at(edit, "type") == "create" {
+        for l in fleet.agent.text_at(edit, "content").trim_end().split("\n") { rows.push("+${l}"); added += 1 }
     }
-    for hunk in items(at(edit, "structuredPatch")) {
+    for hunk in fleet.agent.items(fleet.agent.at(edit, "structuredPatch")) {
         if rows.len() > 0 { rows.push("...") }
-        for l in items(at(hunk, "lines")) {
+        for l in fleet.agent.items(fleet.agent.at(hunk, "lines")) {
             if l is .Str { value } {
                 if value.starts_with("+") { added += 1 }
                 if value.starts_with("-") { removed += 1 }
@@ -120,18 +81,6 @@ priv fn changes(edit: std.json.Value) -> (str, u64, u64) {
         }
     }
     (std.text.join(rows, "\n"), added, removed)
-}
-
-priv fn trim_output(text: str) -> str {
-    let out = ""
-    let n: u64 = 0
-    for l in text.trim_end().split("\n") {
-        if n == KEEP_LINES || out.len() + l.len() > KEEP_BYTES { out.push("\n... (the rest is not kept)"); break }
-        if n > 0 { out.push("\n") }
-        out.push(l.replace("\t", "    ").replace("\r", ""))
-        n += 1
-    }
-    out
 }
 
 /// The input line that interrupts the reply in progress. Claude stays running.

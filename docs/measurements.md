@@ -43,3 +43,15 @@ The 5 seconds of "working and replying" may include Claude starting up, so it ca
 
 Every other message was a formatted reply. The wheel turned about 12 times a second, slower than a hard scroll by
 hand, so do not compare the scrolling row with the ones above.
+
+## After more agents, same day
+
+| | Memory | CPU |
+|---|---|---|
+| Fleet, idle, 1,000 messages loaded | 92 MB | under 0.1% |
+| Fleet, scrolling | 93 MB | 2.7% |
+| Fleet, Codex replying | 93 MB | 1.2% |
+
+All three in a Codex chat where every other message was a formatted reply. The wheel turned about 60 times a second,
+so do not compare the scrolling row with the ones above. The replying row covers 5 seconds. Antigravity was not
+measured.

@@ -1,0 +1,83 @@
+namespace fleet.agent_tests
+
+fn link(kind: fleet.agent.Kind, session: str) -> fleet.agent.Link {
+    fleet.agent.Link.new(kind, "C:\\code", "m", session, !session.is_empty())
+}
+
+test "Codex: the first message waits for the thread, and a reply can then be stopped" {
+    let l = link(.Codex, "")
+    assert l.hello().contains("\"id\":1,\"method\":\"initialize\"")
+    assert l.send("say \"hi\"") == "" && l.interrupt() == ""
+    let opening = l.read(r##"{"id":1,"result":{"userAgent":"x"}}"##).reply
+    assert opening.lines().len() == 2 && opening.contains("\"thread/start\"") && opening.contains("\"cwd\":\"C:\\\\code\"")
+    assert opening.contains("danger-full-access") && opening.contains("\"approvalPolicy\":\"never\"")
+    let said = l.read(r##"{"id":2,"result":{"thread":{"id":"t1"}}}"##).reply
+    assert said.contains("\"turn/start\"") && said.contains("\"threadId\":\"t1\"") && said.contains("say \\\"hi\\\"")
+    assert l.interrupt().contains("\"turnId\":\"\"")
+    assert l.read(r##"{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u1"}}}"##).events == []
+    assert l.interrupt().contains("\"turnId\":\"u1\"")
+    // What a subagent says or finishes is not this chat's.
+    assert l.read(r##"{"method":"turn/completed","params":{"threadId":"t2","turn":{"id":"u2","status":"completed"}}}"##).events == []
+    assert l.read(r##"{"method":"item/agentMessage/delta","params":{"threadId":"t1","delta":"hé\n"}}"##).events == [.Started("t1"), .Text("hé\n")]
+    assert l.read(r##"{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}"##).events == [.Done]
+    // The answer to a stop that came too late does not touch the next reply.
+    let _ = l.send("more")
+    assert l.read(r##"{"id":5,"error":{"message":"no active turn to interrupt"}}"##).events == []
+    assert l.read(r##"{"id":6,"error":{"message":"No such model"}}"##).events == [.Failed("No such model")]
+}
+
+test "Codex: a saved chat resumes its thread" {
+    let l = link(.Codex, "t1")
+    let _ = l.hello()
+    let opening = l.read(r##"{"id":1,"result":{}}"##).reply
+    assert opening.contains("\"thread/resume\"") && opening.contains("\"threadId\":\"t1\"")
+}
+
+test "Codex: commands, edits and failures" {
+    let l = link(.Codex, "")
+    let _ = l.hello()
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##)
+    let _ = l.send("hi")
+    let _ = l.read(r##"{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"ok"}}"##)
+    assert l.read(r##"{"method":"item/started","params":{"threadId":"t","item":{"type":"commandExecution","id":"c","command":"\"C:\\powershell.exe\" -Command 'cat a.txt'","commandActions":[{"type":"unknown","command":"cat a.txt"}]}}}"##).events
+        == [.Tool { id: "c", name: "Run", input: "cat a.txt" }]
+    assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"commandExecution","id":"c","status":"failed","aggregatedOutput":"no\r\n","exitCode":1}}}"##).events
+        == [.ToolDone { id: "c", failed: true, output: "no", added: 0, removed: 0 }]
+    assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"fileChange","id":"e","status":"completed","changes":[{"path":"a.txt","kind":{"type":"update","move_path":null},"diff":"@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"}]}}}"##).events
+        == [.ToolDone { id: "e", failed: false, output: " one\n-two\n+TWO\n three", added: 1, removed: 1 }]
+    assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"fileChange","id":"e","status":"completed","changes":[{"path":"a.txt","kind":{"type":"add"},"diff":"one\ntwo\n"}]}}}"##).events
+        == [.ToolDone { id: "e", failed: false, output: "+one\n+two", added: 2, removed: 0 }]
+    assert l.read(r##"{"method":"turn/completed","params":{"threadId":"t","turn":{"status":"failed","error":{"message":"Usage limit"}}}}"##).events == [.Failed("Usage limit")]
+    assert l.read(r##"{"id":3,"error":{"code":-1,"message":"No such model"}}"##).events == [.Failed("No such model")]
+}
+
+test "Antigravity: opens a session, sets the model, sends, and ends" {
+    let l = link(.Antigravity, "")
+    assert l.hello().contains("\"protocolVersion\":1")
+    assert l.send("hi") == ""
+    assert l.read(r##"{"jsonrpc":"2.0","id":1,"result":{}}"##).reply.contains("\"session/new\"")
+    let model = l.read(r##"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}"##).reply
+    assert model.contains("\"session/set_config_option\"") && model.contains("\"value\":\"m\"")
+    assert l.read(r##"{"jsonrpc":"2.0","id":3,"result":{}}"##).reply.contains("\"session/prompt\"")
+    assert l.read(r##"{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"yo"}}}}"##).events == [.Started("s"), .Text("yo")]
+    assert l.interrupt().contains("\"session/cancel\"")
+    assert l.read(r##"{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}"##).events == [.Done]
+    let _ = l.send("more")
+    assert l.read(r##"{"jsonrpc":"2.0","id":5,"result":{"stopReason":"max_tokens"}}"##).events == [.Failed("Antigravity stopped early: max tokens")]
+}
+
+test "Antigravity: only the lines an edit changed are shown, and a failed command is marked" {
+    let edit = std.json.decode_value_bytes(r##"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed","content":[{"type":"diff","path":"a","oldText":"one\ntwo\nthree\n","newText":"one\nTWO\n2\nthree\n"}]}"##, 100)?
+    assert fleet.antigravity.parse(edit) == [.ToolDone { id: "e", failed: false, output: "-two\n+TWO\n+2", added: 2, removed: 1 }]
+    let new = std.json.decode_value_bytes(r##"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed","content":[{"type":"diff","path":"a","newText":"one\n"}]}"##, 100)?
+    assert fleet.antigravity.parse(new) == [.ToolDone { id: "e", failed: false, output: "+one", added: 1, removed: 0 }]
+    let run = std.json.decode_value_bytes(r##"{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed","rawOutput":{"exit_code":1},"content":[{"type":"content","content":{"type":"text","text":"no"}}]}"##, 100)?
+    assert fleet.antigravity.parse(run) == [.ToolDone { id: "c", failed: true, output: "no", added: 0, removed: 0 }]
+}
+
+test "a request from an agent is always answered, whatever its ID looks like" {
+    let l = link(.Antigravity, "s")
+    assert l.read(r##"{"jsonrpc":"2.0","id":"q-1","method":"session/request_permission","params":{"sessionId":"s"}}"##).reply.contains("\"id\":\"q-1\",\"error\"")
+    assert l.read(r##"{"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","params":{}}"##).reply.contains("\"id\":7,\"error\"")
+}

@@ -36,13 +36,13 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 - [x] Write messages of more than one line
 - [x] Save during a long reply, so a crash loses nothing
 
-## 5. More agents (next)
+## 5. More agents
 
-- [ ] Codex chats
-- [ ] Antigravity chats
-- [ ] Choose the agent when starting a chat
+- [x] Codex chats
+- [x] Antigravity chats
+- [x] Choose the agent when starting a chat
 
-## 6. Bigger tools
+## 6. Bigger tools (next)
 
 - [ ] Attach images and files
 - [ ] Git worktrees: a chat works on its own copy of the project
@@ -52,6 +52,8 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 
 - [ ] Chinese and Japanese text runs past the edge
 - [ ] Steps taken by a helper agent are not shown
+- [ ] Antigravity work left running after a reply shows up late, and not as working
+- [ ] Links in replies show as raw text, which Antigravity writes for every file
 - [ ] Own app icon
 - [ ] Modern folder picker, waiting for [a fix in Blood](https://github.com/anomalyco/blood/issues/214)
 

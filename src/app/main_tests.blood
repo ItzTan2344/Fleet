@@ -46,7 +46,7 @@ test "a reply keeps arriving in its own chat after switching away, and is saved"
         let s = sample()
         s.chats[0].busy = true
         open(mut s, "b")
-        assert !apply(mut s, "a", .Started)
+        assert !apply(mut s, "a", .Started(""))
         assert !apply(mut s, "a", .Block)
         assert !apply(mut s, "a", .Text("one"))
         assert !apply(mut s, "a", .Block)

@@ -267,7 +267,8 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
 /// The message box: up to `DRAFT_ROWS` lines, then it scrolls.
 /// shortcut: an input method's candidate window does not follow the caret. The library only places it
 /// for its own one-line fields.
-fn draft_box(s: State, mut v: ui.View<Msg>) {
+fn draft_box(s: State, agent: fleet.agent.Kind, mut v: ui.View<Msg>) {
+    let ask = "Message ${agent.name()}"
     let t = s.settings.theme
     let d = s.draft
     let row = t.line_height
@@ -283,7 +284,7 @@ fn draft_box(s: State, mut v: ui.View<Msg>) {
     let places: Vec<Vec<(f32, u64)>> = []
     for i in d.top..end {
         let (from, to) = rows[i]
-        let line: Vec<Piece> = if text.is_empty() { [Piece { text: "Message Claude", font, style: hint }] }
+        let line: Vec<Piece> = if text.is_empty() { [Piece { text: ask.clone(), font, style: hint }] }
             else { [Piece { text: text[from..to].clone(), font, style }] }
         places.push(if text.is_empty() { [(0.0, 0)] } else { stops(mut v, line) })
         pieces.push(line)
@@ -299,7 +300,7 @@ fn draft_box(s: State, mut v: ui.View<Msg>) {
             v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v => text_line(mut v, line, row, mark, bar, t) }
         }
     }
-    v.describe_label("Message Claude")
+    v.describe_label(ask)
     v.describe(0, text)
     v.on_input { move e =>
         let i = std.num.min<u64>((std.num.max<f32>(e.y, 0.0) / row).to_u64(), places.len() - 1)
@@ -344,7 +345,7 @@ fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w:
         match s.header {
             .Title => {
                 v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, fits) }, title)
-                v.text("project", fleet.store.short(project.name(), 24), muted)
+                v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}", muted)
                 v.space()
                 item(mut v, "rename", "Rename", t, false, .Hug, t.padding, .AskRename)
                 item(mut v, "delete", "Delete", t, false, .Hug, t.padding, .AskDelete)
@@ -378,10 +379,10 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     let go_text = ink(mut v, "#ffffff", t.small_font_size + 1.0, true)
     let busy = s.is_busy(info.id)
     v.col("composer", ui.Box { w: .Fixed(w), gap: 6.0, style: frame }) { mut v =>
-        draft_box(s, mut v)
+        draft_box(s, info.agent, mut v)
         if busy { v.key(.Escape, ui.Mods {}, .Stop) }
         v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            for m in s.settings.models {
+            for m in s.settings.models_of(info.agent) {
                 item(mut v, m, m, t, m == info.model, .Hug, t.padding, .Model(m.clone()))
             }
             v.col("space", ui.Box { w: .Fill, h: .Fixed(1.0) }) { mut _v => }
@@ -407,8 +408,15 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 let project = s.lib.projects[p]
                 let info = project.chats[c]
                 header(s, project, info, w, mut v)
-                conversation(s, s.chats[at].chat, w, h, mut v)
-                v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].busy { s.note } else { "Claude is working..." }, muted)
+                // Only an unused chat can still change hands: agents cannot read each other's sessions.
+                let unused = s.chats[at].chat.messages.is_empty()
+                conversation(s, s.chats[at].chat, w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
+                if unused {
+                    v.row("agents", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
+                        for k in fleet.agent.KINDS { item(mut v, k.name(), k.name(), t, k == info.agent, .Hug, t.padding, .Agent(k)) }
+                    }
+                }
+                v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].busy { s.note } else { "${info.agent.name()} is working..." }, muted)
                 composer(s, info, w, mut v)
             } else {
                 v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
