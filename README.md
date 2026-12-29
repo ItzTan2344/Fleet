@@ -20,8 +20,8 @@ signed in. Fleet runs those programs as they are and never handles their logins.
 
 ```powershell
 blood test
-blood build fleet.app.main -o build\fleet.exe
-.\build\fleet.exe
+blood build fleet.app.main -o fleet.exe
+.\fleet.exe
 ```
 
 `scripts\check.ps1` runs every check, including the app itself without a window and with stand-in agents.

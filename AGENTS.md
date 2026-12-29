@@ -25,7 +25,7 @@ check yourself.
 blood test                                  # after each edit; -k NAME runs matching tests
 scripts\check.ps1                           # before finishing: check, lint, tests, builds and every headless script
 scripts\drive.ps1 tests\headless\window.txt # one headless script; the commands are listed at the top of drive.ps1
-scripts\build.ps1                           # fleet.exe, headless.exe and the stand-in agents, into build\
+scripts\build.ps1                           # fleet.exe here, headless.exe and the stand-in agents into build\
 ```
 
 If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -File scripts\check.ps1`.
@@ -37,7 +37,7 @@ If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -F
   crash. `drive.ps1 -Real` uses the signed-in agents, with full access and at real cost, so keep it to a short message
   in an empty project folder. Use it after changing how Fleet talks to an agent.
 - Only the real window has the folder picker, the system clipboard, the file picker, input methods and true idle CPU. Start it with
-  `build\fleet.exe --data build\try`, detached, or it holds the output pipe open and the script hangs. **Without
+  `.\fleet.exe --data build\try`, detached, or it holds the output pipe open and the script hangs. **Without
   `--data` it opens the user's real chats.** `scripts\measure.ps1 -Name fleet` measures it for `docs/measurements.md`.
 
 ## Where code goes
