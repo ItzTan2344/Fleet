@@ -100,11 +100,17 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   Fleet does not merge: the header names the branch, and the user or an agent brings it back.
 - **Deleting a chat never deletes work.** Git itself refuses to remove a copy with uncommitted changes or a branch with
   commits that are not merged, and Fleet then says what stays. Ignored files in the copy do go.
-- **Agents start chats through one tool,** `start_chat`, over the Model Context Protocol, which all three speak. The
-  agent runs `fleet.exe --tools` for it, about 1 MB. That program only confirms the request. Fleet acts on the
-  same request when it reads it in the agent's output, so nothing has to connect back to Fleet.
-- **A chat started by an agent cannot start more,** so one misunderstanding cannot multiply into many paid chats. Its
-  reply is for the user and does not go back to the agent that asked.
+- **Agents work together over Fleet's MCP tool server.** Every agent runs `fleet.exe --tools --data DIR --chat ID`
+  (about 1 MB), with `--no-delegate` for child chats. Read-only tools (`list_chats`, `read_chat`, `task_status`) read
+  Fleet's saved JSON files directly without talking to the window. Delegation tools (`delegate_task`, `task_cancel`)
+  exchange small JSON files in `tasks\` with the running Fleet process. In `async` mode, Fleet delivers the child's
+  final reply back to the parent chat once the parent is idle; in `wait` mode, the tool waits up to 45 s and returns
+  the result directly without double-delivering. `start_chat` still starts a top-level chat for the user whose reply
+  does not return.
+- **A chat started or delegated by an agent cannot delegate or start more,** so one misunderstanding cannot multiply
+  into many paid chats. It can still list and read other chats.
+- **Users can attach another chat to a message** with `+ Chat` in the composer. Fleet sends the chat's title and ID in
+  the message so the agent reads it with `read_chat`.
 
 ## Running without a window
 

@@ -545,7 +545,7 @@ fn picker(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     // A long list scrolls instead of growing out of the window.
     let list_h = std.num.min<f32>(models.len().to_f32() * t.sidebar_row_height, 8.0 * t.sidebar_row_height)
     // Lines up with the button that opens it.
-    let left = t.sidebar_width + (v.vp().w - t.sidebar_width - w) / 2.0 + v.measure_text("+ Attach", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + t.padding * 2.0 + 13.0
+    let left = t.sidebar_width + (v.vp().w - t.sidebar_width - w) / 2.0 + v.measure_text("+ Attach", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + v.measure_text("+ Chat", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + t.padding * 4.0 + 17.0
     v.row("picker", ui.Box { h: .Fill, style: over }) { mut v =>
         v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(left, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
         v.col("place", ui.Box { w: .Fixed(PICKER_WIDTH), h: .Fill }) { mut v =>
@@ -584,6 +584,56 @@ fn picker(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     v.on_input { move e => if e.kind is .Down { .. } { .Send(.Picker(false)) } else { .Pass } }
 }
 
+/// The pop-up over the message box for attaching another chat to the message.
+fn chat_picker(s: State, w: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let over = v.style(ui.Style { overlay: true })
+    let panel = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius * 1.5, pad: ui.Insets.all(PICKER_PAD), clip_children: true })
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    let cur_p = if s.lib.find(s.lib.open) is .Some((p, _)) { p } else { s.lib.projects.len() }
+    let choices: Vec<(str, str)> = []
+    // Show chats from the current project first, then other visible projects.
+    for pass in 0..2 {
+        for p in 0..s.lib.projects.len() {
+            let proj = s.lib.projects[p]
+            if proj.hidden { continue }
+            if (pass == 0 && p != cur_p) || (pass == 1 && p == cur_p) { continue }
+            for c in 0..proj.chats.len() {
+                let info = proj.chats[c]
+                if info.id == s.lib.open || info.title.is_empty() { continue }
+                let label = if p == cur_p { fleet.store.short(info.title, 34) } else { fleet.store.short("${proj.name()}: ${info.title}", 34) }
+                choices.push((info.id.clone(), label))
+            }
+        }
+    }
+    let rows = std.num.max<u64>(choices.len(), 1)
+    let list_h = std.num.min<f32>(rows.to_f32() * t.sidebar_row_height, 8.0 * t.sidebar_row_height)
+    let left = t.sidebar_width + (v.vp().w - t.sidebar_width - w) / 2.0 + v.measure_text("+ Attach", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + t.padding * 2.0 + 13.0
+    v.row("chat_picker", ui.Box { h: .Fill, style: over }) { mut v =>
+        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(left, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
+        v.col("place", ui.Box { w: .Fixed(PICKER_WIDTH), h: .Fill }) { mut v =>
+            v.space()
+            v.col("panel", ui.Box { gap: 6.0, style: panel }) { mut v =>
+                v.text("heading", "Attach a chat", muted)
+                if choices.is_empty() {
+                    v.text("none", "No other chats yet.", muted)
+                } else {
+                    v.scroll("chats", ui.Box { h: .Fixed(list_h) }) { mut v =>
+                        for i in 0..choices.len() {
+                            let (cid, label) = choices[i]
+                            item(mut v, "c${i}", label, t, s.draft.chats.contains(cid), .Fill, t.padding, .AttachChat(cid.clone()))
+                        }
+                    }
+                }
+            }
+            v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+            v.spacer("below", .Fill, .Fixed(t.sidebar_row_height + 28.0))
+            v.key(.Escape, ui.Mods {}, .ChatPicker(false))
+        }
+    }
+    v.on_input { move e => if e.kind is .Down { .. } { .Send(.ChatPicker(false)) } else { .Pass } }
+}
+
 /// How full the agent's memory of this chat is, shown in the composer toolbar.
 fn context_meter(info: fleet.store.ChatInfo, t: fleet.store.Theme, mut v: ui.View<Msg>) {
     if info.context_used == 0 { return }
@@ -618,18 +668,30 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     let busy = s.is_busy(info.id)
     v.col("composer", ui.Box { w: .Fixed(w), gap: 6.0, style: frame }) { mut v =>
         let files = s.draft.files
-        if !files.is_empty() {
+        let chats = s.draft.chats
+        if !files.is_empty() || !chats.is_empty() {
             v.row("files", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 4.0, align: .Center }) { mut v =>
-                for i in 0..std.num.min<u64>(files.len(), FILES_SHOWN) {
+                let shown: u64 = 0
+                for i in 0..files.len() {
+                    if shown >= FILES_SHOWN { break }
                     item(mut v, "file${i}", "${fleet.store.short(fleet.store.name_of(files[i]), 20)}  ×", t, true, .Hug, t.padding, .Detach(i))
+                    shown += 1
                 }
-                if files.len() > FILES_SHOWN { v.text("more", "and ${files.len() - FILES_SHOWN} more", ink(mut v, t.muted, t.small_font_size, false)) }
+                for i in 0..chats.len() {
+                    if shown >= FILES_SHOWN { break }
+                    let label = if s.lib.find(chats[i]) is .Some((p, c)) && !s.lib.projects[p].chats[c].title.is_empty() { s.lib.projects[p].chats[c].title } else { chats[i] }
+                    item(mut v, "chat${i}", "Chat: ${fleet.store.short(label, 18)}  ×", t, true, .Hug, t.padding, .DetachChat(i))
+                    shown += 1
+                }
+                let total = files.len() + chats.len()
+                if total > shown { v.text("more", "and ${total - shown} more", ink(mut v, t.muted, t.small_font_size, false)) }
             }
         }
         draft_box(s, info.agent, mut v)
         if busy { v.key(.Escape, ui.Mods {}, .Stop) }
         v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             item(mut v, "attach", "+ Attach", t, false, .Hug, t.padding, .Attach)
+            item(mut v, "attach_chat", "+ Chat", t, s.chat_picker, .Hug, t.padding, .ChatPicker(!s.chat_picker))
             item(mut v, "model", "${info.model} · ${info.effort} ▾", t, false, .Hug, t.padding, .Picker(true))
             v.col("space", ui.Box { w: .Fill, h: .Fixed(1.0) }) { mut _v => }
             context_meter(info, t, mut v)
@@ -647,7 +709,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let title = ink(mut v, t.text, t.font_size, true)
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let w = chat_width(t, v.vp().w)
-    let files_h = if s.draft.files.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
+    let files_h = if s.draft.files.is_empty() && s.draft.chats.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
     let h = std.num.max<f32>(v.vp().h - AROUND_CHAT - files_h - s.draft.height(s.wrap()).to_f32() * t.line_height, t.line_height)
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
@@ -684,5 +746,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], w, mut v) }
+        if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, w, mut v) }
     }
 }

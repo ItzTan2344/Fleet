@@ -4,10 +4,10 @@ namespace fleet.antigravity
 pub const HELLO: str = "{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":\"fleet\",\"title\":\"Fleet\",\"version\":\"0.1.0\"}}"
 
 /// Opens a session, or resumes `id` when it is not empty.
-pub fn session(folder: str, id: str, tools: str) -> str {
-    let which = if id.is_empty() { "" } else { ",\"sessionId\":${fleet.agent.quote(id)}" }
-    let offer = if tools.is_empty() { "" } else { "{\"name\":\"fleet\",\"command\":${fleet.agent.quote(tools)},\"args\":[\"${fleet.tools.FLAG}\"],\"env\":[]}" }
-    "{\"cwd\":${fleet.agent.quote(folder)},\"mcpServers\":[${offer}]${which}}"
+pub fn session(l: fleet.agent.Link) -> str {
+    let which = if l.session.is_empty() { "" } else { ",\"sessionId\":${fleet.agent.quote(l.session)}" }
+    let offer = if l.tools.is_empty() { "" } else { fleet.tools.antigravity_server(l.tools, l.tools_dir, l.chat_id, l.allow_delegate) }
+    "{\"cwd\":${fleet.agent.quote(l.folder)},\"mcpServers\":[${offer}]${which}}"
 }
 
 /// Changes a setting of the session: `model`, or `thought_level` for the effort.
@@ -32,7 +32,7 @@ pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
         "tool_call" => {
             let title = fleet.agent.text_at(update, "title")
             let given = fleet.agent.at(update, "rawInput")
-            if fleet.agent.text_at(given, "ServerName") == "fleet" { return fleet.agent.start_chat(id, fleet.agent.at(given, "Arguments")) }
+            if fleet.agent.text_at(given, "ServerName") == "fleet" { return fleet.agent.fleet_tool(id, fleet.agent.text_at(given, "ToolName"), fleet.agent.at(given, "Arguments")) }
             let places = fleet.agent.items(fleet.agent.at(update, "locations"))
             if fleet.agent.text_at(update, "name") == "run_command" { return [.Tool { id, name: "Run", input: title }] }
             let verb = match fleet.agent.text_at(update, "kind") {

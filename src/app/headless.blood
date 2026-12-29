@@ -192,7 +192,7 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
     let rested = start
     let asked = start
     loop {
-        if replies && !a.s.any_busy() && a.s.jobs == 0 { return }
+        if replies && !a.s.any_busy() && a.s.jobs == 0 && a.s.pending_results.is_empty() { return }
         let now = std.sys.Clock.now()
         if (now - start).to_f32() / 1000000000.0 >= seconds {
             if replies { fail stuck("Still replying after ${seconds.to_u64()} seconds") }
@@ -200,7 +200,7 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
         }
         std.sys.Clock.sleep(std.time.millis(33))
         let cmds = ui.Cmds.new<Msg>()
-        if a.s.any_busy() || a.s.jobs > 0 || (a.s.agents > 0 && now - asked > 1000000000) {
+        if a.s.any_busy() || a.s.jobs > 0 || !a.s.pending_results.is_empty() || (a.s.agents > 0 && now - asked > 1000000000) {
             asked = now
             update(mut a.s, mut a.runs, mut a.jobs, 0, .Tick, mut cmds)
             if now - saved > 2000000000 && (a.s.any_busy() || a.s.any_unsaved()) { saved = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Save, mut cmds) }

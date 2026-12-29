@@ -11,6 +11,12 @@ enum Msg {
     Effort { at: u64, held: bool }
     /// Open or close the pop-up with models and effort.
     Picker(bool)
+    /// Open or close the pop-up to attach another chat.
+    ChatPicker(bool)
+    /// Attach this chat ID to the current message.
+    AttachChat(str)
+    /// Leave this attached chat out again.
+    DetachChat(u64)
     /// Open or close the usage panel in the sidebar.
     Usage(bool)
     /// Ask agents that support it for their current usage limits.
@@ -92,8 +98,17 @@ struct OpenChat {
     busy: bool = false
     /// Whether the user asked the reply to stop.
     stopping: bool = false
+    /// Whether the current turn ended in an error.
+    failed: bool = false
     /// Whether something arrived since the last save.
     unsaved: bool = false
+}
+
+/// A delegated child's result waiting to be delivered to its parent chat once idle.
+struct PendingResult {
+    parent_id: str
+    child_id: str
+    text: str
 }
 
 /// Whether the agent is replying, or left something running after its reply.
@@ -105,12 +120,16 @@ struct State {
     lib: fleet.store.Library = fleet.store.Library {}
     chats: Vec<OpenChat> = []
     draft: Draft = Draft.new("")
-    /// Unsent draft text and attached files kept per chat while looking at another.
-    drafts: Map<str, (str, Vec<str>)> = Map.new()
+    /// Unsent draft text, attached files, and attached chat IDs kept per chat while looking at another.
+    drafts: Map<str, (str, Vec<str>, Vec<str>)> = Map.new()
     picked: Option<Picked> = .None
     header: Header = .Title
     /// Whether the pop-up with models and effort is open.
     picker: bool = false
+    /// Whether the pop-up for attaching another chat is open.
+    chat_picker: bool = false
+    /// Delegated task results waiting to be delivered to their parent chats.
+    pending_results: Vec<PendingResult> = []
     /// Whether the usage panel at the bottom of the sidebar is open.
     usage_open: bool = false
     /// Current wall-clock time in Unix seconds, for usage reset countdowns.
@@ -201,12 +220,14 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
     if s.lib.open != id {
         if !s.lib.open.is_empty() {
             let cur = s.draft.text()
-            if !cur.is_empty() || !s.draft.files.is_empty() { s.drafts.insert(s.lib.open.clone(), (cur, s.draft.files.clone())) }
-            else { let _ = s.drafts.remove(s.lib.open) }
+            if !cur.is_empty() || !s.draft.files.is_empty() || !s.draft.chats.is_empty() {
+                s.drafts.insert(s.lib.open.clone(), (cur, s.draft.files.clone(), s.draft.chats.clone()))
+            } else { let _ = s.drafts.remove(s.lib.open) }
         }
         s.lib.open = id.clone()
         if s.lib.find(id) is .Some((p, c)) { s.lib.projects[p].chats[c].unseen = false }
-        s.draft = if s.drafts.remove(id) is .Some((text, files)) { Draft { files, ..Draft.new(text) } } else { Draft.new("") }
+        s.draft = if s.drafts.remove(id) is .Some((text, files, chats)) { Draft { files, chats, ..Draft.new(text) } } else { Draft.new("") }
+        s.chat_picker = false
         save_library(mut s)
     }
 }
@@ -374,14 +395,16 @@ fn stop(mut s: State, mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
     run.child.abort()
 }
 
-/// The message as the agent gets it. Agents open the files themselves, pictures too.
-fn with_files(text: str, files: Vec<str>) -> str {
-    if files.is_empty() { return text.clone() }
-    "${text}\n\nAttached files:\n${std.text.join(files, "\n")}".trim().clone()
+/// The message as the agent gets it. Agents open files themselves and read attached chats via `read_chat`.
+fn with_files(text: str, files: Vec<str>, chats: Vec<str>) -> str {
+    let out = text.clone()
+    if !files.is_empty() { out.push("\n\nAttached files:\n${std.text.join(files, "\n")}") }
+    if !chats.is_empty() { out.push("\n\nAttached chats (use read_chat with the chat_id in parentheses to read them):\n${std.text.join(chats, "\n")}") }
+    out.trim().clone()
 }
 
 /// Hands a message to the chat's agent, starting that first when needed. Returns what went wrong, or nothing.
-fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let info = s.lib.projects[p].chats[c].clone()
     // Model and effort are fixed when an agent starts, so another choice needs a fresh start.
@@ -391,22 +414,40 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
         let session = if info.agent is .Claude { info.id } else { info.session }
         let link = fleet.agent.Link.new(info.agent, folder_of(s.lib.projects[p], info), info.model, session, info.started)
         link.effort = info.effort.clone()
-        // A chat started by an agent cannot start more, so a misunderstanding cannot multiply.
-        if info.by.is_empty() { link.tools = s.exe.clone() }
+        // Every chat can list and read other chats; only top-level chats can delegate or start more.
+        if !s.exe.is_empty() {
+            link.tools = s.exe.clone()
+            link.tools_dir = s.dir.clone()
+            link.chat_id = info.id.clone()
+            link.allow_delegate = info.by.is_empty()
+        }
         let child = try { fleet.agent.start(link)? } catch { e => return "Could not start ${info.agent.name()} in ${link.folder}: ${e}" }
         runs.push_linear(Run { id: info.id.clone(), link, child, buf: std.bytes.Bytes.new(), rests: 0 })
         fresh = true
     }
     let r = run_at(runs, id) ?? return "The agent is gone"
     let out = if fresh { runs[r].link.hello() } else { "" }
-    out.push(runs[r].link.send(with_files(text, files)))
+    out.push(runs[r].link.send(with_files(text, files, chats)))
     try { runs[r].child.write_all(out)? } catch { e => { stop(mut s, mut runs, r); return "Could not reach ${info.agent.name()}: ${e}" } }
     runs[r].rests = 0
     ""
 }
 
+/// Labels `"<title> (<id>)"` for attached chat IDs.
+fn chat_labels(lib: fleet.store.Library, ids: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for cid in ids {
+        let title = if lib.find(cid) is .Some((p, c)) {
+            let t = lib.projects[p].chats[c].title
+            if t.is_empty() { "New chat" } else { t.clone() }
+        } else { cid.clone() }
+        out.push("${title} (${cid})")
+    }
+    out
+}
+
 /// Adds a message to a chat and sends it. Returns what went wrong, or nothing.
-fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let at = s.chat_at(id) ?? return "This chat is not open"
     let info = s.lib.projects[p].chats[c].clone()
@@ -415,15 +456,17 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
         let cmd = git(s.lib.projects[p].path, ["worktree", "add", "--quiet", "-b", fleet.store.branch_of(id), fleet.store.copy_path(s.dir, id)])
         if !start_job(mut s, mut jobs, .Copy(id.clone()), cmd) { return s.note.clone() }
     } else {
-        let why = deliver(mut s, mut runs, id, text, files)
+        let why = deliver(mut s, mut runs, id, text, files, chats)
         if !why.is_empty() { return why }
     }
     s.note = ""
-    s.chats[at].chat.ask(text, files)
+    s.chats[at].chat.ask_with_chats(text, files, chats)
     s.chats[at].busy = true
+    s.chats[at].failed = false
     save_chat(mut s, at)
     if info.title.is_empty() {
-        s.lib.projects[p].chats[c].title = fleet.store.title_of(if text.is_empty() { fleet.store.name_of(files[0]) } else { text })
+        let fallback = if !files.is_empty() { fleet.store.name_of(files[0]) } else if !chats.is_empty() { chats[0].clone() } else { "Chat" }
+        s.lib.projects[p].chats[c].title = fleet.store.title_of(if text.is_empty() { fallback } else { text })
         save_library(mut s)
     }
     ""
@@ -447,19 +490,21 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
     let id = s.lib.open.clone()
     let text = s.draft.text().trim().clone()
     let files = s.draft.files.clone()
-    if text == "/usage" && files.is_empty() {
+    let chats = chat_labels(s.lib, s.draft.chats)
+    if text == "/usage" && files.is_empty() && chats.is_empty() {
         s.usage_open = true
         refresh_usage(mut s, mut runs, mut jobs)
         let _ = s.drafts.remove(id)
         s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
         return
     }
-    if s.is_busy(id) || (text.is_empty() && files.is_empty()) { return }
+    if s.is_busy(id) || (text.is_empty() && files.is_empty() && chats.is_empty()) { return }
     if is_attaching(jobs) { s.note = "Still waiting for the files to attach."; return }
-    let why = post(mut s, mut runs, mut jobs, id, text, files)
+    let why = post(mut s, mut runs, mut jobs, id, text, files, chats)
     if !why.is_empty() { s.note = why; return }
     let _ = s.drafts.remove(id)
     s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
+    s.chat_picker = false
     s.up = 0.0
 }
 
@@ -479,7 +524,7 @@ fn start_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, from: str, m
     s.lib.projects[p].chats.insert(top, fleet.store.ChatInfo { id: id.clone(), title: fleet.store.title_of(text), agent: kind, model, effort, own_copy, by: from.clone() }) ?? return
     save_library(mut s)
     s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new([], s.wrap()) })
-    let why = post(mut s, mut runs, mut jobs, id, text, [])
+    let why = post(mut s, mut runs, mut jobs, id, text, [], [])
     if !why.is_empty() {
         // Nobody is looking at this chat, so it has to tell what happened itself.
         let at = s.chat_at(id) ?? return
@@ -602,6 +647,7 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
         .Start { .. } | .Context { .. } | .Usage(_) => false
         .Failed(why) => {
             // After a normal end, a tool that never reported back is work the agent left running.
+            s.chats[at].failed = true
             s.chats[at].chat.settle()
             s.chats[at].chat.pause()
             s.chats[at].chat.say(if s.chats[at].stopping { "[Stopped]" } else { "[${why}]" })
@@ -613,17 +659,132 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
 
 fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     let at = s.chat_at(id) ?? return
+    let was_stopping = s.chats[at].stopping
+    let was_failed = s.chats[at].failed
     s.chats[at].busy = false
     s.chats[at].stopping = false
+    s.chats[at].failed = false
     save_chat(mut s, at)
-    if id != s.lib.open && s.lib.find(id) is .Some((p, c)) && !s.lib.projects[p].chats[c].unseen {
-        s.lib.projects[p].chats[c].unseen = true
-        save_library(mut s)
+    if s.lib.find(id) is .Some((p, c)) {
+        let info = s.lib.projects[p].chats[c].clone()
+        if id != s.lib.open && !info.unseen {
+            s.lib.projects[p].chats[c].unseen = true
+            save_library(mut s)
+        }
+        if info.delegated {
+            let summary = fleet.tools.last_reply(s.chats[at].chat.messages)
+            let status = if was_stopping { "cancelled" } else if was_failed { "failed" } else { "completed" }
+            let branch = if info.own_copy { fleet.store.branch_of(id) } else { "" }
+            let _ = try fleet.store.save_task_state(s.dir, fleet.store.TaskState {
+                task_id: id.clone(), parent_id: info.by.clone(), title: info.title.clone()
+                agent: info.agent.name(), branch: branch.clone(), status: status.clone()
+                summary: summary.clone(), error: if status == "failed" { summary.clone() } else { "" }
+            })
+            if status != "cancelled" && !info.by.is_empty() && !(fleet.store.is_task_acked(s.dir, id) ?? false) {
+                let msg = "[Delegated task \"${info.title}\" (${id}) ${status}]"
+                if !branch.is_empty() { msg.push("\nBranch: ${branch}") }
+                msg.push("\n\n${if summary.is_empty() { "(No reply text.)" } else { summary }}")
+                s.pending_results.push(PendingResult { parent_id: info.by, child_id: id.clone(), text: msg })
+            }
+        }
     }
+}
+
+/// Picks up delegation and cancellation requests written by `fleet.exe --tools`.
+fn poll_tasks(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    if s.dir.is_empty() { return }
+    let dir = "${s.dir}/tasks"
+    if !(std.sys.Fs.exists(dir) ?? false) { return }
+    let entries = std.sys.Fs.list(dir) ?? return
+    for entry in entries {
+        if !entry.name.starts_with("req_") || !entry.name.ends_with(".json") { continue }
+        let path = "${dir}/${entry.name}"
+        let req = (fleet.store.read_task_request(path) ?? .None) ?? { let _ = try std.sys.Fs.remove(path); continue }
+        let _ = try std.sys.Fs.remove(path)
+        match req.kind {
+            "delegate" => delegate_chat(mut s, mut runs, mut jobs, req)
+            "cancel" => cancel_task(mut s, mut runs, req)
+            _ => { let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: false, error: "Unknown request kind: ${req.kind}" }) }
+        }
+    }
+}
+
+fn task_err(dir: str, id: str, msg: str) needs { std.sys.Fs } {
+    let _ = try fleet.store.write_task_reply(dir, id, fleet.store.TaskReply { ok: false, error: msg.clone() })
+}
+
+/// Starts a delegated child chat whose result returns to `req.from`.
+fn delegate_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, req: fleet.store.TaskRequest) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let (p, c) = s.lib.find(req.from) ?? { task_err(s.dir, req.id, "Parent chat not found."); return }
+    let asker = s.lib.projects[p].chats[c].clone()
+    if !asker.by.is_empty() { task_err(s.dir, req.id, "Delegated chats cannot delegate further tasks."); return }
+    let text = req.task.trim().clone()
+    if text.is_empty() { task_err(s.dir, req.id, "The task is empty."); return }
+    let id = try { std.Uuid.v7()?.text() } catch { e => { task_err(s.dir, req.id, "Could not create chat ID: ${e}"); return } }
+    let kind = if !req.agent.is_empty() && fleet.agent.KINDS.find_index({ k => k.name() == req.agent }) is .Some(i) { fleet.agent.KINDS[i] } else { asker.agent }
+    let model = if !req.model.is_empty() { req.model.clone() } else if kind == asker.agent { asker.model.clone() } else { s.settings.models_of(kind)[0].clone() }
+    let effort = if !req.effort.is_empty() { req.effort.clone() } else if kind == asker.agent { asker.effort.clone() } else { fleet.agent.EFFORT.clone() }
+    let title = if !req.title.is_empty() { fleet.store.short(req.title, 60) } else { fleet.store.title_of(text) }
+    let chats = s.lib.projects[p].chats
+    let top: u64 = if !chats.is_empty() && chats[0].title.is_empty() { 1 } else { 0 }
+    let branch = if req.own_copy { fleet.store.branch_of(id) } else { "" }
+    s.lib.projects[p].chats.insert(top, fleet.store.ChatInfo { id: id.clone(), title: title.clone(), agent: kind, model, effort, own_copy: req.own_copy, by: req.from.clone(), delegated: true }) ?? { task_err(s.dir, req.id, "Could not add chat."); return }
+    save_library(mut s)
+    let _ = try fleet.store.save_task_state(s.dir, fleet.store.TaskState { task_id: id.clone(), parent_id: req.from.clone(), title, agent: kind.name(), branch, status: "working" })
+    let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, task_id: id.clone(), status: "working" })
+    s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new([], s.wrap()) })
+    let why = post(mut s, mut runs, mut jobs, id, text, [], [])
+    if !why.is_empty() {
+        let at = s.chat_at(id) ?? return
+        s.chats[at].chat.ask(text, [])
+        let _ = apply(mut s, id, .Failed(why))
+        finish(mut s, id)
+    }
+}
+
+/// Stops a running delegated task on request from its parent agent.
+fn cancel_task(mut s: State, mut runs: Vec<Run>, req: fleet.store.TaskRequest) needs { std.sys.Process, std.sys.Fs } {
+    let id = req.task_id.clone()
+    let (p, c) = s.lib.find(id) ?? {
+        let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: false, error: "Task not found: ${id}" })
+        return
+    }
+    let info = s.lib.projects[p].chats[c].clone()
+    if run_at(runs, id) is .Some(r) { stop(mut s, mut runs, r) }
+    if s.chat_at(id) is .Some(at) {
+        s.chats[at].stopping = true
+        if s.chats[at].busy {
+            let _ = apply(mut s, id, .Failed("Cancelled"))
+            finish(mut s, id)
+        }
+    }
+    let branch = if info.own_copy { fleet.store.branch_of(id) } else { "" }
+    let _ = try fleet.store.save_task_state(s.dir, fleet.store.TaskState { task_id: id.clone(), parent_id: info.by, title: info.title, agent: info.agent.name(), branch, status: "cancelled" })
+    let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, task_id: id, status: "cancelled" })
+}
+
+/// Delivers completed delegated task results to their parent chats once those parents are idle.
+fn flush_results(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if s.pending_results.is_empty() { return }
+    let pending = std.mem.replace(mut s.pending_results, [])
+    let keep: Vec<PendingResult> = []
+    for r in pending {
+        if s.lib.find(r.parent_id) is .None { continue }
+        if fleet.store.is_task_acked(s.dir, r.child_id) ?? false { continue }
+        if s.is_busy(r.parent_id) { keep.push(r.clone()); continue }
+        if !bring(mut s, r.parent_id) { continue }
+        let why = post(mut s, mut runs, mut jobs, r.parent_id, r.text, [], [])
+        if !why.is_empty() && s.chat_at(r.parent_id) is .Some(at) {
+            s.chats[at].chat.notice("Could not deliver delegated task result: ${why}")
+            save_chat(mut s, at)
+        }
+    }
+    for r in keep { s.pending_results.push(r.clone()) }
 }
 
 /// Moves whatever the agents have written so far into their chats, without waiting.
 fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    poll_tasks(mut s, mut runs, mut jobs)
     let i: u64 = 0
     while i < runs.len_linear() {
         let id = runs[i].id.clone()
@@ -668,6 +829,7 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
             stop(mut s, mut runs, i)
         } else { i += 1 }
     }
+    flush_results(mut s, mut runs, mut jobs)
 }
 
 /// Closes agents that have waited too long, to free their memory.
@@ -698,7 +860,14 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Agent(kind) => choose_agent(mut s, kind)
         .Model(name) => { choose_model(mut s, name); s.picker = false; cmds.focus(draft_id()) }
         .Effort { at, held } => choose_effort(mut s, at, held)
-        .Picker(on) => { s.picker = on && !s.is_busy(s.lib.open); s.sliding = false; if !s.picker { cmds.focus(draft_id()) } }
+        .Picker(on) => { s.picker = on && !s.is_busy(s.lib.open); s.chat_picker = false; s.sliding = false; if !s.picker { cmds.focus(draft_id()) } }
+        .ChatPicker(on) => { s.chat_picker = on; s.picker = false; if !on { cmds.focus(draft_id()) } }
+        .AttachChat(cid) => {
+            if !cid.is_empty() && cid != s.lib.open && !s.draft.chats.contains(cid) { s.draft.chats.push(cid) }
+            s.chat_picker = false
+            cmds.focus(draft_id())
+        }
+        .DetachChat(i) => { if i < s.draft.chats.len() { let _ = s.draft.chats.remove(i) ?? "" }; cmds.focus(draft_id()) }
         .Usage(on) => { s.usage_open = on; s.now_sec = now_unix(); if on { refresh_usage(mut s, mut runs, mut jobs) } }
         .RefreshUsage => refresh_usage(mut s, mut runs, mut jobs)
         .OwnCopy => { choose_copy(mut s); cmds.focus(draft_id()) }
@@ -805,7 +974,7 @@ pub fn main() -> u8 {
             sh.window(ui.app.MAIN, window_title(s), s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w) })
             // No fast timer unless an agent is replying or a picker or git is running, so an idle window does no work.
-            if s.any_busy() || s.jobs > 0 { sh.every("agents", std.time.millis(33), .Tick) }
+            if s.any_busy() || s.jobs > 0 || !s.pending_results.is_empty() { sh.every("agents", std.time.millis(33), .Tick) }
             // An agent can go on by itself later, so one that is kept ready is asked once a second.
             else if s.agents > 0 { sh.every("late", std.time.millis(1000), .Tick) }
             if s.any_busy() || s.any_unsaved() { sh.every("save", std.time.millis(2000), .Save) }

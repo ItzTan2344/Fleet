@@ -1,22 +1,77 @@
 namespace fleet.tools_tests
 
-test "the tool server introduces itself, lists its tool and skips notifications" {
-    assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"##).contains("\"id\":0,\"result\":{\"protocolVersion\":\"2025-06-18\"")
-    assert fleet.tools.answer(r##"{"jsonrpc":"2.0","method":"notifications/initialized"}"##) == ""
-    let list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"##)
-    assert (std.json.decode_value_bytes(list, 100) ?? .Null) != .Null && list.contains("start_chat") && list.lines().len() == 1
-    assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"##).contains("-32601")
+test "the tool server introduces itself, lists its tools and skips notifications" {
+    provide { std.sys.Host } {
+        let ctx = fleet.tools.Ctx {}
+        assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"##, ctx).contains("\"id\":0,\"result\":{\"protocolVersion\":\"2025-06-18\"")
+        assert fleet.tools.answer(r##"{"jsonrpc":"2.0","method":"notifications/initialized"}"##, ctx) == ""
+        let list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"##, ctx)
+        assert (std.json.decode_value_bytes(list, 100) ?? .Null) != .Null && list.lines().len() == 1
+        for name in ["list_chats", "read_chat", "delegate_task", "task_status", "task_cancel", "start_chat"] {
+            assert list.contains("\"${name}\"")
+        }
+        let child_list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"b","method":"tools/list"}"##, fleet.tools.Ctx { allow_delegate: false })
+        assert child_list.contains("\"list_chats\"") && child_list.contains("\"read_chat\"") && !child_list.contains("\"delegate_task\"") && !child_list.contains("\"start_chat\"")
+        assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"##, ctx).contains("-32601")
+    }
 }
 
 test "the tool server refuses requests Fleet would not act on" {
-    let call = r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_chat","arguments":{"message":"hi","agent":"Codex"}}}"##
-    assert fleet.tools.answer(call).contains("\"isError\":false")
-    for bad in [call.replace("\"hi\"", "\" \""), call.replace("Codex", "Someone"), call.replace("start_chat", "stop_chat")] { assert fleet.tools.answer(bad).contains("\"isError\":true") }
+    provide { std.sys.Host } {
+        let ctx = fleet.tools.Ctx {}
+        let call = r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_chat","arguments":{"message":"hi","agent":"Codex"}}}"##
+        assert fleet.tools.answer(call, ctx).contains("\"isError\":false")
+        for bad in [call.replace("\"hi\"", "\" \""), call.replace("Codex", "Someone"), call.replace("start_chat", "stop_chat")] { assert fleet.tools.answer(bad, ctx).contains("\"isError\":true") }
+        let no_del = fleet.tools.Ctx { dir: "d", chat_id: "c1", allow_delegate: false }
+        assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delegate_task","arguments":{"task":"hi"}}}"##, no_del).contains("\"isError\":true")
+        assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"task_cancel","arguments":{"task_id":"c2"}}}"##, no_del).contains("\"isError\":true")
+    }
 }
 
-test "Codex and Antigravity ask for a chat in their own words" {
+test "list_chats, read_chat and task_status read Fleet's saved chats" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("d/chats")?
+            let lib = fleet.store.Library {}
+            let p1 = lib.add_project("C:\\code\\Alpha")
+            let p2 = lib.add_project("C:\\code\\Beta")
+            lib.projects[p1].chats.push(fleet.store.ChatInfo { id: "c1", title: "Current chat", model: "opus" })
+            lib.projects[p1].chats.push(fleet.store.ChatInfo { id: "c2", title: "Fix login bug", model: "sonnet", own_copy: true, by: "c1", delegated: true })
+            lib.projects[p2].chats.push(fleet.store.ChatInfo { id: "c3", title: "Other project chat", model: "opus" })
+            fleet.store.save_library("d", lib)?
+            fleet.store.save_chat("d", "c2", [
+                fleet.chat.Message { who: .You, text: "Check login" }
+                fleet.chat.Message { who: .Tool, text: "Run git status", detail: "clean" }
+                fleet.chat.Message { who: .Agent, text: "Login is fixed." }
+            ])?
+            fleet.store.save_task_state("d", fleet.store.TaskState { task_id: "c2", parent_id: "c1", title: "Fix login bug", agent: "Claude", branch: "fleet/c2", status: "completed", summary: "Login is fixed." })?
+
+            let ctx = fleet.tools.Ctx { dir: "d", chat_id: "c1", allow_delegate: true }
+            let listed = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_chats","arguments":{}}}"##, ctx)
+            assert listed.contains("\"isError\":false") && listed.contains("Fix login bug") && !listed.contains("Other project chat")
+
+            let all = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_chats","arguments":{"project":"all","query":"other"}}}"##, ctx)
+            assert all.contains("Other project chat") && !all.contains("Fix login bug")
+
+            let read = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_chat","arguments":{"chat_id":"c2"}}}"##, ctx)
+            assert read.contains("Fix login bug") && read.contains("Login is fixed.") && !read.contains("clean")
+
+            let read_tools = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_chat","arguments":{"chat_id":"c2","include_tools":true}}}"##, ctx)
+            assert read_tools.contains("clean")
+
+            let st = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"task_status","arguments":{"task_id":"c2"}}}"##, ctx)
+            assert st.contains("completed") && st.contains("Login is fixed.")
+        }
+    }
+}
+
+test "Codex and Antigravity ask for Fleet tools in their own words" {
     let codex = std.json.decode_value_bytes(r##"{"item":{"type":"mcpToolCall","id":"x","server":"fleet","tool":"start_chat","arguments":{"agent":"Claude","message":"hi","own_copy":true}}}"##, 100)?
     assert fleet.codex.parse("item/started", codex)[1] == .Start { message: "hi", agent: .Some(.Claude), own_copy: true }
+    let codex_del = std.json.decode_value_bytes(r##"{"item":{"type":"mcpToolCall","id":"d","server":"fleet","tool":"delegate_task","arguments":{"task":"check tests"}}}"##, 100)?
+    assert fleet.codex.parse("item/started", codex_del)[0] == .Tool { id: "d", name: "Delegate task", input: "check tests" }
     let agy = std.json.decode_value_bytes(r##"{"sessionUpdate":"tool_call","toolCallId":"c","name":"call_mcp_tool","kind":"execute","title":"MCP Tool start_chat","rawInput":{"Arguments":{"message":"hi"},"ServerName":"fleet","ToolName":"start_chat"}}"##, 100)?
     assert fleet.antigravity.parse(agy)[1] == .Start { message: "hi", agent: .None, own_copy: false }
+    let agy_read = std.json.decode_value_bytes(r##"{"sessionUpdate":"tool_call","toolCallId":"r","name":"call_mcp_tool","kind":"execute","title":"MCP Tool read_chat","rawInput":{"Arguments":{"chat_id":"c2"},"ServerName":"fleet","ToolName":"read_chat"}}"##, 100)?
+    assert fleet.antigravity.parse(agy_read)[0] == .Tool { id: "r", name: "Read chat", input: "c2" }
 }

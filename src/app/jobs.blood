@@ -188,7 +188,7 @@ fn copy_made(mut s: State, mut runs: Vec<Run>, id: str, trouble: str) needs { st
         save_library(mut s)
         if !s.chats[at].stopping {
             let first = s.chats[at].chat.messages[s.chats[at].chat.messages.len() - 1].clone()
-            why = deliver(mut s, mut runs, id, first.text, first.files)
+            why = deliver(mut s, mut runs, id, first.text, first.files, first.chats)
             if why.is_empty() { return }
         }
     }

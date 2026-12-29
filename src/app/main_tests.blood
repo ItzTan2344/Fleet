@@ -280,12 +280,14 @@ test "a reply is saved while it is still arriving, and its open tool is not runn
     }
 }
 
-test "attached files reach the agent by path, once each" {
+test "attached files and chats reach the agent, once each" {
     let s = State {}
     for path in ["C:\\a b\\one.png", "C:\\two.txt", "C:\\two.txt"] { attach(mut s, path) }
-    assert with_files("look", s.draft.files) == "look\n\nAttached files:\nC:\\a b\\one.png\nC:\\two.txt"
-    assert with_files("", s.draft.files).starts_with("Attached files:")
-    assert with_files("look", []) == "look"
+    assert with_files("look", s.draft.files, []) == "look\n\nAttached files:\nC:\\a b\\one.png\nC:\\two.txt"
+    assert with_files("", s.draft.files, []).starts_with("Attached files:")
+    assert with_files("look", [], []) == "look"
+    let both = with_files("check", s.draft.files, ["Bug fix (c1)"])
+    assert both.contains("Attached files:") && both.contains("Attached chats") && both.contains("Bug fix (c1)")
 }
 
 test "work left running keeps its chat in memory, and shows until the agent stops" {
