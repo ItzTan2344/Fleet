@@ -1,0 +1,28 @@
+/// Talks to the `claude` command line over its line-delimited JSON streams.
+namespace agentdesk.claude
+
+@derive(Eq, Show)
+pub enum Event {
+    Text(str)
+    Done
+    Other
+}
+
+/// Reads one output line. Only visible reply text and the end of a turn matter here.
+pub fn parse(line: str) -> Event {
+    // Quotes inside JSON strings are escaped, so these markers cannot appear in message text.
+    if line.contains("\"type\":\"result\"") { return .Done }
+    let mark = "\"type\":\"text_delta\",\"text\":"
+    let found = line.find(mark) ?? return .Other
+    let at = found + mark.len()
+    let text = std.json.get_str(line, mut at) ?? return .Other
+    .Text(text)
+}
+
+/// The input line that sends `text` as a user message.
+pub fn message(text: str) -> str {
+    let out = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":"
+    out.push(std.json.encode(text))
+    out.push("}}\n")
+    out
+}

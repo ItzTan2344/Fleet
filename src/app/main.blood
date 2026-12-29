@@ -1,0 +1,147 @@
+/// The window: one conversation with Claude.
+namespace agentdesk.app
+
+const ROW: f32 = 22.0
+const WIDTH: f32 = 860.0
+const HEIGHT: f32 = 720.0
+
+enum Msg {
+    Typed(str)
+    Send
+    Tick
+    Wheel { dy: f32, most: f32 }
+}
+
+struct State {
+    chat: agentdesk.chat.Chat = agentdesk.chat.Chat.new()
+    draft: str = ""
+    busy: bool = false
+    /// Distance scrolled up from the newest line, so new text stays in view at zero.
+    up: f32 = 0.0
+    note: str = ""
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    let you = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let agent = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+
+    let list_h = std.num.max<f32>(v.vp().h - 100.0, ROW)
+    let count = s.chat.lines.len()
+    let most = std.num.max<f32>(count.to_f32() * ROW - list_h, 0.0)
+    let y = most - std.num.min<f32>(s.up, most)
+    let first = (y / ROW).to_u64()
+    let end = std.num.min<u64>(first + (list_h / ROW).to_u64() + 2, count)
+    let at = ui.ListAt {
+        first, end, anchor: first, top: first.to_f32() * ROW - y, sticky: .None, count
+    }
+
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
+        v.list("chat", ui.Box { h: .Fixed(list_h) }, at) { mut v =>
+            for i in first..end {
+                let line = s.chat.lines[i]
+                v.row_ix(i, ui.Box { h: .Fixed(ROW) }) { mut v =>
+                    v.text("t", line.text, if line.who is .You { you } else { agent })
+                }
+            }
+        }
+        // Attaches to the list just closed; inside the list it would do nothing.
+        v.on_input { move e =>
+            if e.kind is .Wheel { dy, .. } { .Send(.Wheel { dy, most }) } else { .Pass }
+        }
+        v.field("draft", "Message Claude", s.draft, ui.FieldSpec {}) { move text => .Typed(move text) }
+        v.key(.Enter, ui.Mods {}, .Send)
+        v.text("note", if s.busy { "Claude is replying..." } else { s.note }, muted)
+    }
+}
+
+fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(s.up - dy, 0.0, most) }
+
+fn start_claude(model: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("claude")
+    for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+              "--include-partial-messages", "--verbose", "--model", model.clone()] {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.spawn_stdin(cmd)?
+}
+
+/// Moves whatever Claude has written so far into the chat, without waiting.
+fn pump(mut s: State, mut child: std.sys.PipeChild, mut buf: std.bytes.Bytes) needs { std.sys.Process } {
+    loop {
+        let got = try { child.read_within(mut buf, 0)? } catch { e => {
+            if !(e.kind is .TimedOut) { s.busy = false; s.note = "Lost the connection to Claude" }
+            break
+        } }
+        if got == 0 { s.busy = false; s.note = "Claude stopped"; break }
+    }
+    let all = buf.view_of()
+    let from: u64 = 0
+    for i in 0..all.len() {
+        if all[i] == '\n' {
+            let line = std.text.from_utf8_slice(all[from..i]) ?? ""
+            match agentdesk.claude.parse(line) {
+                .Text(text) => s.chat.append(text)
+                .Done => { s.busy = false; s.note = "" }
+                .Other => {}
+            }
+            from = i + 1
+        }
+    }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(all[from..all.len()])
+    buf = rest
+}
+
+fn send(mut s: State, mut child: std.sys.PipeChild) needs { std.sys.Process } {
+    let text = s.draft.trim().clone()
+    if s.busy || text.is_empty() { return }
+    try { child.write_all(agentdesk.claude.message(text))? } catch { e => { s.note = "Could not reach Claude: ${e}"; return } }
+    s.chat.begin(.You)
+    s.chat.append(text)
+    s.chat.begin(.Agent)
+    s.draft = ""
+    s.up = 0.0
+    s.busy = true
+}
+
+/// Options for measuring: `--fill N` preloads N messages, `--ask TEXT` sends one at startup.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State {}
+        let args = std.os.args()
+        for i in 0..args.len() {
+            if i + 1 < args.len() && args[i] == "--fill" {
+                for m in 0..(std.num.parse_u64(args[i + 1]) ?? 0) {
+                    s.chat.begin(if m % 2 == 0 { .You } else { .Agent })
+                    s.chat.append("Message ${m}. This line stands in for ordinary chat text, long enough that it has to wrap onto another line in the window.\nA second paragraph follows it.")
+                }
+            }
+            if i + 1 < args.len() && args[i] == "--ask" { s.draft = args[i + 1].clone() }
+        }
+        let child = try { start_claude("haiku")? } catch { _ => {
+            std.sys.Stdio.eprintln("Could not start claude. Is it installed and on PATH?")
+            return 1
+        } }
+        defer child.abort()
+        if !s.draft.is_empty() { send(mut s, mut child) }
+        let buf = std.bytes.Bytes.new()
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        while r.next(mut s, { s, mut sh =>
+            sh.window(ui.app.MAIN, "Agent Desk", WIDTH, HEIGHT)
+            // Only ticks during a reply, so an idle window does no work.
+            if s.busy { sh.every("claude", std.time.millis(33), .Tick) }
+        }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut _cmds =>
+            match move msg {
+                .Typed(text) => s.draft = move text
+                .Send => send(mut s, mut child)
+                .Tick => pump(mut s, mut child, mut buf)
+                .Wheel { dy, most } => scroll(mut s, dy, most)
+            }
+        }) {}
+        0
+    }
+}

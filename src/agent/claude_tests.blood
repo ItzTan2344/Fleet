@@ -1,0 +1,17 @@
+namespace agentdesk.claude_tests
+
+test "reads streamed text with escapes" {
+    let line = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\\n\\\"you\\\"\"}}}"
+    assert agentdesk.claude.parse(line) == .Text("hi\n\"you\"")
+}
+
+test "sees the end of a turn wherever the type key is" {
+    assert agentdesk.claude.parse("{\"duration_api_ms\":1,\"type\":\"result\"}") == .Done
+    assert agentdesk.claude.parse("{\"type\":\"system\"}") == .Other
+}
+
+test "message text is escaped onto one line" {
+    let m = agentdesk.claude.message("a\n\"b\"")
+    assert m.lines().len() == 1
+    assert m.contains("a\\n\\\"b\\\"")
+}

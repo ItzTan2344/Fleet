@@ -1,0 +1,6 @@
+# Build output
+/build/
+*.exe
+*.pdb
+# Local session notes
+.remember/

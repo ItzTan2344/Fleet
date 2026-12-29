@@ -1,0 +1,19 @@
+namespace agentdesk.app
+
+fn on_test(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if move msg is .Wheel { dy, most } { scroll(mut s, dy, most) }
+    cmds
+}
+
+test "the wheel scrolls the conversation and stops at both ends" {
+    let s = State {}
+    s.chat.begin(.Agent)
+    for i in 0..200 { s.chat.append("line ${i}\n") }
+    let w = ui.Scene.open<Msg>(64, WIDTH, HEIGHT)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Wheel { x: 200.0, y: 200.0, dy: 0.0 - 100.0 }, draw, on_test)
+    assert s.up == 100.0
+    w.input_with(mut s, .Wheel { x: 200.0, y: 200.0, dy: 500.0 }, draw, on_test)
+    assert s.up == 0.0
+}

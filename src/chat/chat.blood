@@ -1,0 +1,72 @@
+/// One conversation as fixed-height visual lines, so any length scrolls by index.
+namespace agentdesk.chat
+
+@derive(Copy, Eq, Show)
+pub enum Who { You, Agent, Blank }
+
+pub struct Line {
+    pub who: Who
+    pub text: str
+}
+
+pub struct Chat {
+    pub lines: Vec<Line> = []
+    /// Raw text of the paragraph still being streamed.
+    priv tail: str = ""
+    /// Index of the first line drawn from `tail`.
+    priv tail_at: u64 = 0
+    priv who: Who = .Blank
+}
+
+pub fn Chat.new() -> Chat { Chat {} }
+
+/// shortcut: wraps by character count, switch to measured text when the window becomes resizable.
+pub const WRAP: u64 = 92
+
+/// Splits `text` into pieces of at most `max` characters, breaking at a space when there is one.
+pub fn wrap(text: str, max: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let space: u64 = 0
+    let at: u64 = 0
+    let count: u64 = 0
+    let n = text.len()
+    while at < n {
+        let d = std.text.decode_char(text, at)
+        if count >= max {
+            let cut = if space > start { space } else { at }
+            out.push(text[start..cut].clone())
+            start = cut
+            count = 0
+            for c in text[start..at].chars() { let _ = c; count += 1 }
+        }
+        at += d.len
+        count += 1
+        if d.c == ' ' { space = at }
+    }
+    out.push(text[start..n].clone())
+    out
+}
+
+priv fn Chat.relayout(mut c: Chat) {
+    while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
+    for piece in wrap(c.tail, WRAP) { c.lines.push(Line { who: c.who, text: piece.clone() }) }
+}
+
+/// Starts a new message from `who`.
+pub fn Chat.begin(mut c: Chat, who: Who) {
+    if c.lines.len() > 0 { c.lines.push(Line { who: .Blank, text: "" }) }
+    c.who = who
+    c.tail = ""
+    c.tail_at = c.lines.len()
+}
+
+/// Appends streamed text to the message in progress. Only its last paragraph is wrapped again.
+pub fn Chat.append(mut c: Chat, text: str) {
+    let parts = text.split("\n")
+    for i in 0..parts.len() {
+        if i > 0 { c.tail = ""; c.tail_at = c.lines.len() }
+        c.tail.push(parts[i])
+        c.relayout()
+    }
+}
