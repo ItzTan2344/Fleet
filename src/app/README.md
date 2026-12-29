@@ -1,0 +1,29 @@
+# src/app: window, drawing, input
+
+Find the row, then print just that function with `blood show fleet.app.NAME`. `main.blood` and `draw.blood` are about
+10,000 tokens each, so do not read them whole. Window library: [docs/blood-ui.md](../../docs/blood-ui.md).
+
+**How it runs:** input or a timer makes a `Msg`, `update` changes `State`, and `draw` shows `State`. Nothing else draws.
+
+| To change | Look at |
+|---|---|
+| What a click or key does | `Msg`, then its arm in `update` (`main.blood`) |
+| What the app remembers while running | `State`, `OpenChat` |
+| Sending, stopping, and starting agents | `send`, `post`, `deliver`, `stop_reply`, `stop` |
+| What an agent's output does to a chat | `pump` reads it, `apply` handles each event, `finish` ends the reply |
+| How a tool is named in the chat | `describe`, `State.step` |
+| Timers, startup, command-line options | `main` |
+| Saving | `save_library`, `save_chat`, `save_replies` |
+| Sidebar, usage panel | `sidebar`, `usage_footer` (`draw.blood`) |
+| The conversation | `conversation`, `pieces_of` (fonts and colors), `text_line` (one line, selection, caret) |
+| Title, rename, delete | `header` |
+| Message box and its buttons | `composer`, `draft_box`, `draft_key`, `context_meter` |
+| Agent, model and effort pop-up | `picker`, `effort_bar` |
+| Where the big parts sit | `draw`, and `AROUND_CHAT` when the height around the chat changes |
+| Text editing in the message box | `draft.blood` |
+| File and folder pickers, pasted files, links, git copies | `jobs.blood`. Slow programs run as a `Job`, and `poll_jobs` collects them. |
+| Files dropped on the window | `drop.blood` |
+| Script commands for headless runs | `follow` in `headless.blood`, listed at the top of `scripts/drive.ps1` |
+
+**A new button or key takes:** a `Msg` case, its arm in `update`, the control in `draw.blood`, and lines in `tests/headless`.
+If it opens something outside the app, also refuse it in `feed` in `headless.blood`.
