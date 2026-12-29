@@ -1,0 +1,61 @@
+/// The tool server Fleet offers its agents, so they can start other chats. Agents run it themselves, as
+/// `fleet.exe --tools`, and speak the Model Context Protocol to it over pipes.
+///
+/// It only checks and confirms the request. Fleet acts on the same request when it reads it in the agent's own output,
+/// so the two programs never need to find each other.
+namespace fleet.tools
+
+pub const FLAG: str = "--tools"
+
+const LIST: str = r##"{"tools":[{"name":"start_chat","description":"Starts a new chat in Fleet, the app this conversation runs in, with another coding agent working on the same project. Use it only when the user asks for another chat, agent or thread. The new agent sees nothing of this conversation, so the message must say everything it needs. The user follows it in Fleet: its reply does not come back here.","inputSchema":{"type":"object","properties":{"message":{"type":"string","description":"The first message to the new agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Left out: the same agent as this one."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch, from the last commit, instead of the project folder."}},"required":["message"]}}]}"##
+
+/// How to start the server, as agents want it written.
+pub fn server(program: str) -> str { "{\"command\":${fleet.agent.quote(program)},\"args\":[\"${FLAG}\"]}" }
+
+priv fn said(text: str, failed: bool) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}],\"isError\":${failed}}" }
+
+priv fn call(params: std.json.Value) -> str {
+    let args = fleet.agent.at(params, "arguments")
+    let agent = fleet.agent.text_at(args, "agent")
+    if fleet.agent.text_at(params, "name") != "start_chat" { return said("Fleet has no such tool.", true) }
+    if fleet.agent.text_at(args, "message").trim().is_empty() { return said("The message is empty.", true) }
+    if !(fleet.agent.at(args, "agent") is .Null) && fleet.agent.KINDS.find_index({ k => k.name() == agent }) is .None { return said("The agent must be Claude, Codex or Antigravity.", true) }
+    said("Fleet is starting the chat. The user can follow it there.", false)
+}
+
+/// What to write back for one line. Empty when it needs no answer.
+pub fn answer(line: str) -> str {
+    let v = std.json.decode_value_bytes(line, 100) ?? return ""
+    let id = fleet.agent.at(v, "id")
+    if id is .Null { return "" }
+    let params = fleet.agent.at(v, "params")
+    let body = match fleet.agent.text_at(v, "method") {
+        "initialize" => "\"result\":{\"protocolVersion\":${std.json.encode(fleet.agent.at(params, "protocolVersion"))},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"fleet\",\"version\":\"0.1.0\"}}"
+        "tools/list" => "\"result\":${LIST}"
+        "tools/call" => "\"result\":${call(params)}"
+        "ping" => "\"result\":{}"
+        _ => "\"error\":{\"code\":-32601,\"message\":\"Not supported by Fleet\"}"
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(id)},${body}}\n"
+}
+
+/// Answers until the agent closes the pipe.
+pub fn serve() -> u8 needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let got = std.sys.Stdio.read_in(mut buf) ?? 0
+        if got == 0 { return 0 }
+        let all = std.mem.replace(mut buf, std.bytes.Bytes.new())
+        let bytes = all.view_of()
+        let from: u64 = 0
+        for n in 0..bytes.len() {
+            if bytes[n] == '\n' {
+                let reply = answer(std.text.from_utf8_slice(bytes[from..n]) ?? "")
+                if !reply.is_empty() && (try std.sys.Stdio.write_out(reply)).is_err() { return 1 }
+                from = n + 1
+            }
+        }
+        buf.push_bytes(bytes[from..bytes.len()])
+    }
+    0
+}

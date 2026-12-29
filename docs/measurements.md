@@ -55,3 +55,13 @@ hand, so do not compare the scrolling row with the ones above.
 All three in a Codex chat where every other message was a formatted reply. The wheel turned about 60 times a second,
 so do not compare the scrolling row with the ones above. The replying row covers 5 seconds. Antigravity was not
 measured.
+
+## After bigger tools, same day
+
+| | Memory | CPU |
+|---|---|---|
+| Fleet, idle, 1,000 messages loaded | 92 MB | under 0.1% |
+| Fleet, replying | 93 MB | 1.2% |
+| Tool server, one per ready agent | 1 MB | under 0.1% |
+
+The reply came from the stand-in agent, at about 30 words a second for 5 seconds. Scrolling was not measured again.

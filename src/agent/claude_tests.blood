@@ -37,3 +37,10 @@ test "reads a failed tool, and leaves out what a subagent does" {
         == [.ToolDone { id: "t3", failed: true, output: "no such file", added: 0, removed: 0 }]
     assert fleet.claude.parse(r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t4","name":"Read","input":{}}]},"parent_tool_use_id":"t1"}"##) == []
 }
+
+test "a request to start a chat is seen, also from a subagent" {
+    let line = r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t5","name":"mcp__fleet__start_chat","input":{"message":"hi there","agent":"Codex"}}]},"parent_tool_use_id":null}"##
+    let start: fleet.agent.Event = .Start { message: "hi there", agent: .Some(.Codex), own_copy: false }
+    assert fleet.claude.parse(line) == [.Tool { id: "t5", name: "Start chat", input: "hi there" }, start.clone()]
+    assert fleet.claude.parse(line.replace("null}", "\"t1\"}")) == [start]
+}

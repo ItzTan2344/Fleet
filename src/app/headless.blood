@@ -21,7 +21,7 @@ linear struct App {
     root: str
     s: State
     runs: Vec<Run>
-    picker: Vec<Picker>
+    jobs: Vec<Job>
 }
 
 /// The offscreen surface.
@@ -31,9 +31,9 @@ struct Stage {
 }
 
 fn App.close(move a: App) needs { std.sys.Process } {
-    let App { runs, picker, .. } = move a
+    let App { runs, jobs, .. } = move a
     runs.drain_with({ move run => run.child.abort() })
-    picker.drain_with({ move p => p.child.abort() })
+    jobs.drain_with({ move j => j.child.abort() })
 }
 
 /// A path on its own, or inside `folder` when it is relative.
@@ -108,7 +108,8 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
             .On { msg } => {
                 let cmds = ui.dispatch_prepare(mut g.w)
                 if msg is .AddProject { a.s.note = "A headless run cannot open the folder picker. Use: project FOLDER" }
-                else { update(mut a.s, mut a.runs, mut a.picker, 0, move msg, mut cmds) }
+                else if msg is .Attach { a.s.note = "A headless run cannot open the file picker. Use: attach FILE" }
+                else { update(mut a.s, mut a.runs, mut a.jobs, 0, move msg, mut cmds) }
                 ui.dispatch_enqueue(mut g.w, move cmds)
                 next = steps.after_on(mut g.w)
             }
@@ -182,13 +183,13 @@ fn numbers(text: str, count: u64) -> Vec<f32> fails { Stuck } {
     out
 }
 
-/// Lets time pass as the window's timers would. With `replies`, ends once no agent is replying.
+/// Lets time pass as the window's timers would. With `replies`, ends once no agent is replying and git is done.
 fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.Host, ui.WindowHost } fails { Stuck } {
     let start = std.sys.Clock.now()
     let saved = start
     let rested = start
     loop {
-        if replies && !a.s.any_busy() { return }
+        if replies && !a.s.any_busy() && a.s.jobs == 0 { return }
         let now = std.sys.Clock.now()
         if (now - start).to_f32() / 1000000000.0 >= seconds {
             if replies { fail stuck("Still replying after ${seconds.to_u64()} seconds") }
@@ -196,12 +197,12 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
         }
         std.sys.Clock.sleep(std.time.millis(33))
         let cmds = ui.Cmds.new<Msg>()
-        if a.s.any_busy() {
-            update(mut a.s, mut a.runs, mut a.picker, 0, .Tick, mut cmds)
-            if now - saved > 2000000000 { saved = now; update(mut a.s, mut a.runs, mut a.picker, 0, .Save, mut cmds) }
+        if a.s.any_busy() || a.s.jobs > 0 {
+            update(mut a.s, mut a.runs, mut a.jobs, 0, .Tick, mut cmds)
+            if now - saved > 2000000000 { saved = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Save, mut cmds) }
             paint(a.s, mut g)
         }
-        if now - rested > 30000000000 { rested = now; update(mut a.s, mut a.runs, mut a.picker, 0, .Rest, mut cmds) }
+        if now - rested > 30000000000 { rested = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Rest, mut cmds) }
     }
 }
 
@@ -210,9 +211,9 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
     let cut = line.find(" ") ?? line.len()
     let rest = line[cut..line.len()].trim().clone()
     match line[0..cut] {
-        "project" => {
+        "project" | "project-in-data" => {
             // Agents start in other folders, so they need the whole path.
-            let path = whole(a.root, rest)
+            let path = whole(if line.starts_with("project-in-data") { a.s.dir } else { a.root }, rest)
             add_folder(mut a.s, path)
             // Only something already drawn can take the focus.
             paint(a.s, mut g)
@@ -223,6 +224,18 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             feed(mut a, mut g, .Commit { text: rest })
             feed(mut a, mut g, .Key { key: .Enter })
         }
+        "repo" => {
+            let path = whole(a.s.dir, rest)
+            try {
+                std.sys.Fs.make_dir_all("${path}\\inner")?
+                std.sys.Fs.write_atomic("${path}\\inner\\a.txt", "one\n")?
+                let steps: Vec<Vec<str>> = [["init", "--quiet"], ["add", "."], ["-c", "user.name=Fleet", "-c", "user.email=fleet@localhost", "commit", "--quiet", "-m", "First"]]
+                for args in steps {
+                    let _ = std.sys.Process.run(git(path, args))?
+                }
+            } catch { _ => fail stuck("Could not make a git project in ${path}") }
+        }
+        "attach" => { attach(mut a.s, whole(a.root, rest)); paint(a.s, mut g) }
         "type" => feed(mut a, mut g, .Commit { text: rest })
         "key" => { let (key, mods) = key_of(rest)?; feed(mut a, mut g, .Key { key, mods }) }
         "click" => {
@@ -239,12 +252,17 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
         "sleep" => { let n = numbers(rest, 1)?; pass(mut a, mut g, n[0], false)? }
         "expect" => if !shows(g, rest) { fail stuck("Not on screen: ${rest}") }
         "expect-not" => if shows(g, rest) { fail stuck("Still on screen: ${rest}") }
+        "expect-file" | "expect-missing" => {
+            // A folder counts only when something is in it.
+            let there = !(std.sys.Fs.list(whole(a.s.dir, rest)) ?? []).is_empty()
+            if there != line.starts_with("expect-file") { fail stuck(if there { "Still there: ${rest}" } else { "Not there: ${rest}" }) }
+        }
         "expect-clipboard" => if (a.s.own_clipboard ?? "") != rest { fail stuck("The clipboard holds: ${a.s.own_clipboard ?? ""}") }
         "fill" => {
             let n = numbers(rest, 1)?
             let at = a.s.chat_at(a.s.lib.open) ?? fail stuck("No chat is open")
             for i in 0..n[0].to_u64() {
-                if i % 2 == 0 { a.s.chats[at].chat.ask("Question ${i}") }
+                if i % 2 == 0 { a.s.chats[at].chat.ask("Question ${i}", []) }
                 else { a.s.chats[at].chat.pause(); a.s.chats[at].chat.say("## Answer ${i}\nSome **bold** text and `code`, long enough to need more than one line when the window is narrow.\n- one\n- two") }
             }
             paint(a.s, mut g)
@@ -257,15 +275,16 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
 
 /// `headless ROOT DATA SCRIPT`: finds projects in the folder ROOT, keeps everything in DATA and follows the file SCRIPT.
 /// Ends with 1 when a line fails, after printing that line and what was on screen.
-pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost } {
+pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     let args = std.os.args()
+    if args.contains(fleet.tools.FLAG) { return fleet.tools.serve() }
     if args.len() != 3 { std.sys.Stdio.eprintln("usage: headless ROOT DATA SCRIPT"); return 2 }
     let script = try { std.sys.Fs.read_text(args[2])? } catch { _ => { std.sys.Stdio.eprintln("Could not read ${args[2]}"); return 2 } }
-    let s = State { dir: args[1].clone(), own_clipboard: .Some("") }
+    let s = State { dir: args[1].clone(), own_clipboard: .Some(""), exe: std.os.self_path() ?? "" }
     try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => { std.sys.Stdio.eprintln("Could not create ${s.dir}: ${e}"); return 2 } }
     load(mut s)
     let (w, h) = (s.settings.window_width, s.settings.window_height)
-    let a = App { root: args[0].clone(), s, runs: Vec.new_linear<Run>(), picker: Vec.new_linear<Picker>() }
+    let a = App { root: args[0].clone(), s, runs: Vec.new_linear<Run>(), jobs: Vec.new_linear<Job>() }
     defer a.close()
     let g = Stage { w: ui.Scene.open<Msg>(64, w, h), sh: ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: .Scale1x }) }
     defer g.sh.close()

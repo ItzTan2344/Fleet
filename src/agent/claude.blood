@@ -16,7 +16,7 @@ pub fn parse(line: str) -> Vec<fleet.agent.Event> {
     match fleet.agent.text_at(v, "type") {
         "system" => if fleet.agent.text_at(v, "subtype") == "init" { [.Started("")] } else { [] }
         "result" => [result(v)]
-        "assistant" => if from_subagent(v) { [] } else { tools(v) }
+        "assistant" => if from_subagent(v) { fleet.agent.starts(tools(v)) } else { tools(v) }
         "user" => if from_subagent(v) { [] } else { tool_results(v) }
         _ => []
     }
@@ -36,6 +36,10 @@ priv fn tools(v: std.json.Value) -> Vec<fleet.agent.Event> {
     for block in fleet.agent.items(fleet.agent.at(fleet.agent.at(v, "message"), "content")) {
         if fleet.agent.text_at(block, "type") == "tool_use" {
             let given = fleet.agent.at(block, "input")
+            if fleet.agent.text_at(block, "name") == "mcp__fleet__start_chat" {
+                for e in fleet.agent.start_chat(fleet.agent.text_at(block, "id"), given) { out.push(e.clone()) }
+                continue
+            }
             let input = ""
             // The one input worth showing, for the tools Claude has built in and most others.
             for key in ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "path", "prompt"] {
@@ -95,13 +99,17 @@ pub fn message(text: str) -> str {
 }
 
 /// Starts Claude with full access in `folder`, on a new session named `id` or resuming it.
-pub fn start(folder: str, id: str, resume: bool, model: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
+/// `tools` is the program that offers Fleet's own tools, if any.
+pub fn start(folder: str, id: str, resume: bool, model: str, tools: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("claude")
     cmd.cwd = folder.clone()
     for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
               "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--model", model.clone(),
               if resume { "--resume" } else { "--session-id" }, id.clone()] {
         std.sys.arg(mut cmd, a)
+    }
+    if !tools.is_empty() {
+        for a in ["--mcp-config", "{\"mcpServers\":{\"fleet\":${fleet.tools.server(tools)}}}"] { std.sys.arg(mut cmd, a) }
     }
     std.sys.spawn_stdin(cmd)?
 }

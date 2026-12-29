@@ -1,0 +1,22 @@
+namespace fleet.tools_tests
+
+test "the tool server introduces itself, lists its tool and skips notifications" {
+    assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"##).contains("\"id\":0,\"result\":{\"protocolVersion\":\"2025-06-18\"")
+    assert fleet.tools.answer(r##"{"jsonrpc":"2.0","method":"notifications/initialized"}"##) == ""
+    let list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"##)
+    assert (std.json.decode_value_bytes(list, 100) ?? .Null) != .Null && list.contains("start_chat") && list.lines().len() == 1
+    assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"##).contains("-32601")
+}
+
+test "the tool server refuses requests Fleet would not act on" {
+    let call = r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_chat","arguments":{"message":"hi","agent":"Codex"}}}"##
+    assert fleet.tools.answer(call).contains("\"isError\":false")
+    for bad in [call.replace("\"hi\"", "\" \""), call.replace("Codex", "Someone"), call.replace("start_chat", "stop_chat")] { assert fleet.tools.answer(bad).contains("\"isError\":true") }
+}
+
+test "Codex and Antigravity ask for a chat in their own words" {
+    let codex = std.json.decode_value_bytes(r##"{"item":{"type":"mcpToolCall","id":"x","server":"fleet","tool":"start_chat","arguments":{"agent":"Claude","message":"hi","own_copy":true}}}"##, 100)?
+    assert fleet.codex.parse("item/started", codex)[1] == .Start { message: "hi", agent: .Some(.Claude), own_copy: true }
+    let agy = std.json.decode_value_bytes(r##"{"sessionUpdate":"tool_call","toolCallId":"c","name":"call_mcp_tool","kind":"execute","title":"MCP Tool start_chat","rawInput":{"Arguments":{"message":"hi"},"ServerName":"fleet","ToolName":"start_chat"}}"##, 100)?
+    assert fleet.antigravity.parse(agy)[1] == .Start { message: "hi", agent: .None, own_copy: false }
+}

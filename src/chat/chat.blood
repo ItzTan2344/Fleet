@@ -12,6 +12,8 @@ pub struct Message {
     pub who: Who
     /// What was said, or for a tool, what it is doing in one line.
     pub text: str
+    /// Paths of what the user attached.
+    pub files: Vec<str> = []
     // The rest is for tools only.
     pub id: str = ""
     pub progress: Progress = .Done
@@ -87,7 +89,11 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
     c.tail = ""
     c.tail_at = c.lines.len()
     c.fenced = false
-    if !(m.who is .Tool) { c.flow(i, m.text); return }
+    if !(m.who is .Tool) {
+        if !m.text.is_empty() { c.flow(i, m.text) }
+        for f in m.files { c.put(i, .You, "Attached: ${fleet.store.name_of(f)}", [], c.wrap, 0, 0) }
+        return
+    }
     c.lines.push(Line { look: .Tool, text: m.text.clone(), at: i })
     if !m.open { return }
     let diff = m.added + m.removed > 0
@@ -243,7 +249,7 @@ priv fn Chat.add(mut c: Chat, move m: Message) {
 }
 
 /// Adds a message from the user.
-pub fn Chat.ask(mut c: Chat, text: str) { c.add(Message { who: .You, text: text.clone() }) }
+pub fn Chat.ask(mut c: Chat, text: str, files: Vec<str>) { c.add(Message { who: .You, text: text.clone(), files: files.clone() }) }
 
 /// Appends streamed reply text, starting a new reply unless one is in progress.
 pub fn Chat.say(mut c: Chat, text: str) {

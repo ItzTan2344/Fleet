@@ -95,6 +95,6 @@ test "copied text has its own line breaks, not the ones made to fit" {
     assert c.excerpt(0, 1, 2, 2) == "aa bbb ccc\ndd"
     assert c.excerpt(0, 0, 9, 99) == "aaa bbb ccc\nddd"
     let you = fleet.chat.Chat.new([], 40)
-    you.ask("# as **typed**")
+    you.ask("# as **typed**", [])
     assert you.lines[0].text == "# as **typed**" && you.lines[0].look is .You
 }

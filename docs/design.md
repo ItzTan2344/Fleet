@@ -59,6 +59,22 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Antigravity's edits are compared by Fleet,** since it sends the whole file before and after. Two far apart changes
   in one step also show the lines between them.
 
+## Bigger tools
+
+- **Files go to agents by path.** All three open files and pictures themselves, so Fleet adds the paths to the message
+  and never loads the files. A picture pasted from the clipboard is first saved under `files\`, and goes when its chat
+  is deleted. Dropping files on the window has to wait for Blood.
+- **An own copy is a git worktree** on a new branch, `fleet/` and the end of the chat's ID, kept in Fleet's data folder.
+  It starts from the last commit, so changes not committed yet, and ignored files such as `.env`, are not in it.
+  Fleet does not merge: the header names the branch, and the user or an agent brings it back.
+- **Deleting a chat never deletes work.** Git itself refuses to remove a copy with uncommitted changes or a branch with
+  commits that are not merged, and Fleet then says what stays. Ignored files in the copy do go.
+- **Agents start chats through one tool,** `start_chat`, over the Model Context Protocol, which all three speak. The
+  agent runs `fleet.exe --tools` for it, about 1 MB. That program only confirms the request. Fleet acts on the
+  same request when it reads it in the agent's output, so nothing has to connect back to Fleet.
+- **A chat started by an agent cannot start more,** so one misunderstanding cannot multiply into many paid chats. Its
+  reply is for the user and does not go back to the agent that asked.
+
 ## Running without a window
 
 - **The same app, drawn offscreen.** Agents do most of the work on Fleet, and they cannot look at a window. The headless

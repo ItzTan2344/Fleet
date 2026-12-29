@@ -2,5 +2,5 @@
 namespace fleet.headless
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } { fleet.app.headless() }
+    provide { std.sys.Host, ui.WindowHost, std.os.Libc } { fleet.app.headless() }
 }

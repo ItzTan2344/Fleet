@@ -1,0 +1,23 @@
+# Attached files, with words and without.
+project src
+attach MAP.md
+attach docs\design.md
+expect MAP.md  ×
+expect design.md  ×
+shot files.png
+click design.md  ×
+expect-not design.md
+say look at this
+wait 10
+expect Attached: MAP.md
+expect-not MAP.md  ×
+# The stand-in repeats what it was sent, on lines of its own.
+expect Attached files:
+expect \MAP.md
+
+# Without words, the file names the chat.
+click +
+attach README.md
+key Enter
+wait 10
+expect Attached: README.md
