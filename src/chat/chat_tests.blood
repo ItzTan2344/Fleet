@@ -111,3 +111,33 @@ test "copied text has its own line breaks, not the ones made to fit" {
     you.ask("# as **typed**", [])
     assert you.lines[0].text == "# as **typed**" && you.lines[0].look is .You
 }
+
+test "a link shows its label and keeps where it leads" {
+    let (text, spans) = fleet.chat.inline("see [`b`.txt](file:///C:/a%20(x86)/b.txt#L3), [c](<C:/my files/c.txt>) and **[d](https://d.e)**")
+    assert text == "see b.txt, c and d"
+    let links: Vec<str> = []
+    for s in spans { if s.ink is .Link { links.push(s.link.clone()) } }
+    assert links == ["file:///C:/a%20(x86)/b.txt#L3", "C:/my files/c.txt", "https://d.e"]
+    for typed in ["a[1](", "[x] (y)", "[](a)", "[a]()", "- [ ] todo", "[a](b"] { assert fleet.chat.inline(typed).0 == typed }
+}
+
+test "a helper's steps stay below the tool that runs it" {
+    let c = fleet.chat.Chat.new([], 92)
+    c.tool("a", "Agent a", "")
+    c.tool("b", "Agent b", "")
+    c.say("Waiting")
+    c.helper_tool("a", "a1", "Run 1", "")
+    c.helper_tool("b", "b1", "Run 2", "")
+    c.helper_tool("a", "a2", "Run 3", "")
+    c.say(" for them")
+    let shown: Vec<str> = []
+    for m in c.messages { shown.push(m.text.clone()) }
+    assert shown == ["Agent a", "Run 1", "Run 3", "Agent b", "Run 2", "Waiting for them"]
+    assert c.is_running()
+    c.settle()
+    assert !c.is_running()
+    c.tool("d", "Run 4", "")
+    c.say("\n\n")
+    c.say("\nDone")
+    assert c.messages[c.messages.len() - 1].text == "Done"
+}

@@ -50,12 +50,12 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 
 ## Small fixes, any time
 
-- [ ] Chinese and Japanese text runs past the edge
-- [ ] Steps taken by a helper agent are not shown
-- [ ] Antigravity work left running after a reply shows up late, and not as working
-- [ ] Links in replies show as raw text, which Antigravity writes for every file
-- [ ] Own app icon
-- [ ] Drop files on the window, which Blood does not pass on yet
+- [x] Chinese and Japanese text stays inside the edge
+- [x] Steps taken by a helper agent, except Antigravity's, which does not report them
+- [x] Work left running after a reply shows as working, and what follows arrives at once
+- [x] Links in replies
+- [x] Own app icon
+- [x] Drop files on the window
 - [ ] Modern folder and file pickers, waiting for [a fix in Blood](https://github.com/anomalyco/blood/issues/214)
 
 ## Not planned

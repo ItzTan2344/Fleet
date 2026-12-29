@@ -7,7 +7,7 @@ changes, and can stop it.
 
 Pick the agent before the first message; after that the chat stays with it. Enter sends, Shift+Enter starts a new line. Drag over a chat and press Ctrl+C to copy.
 
-Attach files with the button or Ctrl+V, pictures from the clipboard too. "Own copy", offered before the first message,
+Attach files with the button, Ctrl+V or by dropping them on the window, pictures from the clipboard too. "Own copy", offered before the first message,
 gives a chat its own git worktree and branch, so chats can change the same project at once. Ask an agent to start
 another chat and it appears in the sidebar.
 

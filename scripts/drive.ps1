@@ -11,6 +11,7 @@ One command per line, # starts a comment:
   project-in-data NAME    like project, for a folder in the data folder
   say TEXT                write a message and send it
   attach FILE             add a file to the message, as the Attach button would
+  drop FILE               drop a file on the window
   type TEXT | key KEY     into whatever has the focus. Keys: Enter, Shift+Enter, Ctrl+c, Escape, Up, ...
   click TEXT              the thing on screen with this text
   click-at X Y | drag X Y X2 Y2 | wheel X Y DISTANCE     a negative distance scrolls up

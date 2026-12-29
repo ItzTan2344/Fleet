@@ -11,6 +11,8 @@ enum Msg {
     OwnCopy
     /// Choose files to send along.
     Attach
+    /// Files were dropped on the window.
+    Dropped(Vec<str>)
     /// Leave this attached file out again.
     Detach(u64)
     /// Text typed into the message.
@@ -41,6 +43,8 @@ enum Msg {
     PickTo { to: Spot, push: f32, most: f32 }
     PickEnd
     Copy { from_line: u64, from: u64, to_line: u64, to: u64 }
+    /// Open what a link in a reply leads to.
+    OpenLink(str)
     /// Keep what has arrived of replies still running.
     Save
     AskRename
@@ -84,6 +88,9 @@ struct OpenChat {
     unsaved: bool = false
 }
 
+/// Whether the agent is replying, or left something running after its reply.
+fn OpenChat.is_working(c: OpenChat) -> bool { c.busy || c.chat.is_running() }
+
 struct State {
     dir: str = ""
     settings: fleet.store.Settings = fleet.store.Settings {}
@@ -100,6 +107,8 @@ struct State {
     width: f32 = 0.0
     /// How many pickers and git commands are still running.
     jobs: u64 = 0
+    /// How many agents are running, replying or not.
+    agents: u64 = 0
     /// Fleet's own program, which agents run for its tools. Empty offers them none.
     exe: str = ""
     /// Stands in for the system clipboard in a headless run, which must not touch what the user copied.
@@ -130,6 +139,15 @@ fn State.any_busy(s: State) -> bool {
     false
 }
 
+fn State.is_working(s: State, id: str) -> bool {
+    if s.chat_at(id) is .Some(i) { s.chats[i].is_working() } else { false }
+}
+
+fn State.any_unsaved(s: State) -> bool { s.chats.find_index({ c => c.unsaved }) is .Some(_) }
+
+/// Forgets the chats that nobody needs in memory, except `id`.
+fn State.tidy(mut s: State, id: str) { s.chats.retain({ c => c.is_working() || c.unsaved || c.id == id }) }
+
 fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(s.up - dy, 0.0, most) }
 
 fn State.wrap(s: State) -> u64 { wrap_for(s.settings.theme, s.width) }
@@ -147,15 +165,20 @@ fn save_replies(mut s: State) needs { std.sys.Fs } {
     for i in 0..s.chats.len() { if s.chats[i].unsaved { save_chat(mut s, i) } }
 }
 
+/// Reads a chat into memory unless it is there already. Returns whether it is there now.
+fn bring(mut s: State, id: str) -> bool needs { std.sys.Fs } {
+    if s.chat_at(id) is .Some(_) { return true }
+    let said = try { fleet.store.load_chat(s.dir, id)? } catch { e => { s.note = "Could not open this chat: ${e}"; return false } }
+    s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new(said, s.wrap()) })
+    // A tool still marked as running was cut off by a crash.
+    s.chats[s.chats.len() - 1].chat.settle()
+    true
+}
+
 fn open(mut s: State, id: str) needs { std.sys.Fs } {
     s.note = ""
-    if s.chat_at(id) is .None {
-        let said = try { fleet.store.load_chat(s.dir, id)? } catch { e => { s.note = "Could not open this chat: ${e}"; return } }
-        s.chats.push(OpenChat { id: id.clone(), chat: fleet.chat.Chat.new(said, s.wrap()) })
-        // A tool still marked as running was cut off by a crash.
-        s.chats[s.chats.len() - 1].chat.settle()
-    }
-    s.chats.retain({ c => c.busy || c.id == id })
+    if !bring(mut s, id) { return }
+    s.tidy(id)
     s.up = 0.0
     s.picked = .None
     s.header = .Title
@@ -206,7 +229,7 @@ fn delete_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std
         s.note = "Could not delete this chat: ${e}"
         return
     } }
-    if run_at(runs, id) is .Some(r) { stop(mut runs, r) }
+    if run_at(runs, id) is .Some(r) { stop(mut s, mut runs, r) }
     s.chats.retain({ x => x.id != id })
     let _ = s.drafts.remove(id)
     s.draft = Draft.new("")
@@ -229,7 +252,7 @@ fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Proc
     s.lib.projects[p].hidden = true
     s.note = ""
     for c in project.chats {
-        if run_at(runs, c.id) is .Some(r) { stop(mut runs, r) }
+        if run_at(runs, c.id) is .Some(r) { stop(mut s, mut runs, r) }
         let _ = s.drafts.remove(c.id)
         if s.lib.open == c.id {
             s.lib.open = ""
@@ -239,7 +262,7 @@ fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Proc
         }
     }
     let open = s.lib.open.clone()
-    s.chats.retain({ x => x.busy || x.id == open })
+    s.tidy(open)
     save_library(mut s)
 }
 
@@ -315,8 +338,10 @@ fn folder_of(project: fleet.store.Project, info: fleet.store.ChatInfo) -> str {
 
 fn run_at(runs: Vec<Run>, id: str) -> Option<u64> { runs.find_index({ r => r.id == id }) }
 
-fn stop(mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
+/// Ends an agent, and with it whatever it left running.
+fn stop(mut s: State, mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
     let run = runs.remove(at) ?? return
+    if s.chat_at(run.id) is .Some(i) { s.chats[i].chat.settle() }
     run.child.abort()
 }
 
@@ -331,7 +356,7 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let info = s.lib.projects[p].chats[c].clone()
     // The model is fixed when an agent starts, so another model needs a fresh start.
-    if run_at(runs, id) is .Some(r) && runs[r].link.model != info.model { stop(mut runs, r) }
+    if run_at(runs, id) is .Some(r) && runs[r].link.model != info.model { stop(mut s, mut runs, r) }
     let fresh = false
     if run_at(runs, id) is .None {
         let session = if info.agent is .Claude { info.id } else { info.session }
@@ -345,7 +370,7 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
     let r = run_at(runs, id) ?? return "The agent is gone"
     let out = if fresh { runs[r].link.hello() } else { "" }
     out.push(runs[r].link.send(with_files(text, files)))
-    try { runs[r].child.write_all(out)? } catch { e => { stop(mut runs, r); return "Could not reach ${info.agent.name()}: ${e}" } }
+    try { runs[r].child.write_all(out)? } catch { e => { stop(mut s, mut runs, r); return "Could not reach ${info.agent.name()}: ${e}" } }
     runs[r].rests = 0
     ""
 }
@@ -419,11 +444,12 @@ fn stop_reply(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys
     // Its copy of the project is still being made. The message will then not go out.
     let r = run_at(runs, s.lib.open) ?? { s.chats[at].stopping = true; return }
     let id = s.lib.open.clone()
+    let confirms = runs[r].link.confirms()
     let out = runs[r].link.interrupt()
     let sent = !s.chats[at].stopping && !out.is_empty() && (try runs[r].child.write_all(out)).is_ok()
     s.chats[at].stopping = true
-    if !sent {
-        stop(mut runs, r)
+    if !sent { stop(mut s, mut runs, r) }
+    if !sent || !confirms {
         let _ = apply(mut s, id, .Failed(""))
         finish(mut s, id)
     }
@@ -458,6 +484,12 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
     s.up = std.num.clamp<f32>(s.up + (after - before) * row, 0.0, std.num.max<f32>(after * row - view_h, 0.0))
 }
 
+/// `describe` for a step in chat `id`.
+fn State.step(s: State, id: str, name: str, input: str) -> str {
+    let folder = if s.lib.find(id) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
+    describe(name, input, folder)
+}
+
 /// Applies one event to its chat. Returns whether the turn is over.
 fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sys.Fs } {
     let at = s.chat_at(id) ?? return true
@@ -477,10 +509,16 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
         }
         .Text(text) => { s.chats[at].chat.say(text); false }
         .Tool { id: tool, name, input } => {
-            let folder = if s.lib.find(id) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
-            s.chats[at].chat.tool(tool, describe(name, input, folder), input)
+            let text = s.step(id, name, input)
+            s.chats[at].chat.tool(tool, text, input)
             false
         }
+        .HelperTool { by, id: tool, name, input } => {
+            let text = s.step(id, name, input)
+            s.chats[at].chat.helper_tool(by, tool, text, input)
+            false
+        }
+        .Resumed => { s.chats[at].busy = true; false }
         .ToolDone { id: tool, failed, output, added, removed } => {
             s.chats[at].chat.tool_done(tool, failed, output, added, removed)
             false
@@ -488,6 +526,8 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
         // `pump` has already acted on it.
         .Start { .. } => false
         .Failed(why) => {
+            // After a normal end, a tool that never reported back is work the agent left running.
+            s.chats[at].chat.settle()
             s.chats[at].chat.pause()
             s.chats[at].chat.say(if s.chats[at].stopping { "[Stopped]" } else { "[${why}]" })
             true
@@ -500,7 +540,6 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     let at = s.chat_at(id) ?? return
     s.chats[at].busy = false
     s.chats[at].stopping = false
-    s.chats[at].chat.settle()
     save_chat(mut s, at)
 }
 
@@ -528,6 +567,8 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
                     // Without a session there is nothing to continue, so the next message starts over.
                     if event is .Failed(_) && !runs[i].link.ready { ended = true }
                     if event is .Start { message, agent, own_copy } { start_chat(mut s, mut runs, mut jobs, id, message, agent, own_copy) }
+                    // The chat may have left memory since its last reply.
+                    if event is .Resumed | .HelperTool { .. } { let _ = bring(mut s, id) }
                     if apply(mut s, id, event) { finish(mut s, id) }
                 }
                 if !heard.reply.is_empty() && (try runs[i].child.write_all(heard.reply)).is_err() { ended = true }
@@ -540,7 +581,7 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
                 let _ = apply(mut s, id, .Failed("${runs[i].link.kind.name()} stopped before finishing"))
                 finish(mut s, id)
             }
-            stop(mut runs, i)
+            stop(mut s, mut runs, i)
         } else { i += 1 }
     }
 }
@@ -549,8 +590,8 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
 fn rest(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process } {
     let i: u64 = 0
     while i < runs.len_linear() {
-        runs[i].rests = if s.is_busy(runs[i].id) { 0 } else { runs[i].rests + 1 }
-        if runs[i].rests >= std.num.max<u64>(s.settings.keep_ready_minutes * 2, 1) { stop(mut runs, i) } else { i += 1 }
+        runs[i].rests = if s.is_working(runs[i].id) { 0 } else { runs[i].rests + 1 }
+        if runs[i].rests >= std.num.max<u64>(s.settings.keep_ready_minutes * 2, 1) { stop(mut s, mut runs, i) } else { i += 1 }
     }
 }
 
@@ -574,6 +615,10 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Model(name) => choose_model(mut s, name)
         .OwnCopy => { choose_copy(mut s); cmds.focus(draft_id()) }
         .Attach => { pick_files(mut s, mut jobs); cmds.focus(draft_id()) }
+        .Dropped(paths) => {
+            if s.chat_at(s.lib.open) is .None { s.note = "Open a chat first, then drop the files on it." }
+            else { for path in paths { attach(mut s, path) }; cmds.focus(draft_id()) }
+        }
         .Detach(i) => { if i < s.draft.files.len() { let _ = s.draft.files.remove(i) ?? "" }; cmds.focus(draft_id()) }
         .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap) }
         .Key { key, mods } => edit_draft(mut s, mut jobs, host, key, mods)
@@ -608,6 +653,11 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             let text = s.chats[at].chat.excerpt(from_line, from, to_line, to)
             to_clipboard(mut s, host, text)
         }
+        .OpenLink(target) => {
+            // Selecting text that ends on a link does not open it.
+            let dragged = if s.picked is .Some(p) { p.from.line != p.to.line || p.from.x - p.to.x > 3.0 || p.to.x - p.from.x > 3.0 } else { false }
+            if !dragged { open_link(mut s, mut jobs, target) }
+        }
         .Save => save_replies(mut s)
         .AskRename => if s.lib.find(s.lib.open) is .Some((p, c)) {
             s.header = .Renaming(s.lib.projects[p].chats[c].title.clone())
@@ -620,6 +670,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Cancel => { s.header = .Title; s.picked = .None; cmds.focus(draft_id()) }
         .RemoveProject(p) => remove_project(mut s, mut runs, p)
     }
+    s.agents = runs.len_linear()
 }
 
 /// The window title: the open chat's name before "Fleet", or just "Fleet".
@@ -658,18 +709,30 @@ pub fn main() -> u8 {
         defer r.close()
         // The native window, for the clipboard.
         let host: u64 = 0
+        let dropping = false
         while r.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, window_title(s), s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w) })
             // No fast timer unless an agent is replying or a picker or git is running, so an idle window does no work.
             if s.any_busy() || s.jobs > 0 { sh.every("agents", std.time.millis(33), .Tick) }
-            if s.any_busy() { sh.every("save", std.time.millis(2000), .Save) }
+            // An agent can go on by itself later, so one that is kept ready is asked once a second.
+            else if s.agents > 0 { sh.every("late", std.time.millis(1000), .Tick) }
+            if s.any_busy() || s.any_unsaved() { sh.every("save", std.time.millis(2000), .Save) }
             sh.every("rest", std.time.millis(30000), .Rest)
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
             update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
-        }) { host = r.window_handle(ui.app.MAIN) }
+        }) {
+            host = r.window_handle(ui.app.MAIN)
+            provide { DropSys } {
+                if !dropping { dropping = accept_drops(host) }
+                let paths = dropped(host)
+                if !paths.is_empty() {
+                    let _ = r.send(mut s, ui.app.MAIN, .Dropped(paths), { mut s, move msg, mut cmds => update(mut s, mut runs, mut jobs, host, move msg, mut cmds) })
+                }
+            }
+        }
         // Closing mid-reply keeps what has arrived so far.
-        for i in 0..s.chats.len() { if s.chats[i].busy { s.chats[i].chat.settle(); save_chat(mut s, i) } }
+        for i in 0..s.chats.len() { if s.chats[i].is_working() || s.chats[i].unsaved { s.chats[i].chat.settle(); save_chat(mut s, i) } }
         0
     }
 }

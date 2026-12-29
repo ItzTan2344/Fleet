@@ -65,3 +65,13 @@ measured.
 | Tool server, one per ready agent | 1 MB | under 0.1% |
 
 The reply came from the stand-in agent, at about 30 words a second for 5 seconds. Scrolling was not measured again.
+
+## After helper steps, late work, links and dropped files, 2026-12-29
+
+| | Memory | CPU |
+|---|---|---|
+| Fleet, idle, 1,000 messages loaded | 93 MB | under 0.1% |
+| Same, with an agent kept ready | 93 MB | 0.1% |
+
+Over 12 seconds each, with the stand-in agent. The second row has the new timer that asks once a second for late work.
+Scrolling and replying were not measured again.

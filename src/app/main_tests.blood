@@ -253,6 +253,34 @@ test "attached files reach the agent by path, once each" {
     assert with_files("look", []) == "look"
 }
 
+test "work left running keeps its chat in memory, and shows until the agent stops" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].busy = true
+        assert !apply(mut s, "a", .Tool { id: "t1", name: "Bash", input: "npm start" })
+        assert apply(mut s, "a", .Done)
+        finish(mut s, "a")
+        open(mut s, "b")
+        assert s.is_working("a") && !s.is_busy("a") && !s.is_working("b")
+        assert !apply(mut s, "a", .Resumed) && s.is_busy("a")
+        assert !apply(mut s, "a", .ToolDone { id: "t1", failed: false, output: "", added: 0, removed: 0 })
+        assert apply(mut s, "a", .Done)
+        finish(mut s, "a")
+        assert !s.is_working("a")
+    }
+}
+
+fn of(target: str) -> str { link_place(target, "C:\\code") ?? "no" }
+
+test "a link leads to a page or a file on this computer, and to nothing else" {
+    assert of("https://example.com/a%20b") == "https://example.com/a%20b"
+    assert of("file:///C:/my%20files/a+b.txt#L12") == "C:\\my files\\a+b.txt"
+    assert of("C:/my files/a.txt:12:3") == "C:\\my files\\a.txt"
+    assert of("src/a.blood") == "C:\\code\\src\\a.blood" && of("./a.txt") == "C:\\code\\a.txt"
+    for bad in ["file://server/share/a", "\\\\server\\a", "//server/a", "/a", "conversation://1", "javascript:alert(1)", "ms-settings:x", "https://a b", "http://a\"b", "a%22b", "a\nb", "C:a.txt", "a.txt:stream", ""] { assert of(bad) == "no" }
+}
+
 test "switching chats keeps each chat's unsent draft and updates the window title" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d/chats")?

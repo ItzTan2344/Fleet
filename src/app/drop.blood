@@ -1,0 +1,61 @@
+/// Files dropped on the window. Blood's window library does not pass them on, so Fleet asks Windows for them.
+namespace fleet.app
+
+/// The message Windows sends a window when files are dropped on it.
+const DROP_FILES: u32 = 0x233
+/// Wakes the window library's loop, which then looks for the dropped files.
+const WAKE: u32 = 0x8001
+
+pub extern service DropSys {
+    fn window_of(host: u64) -> u64 = "ui_win_hwnd_for_host";
+    fn accept(window: u64, yes: i32) = "DragAcceptFiles";
+    fn count(drop: u64, at: u32, out: u64, size: u32) -> u32 = "DragQueryFileW";
+    fn name(drop: u64, at: u32, @ptr mut out: [u16], size: u32) -> u32 = "DragQueryFileW";
+    fn finish(drop: u64) = "DragFinish";
+    fn hook(window: u64, by: std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>, id: u64, data: u64) -> i32 = "SetWindowSubclass";
+    fn pass_on(window: u64, message: u32, w: u64, l: u64) -> u64 = "DefSubclassProc";
+    fn keep(window: u64, @ptr name: [u16], drop: u64) -> i32 = "SetPropW";
+    fn take(window: u64, @ptr name: [u16]) -> u64 = "RemovePropW";
+    fn post(window: u64, message: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+    @c_symbol("fleet_window_message")
+    fn receiver() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>;
+}
+
+priv fn place() -> Vec<u16> { std.sys.utf8_to_utf16_nul("FleetDrop") }
+
+/// Sees each message to the window before the window library does. It only keeps a drop on the window for `dropped`.
+@c_fn("fleet_window_message")
+pub fn fleet_window_message(window: u64, message: u32, w: u64, l: u64, _id: u64, _data: u64) -> u64 {
+    provide { DropSys } {
+        if message != DROP_FILES { return DropSys.pass_on(window, message, w, l) }
+        let old = DropSys.take(window, place())
+        if old != 0 { DropSys.finish(old) }
+        let _ = DropSys.keep(window, place(), w)
+        let _ = DropSys.post(window, WAKE, 0, 0)
+    }
+    0
+}
+
+/// Lets files be dropped on the window. Returns false while the window is not there yet.
+fn accept_drops(host: u64) -> bool needs { DropSys } {
+    let window = DropSys.window_of(host)
+    if window == 0 { return false }
+    if DropSys.hook(window, DropSys.receiver(), 1, 0) != 0 { DropSys.accept(window, 1) }
+    true
+}
+
+/// The files dropped since the last call.
+fn dropped(host: u64) -> Vec<str> needs { DropSys } {
+    let paths: Vec<str> = []
+    let drop = DropSys.take(DropSys.window_of(host), place())
+    if drop == 0 { return paths }
+    for i in 0..DropSys.count(drop, 0xFFFFFFFF, 0, 0) {
+        // Windows leaves out the final zero in what it returns, but needs room for it.
+        let room = DropSys.count(drop, i, 0, 0) + 1
+        let name = Vec.filled(room.to_u64(), 0u16)
+        let n = DropSys.name(drop, i, mut name, room)
+        paths.push(std.utf16.utf16_to_utf8_lossy(name[0..n.to_u64()]))
+    }
+    DropSys.finish(drop)
+    paths
+}

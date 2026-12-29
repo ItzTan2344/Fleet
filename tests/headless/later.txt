@@ -1,0 +1,18 @@
+# An agent that goes on by itself after its reply, also in a chat that is not open.
+project src
+click Antigravity
+say please finish later
+wait 10
+expect left something running
+expect-not The work is done.
+shot later.png
+project docs
+say later
+wait 10
+expect-not The work is done.
+sleep 4
+expect The work is done.
+click please finish later
+sleep 0.3
+expect The work is done.
+expect-not left something running

@@ -43,6 +43,8 @@ struct Piece {
     text: str
     font: ui.Font
     style: ui.StyleId
+    /// Where a click on it leads.
+    link: str = ""
 }
 
 /// How far across a line its byte `to` sits.
@@ -93,7 +95,10 @@ fn text_line(mut v: ui.View<Msg>, pieces: Vec<Piece>, row: f32, mark: Option<(f3
             }
         }
         v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            for i in 0..pieces.len() { v.row_ix(i, ui.Box { w: .Hug, align: .Center }) { mut v => v.text("t", pieces[i].text, pieces[i].style) } }
+            for i in 0..pieces.len() { v.row_ix(i, ui.Box { w: .Hug, align: .Center }) { mut v =>
+                if !pieces[i].link.is_empty() { v.on_click(.OpenLink(pieces[i].link.clone())) }
+                v.text("t", pieces[i].text, pieces[i].style)
+            } }
         }
         if caret is .Some(x) {
             let ink = v.style(ui.Style { bg: .Some(color(t.text)) })
@@ -139,7 +144,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
                 for c in 0..project.chats.len() {
                     let chat = project.chats[c]
                     let name = if chat.title.is_empty() { "New chat" } else { chat.title }
-                    let mark = if s.is_busy(chat.id) { "• " } else { "" }
+                    let mark = if s.is_working(chat.id) { "• " } else { "" }
                     item(mut v, chat.id, "${mark}${fleet.store.short(name, fits)}", t, chat.id == s.lib.open, .Fill, t.padding * 2.0, .Open(chat.id.clone()))
                 }
             }
@@ -168,9 +173,11 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
             .Plain => regular
             .Bold => ui.Font.sized(t.font_size, ui.FACE_SEMIBOLD)
             .Code => small
+            .Link => regular
         }
         let bg: Option<ui.Color> = if s.ink is .Code { .Some(color(t.selected)) } else { .None }
-        out.push(Piece { text: line.text[from..s.to].clone(), font: face, style: v.style(ui.Style { color: .Some(ink), font: face, bg }) })
+        let own = if s.ink is .Link { color(t.link) } else { ink }
+        out.push(Piece { text: line.text[from..s.to].clone(), font: face, style: v.style(ui.Style { color: .Some(own), font: face, bg }), link: s.link.clone() })
         from = s.to
     }
     out
@@ -226,6 +233,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
                     .Tool => {
                         let m = chat.messages[line.at]
                         v.on_click(.Toggle { at: line.at, view_h: h })
+                        if line.indent > 0 { v.spacer("indent", .Fixed(indent_of(line, t)), .Fill) }
                         let sign = if m.progress is .Running { "•" } else if m.detail.is_empty() { " " } else if m.open { "▾" } else { "▸" }
                         v.text("sign", sign, muted)
                         v.text("t", fleet.store.short(line.text, fits), if m.progress is .Failed { failed } else { muted })
@@ -434,9 +442,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         item(mut v, "copy", if info.own_copy { "✓ Own copy" } else { "Own copy" }, t, info.own_copy, .Hug, t.padding, .OwnCopy)
                     }
                 }
-                v.row("status", ui.Box { w: .Fixed(w), h: .Fixed(t.sidebar_row_height), align: .Center }) { mut v =>
-                    v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].busy { s.note } else { "${info.agent.name()} is working..." }, muted)
-                    v.space()
+                v.row("status", ui.Box { w: .Fixed(w), h: .Hug, min_h: t.sidebar_row_height, align: .Center }) { mut v =>
+                    // A long note wraps next to the button instead of being cut off.
+                    v.col("note", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].is_working() { s.note }
+                        else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, muted)
+                    }
                     if s.up > t.line_height * 2.0 { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
                 }
                 composer(s, info, w, mut v)

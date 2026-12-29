@@ -25,15 +25,27 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **One line per tool, details on click.** Edits show the changed lines that Claude itself reports, so Fleet never
   has to compare files. Files changed by a shell command show only as that command.
 - **Full access, always visible.** Claude runs with `--dangerously-skip-permissions`, and every tool it uses is
-  listed. What a subagent does is not listed, only that it ran.
+  listed.
+- **A helper agent's steps sit below the tool that runs it,** even when they arrive after more text, so they never cut
+  a reply in two. What the helper writes is left out, because the agent sums it up. Antigravity sends nothing about
+  what its helpers do, so there only the helper itself is listed.
+- **An agent can go on after its reply.** Antigravity can leave a command running, and Claude a helper. When that is done
+  they continue without being asked, and Fleet shows it as a new reply. A tool that has not reported back stays marked
+  as running, and the agent is not closed for being idle meanwhile.
+- **Antigravity does not say when such a reply ends.** It does report its token use after each stretch of work, so Fleet
+  takes that report, right after text, as the end. It does not confirm a stop then either, so Fleet does not wait for it.
+- **Asking once a second is enough for late work.** That timer runs only while an agent is kept ready.
 - **Stop interrupts, a second press kills.** Interrupting keeps Claude running and ready. If it does not react,
   the second press ends its process, and the next message resumes the session.
 - **Long output is cut** at 300 lines or 20,000 bytes per tool, to keep saved chats small.
 
 ## Everyday comfort
 
-- **Only the formatting replies really use:** bold, inline code, headings, lists and code blocks. Anything else, such
+- **Only the formatting replies really use:** bold, inline code, headings, lists, code blocks and links. Anything else, such
   as tables and italics, shows as Claude wrote it. Your own messages are never reformatted. Copying gives the text as shown, without the marks.
+- **A link never runs anything.** An agent wrote it, so a file is shown in its folder instead of opened: it could be a
+  program. Only web pages (`http`, `https`) and files on this computer work. A file on another computer is refused,
+  because asking for it alone can send that computer the user's Windows login. An address without a label stays plain text.
 - **Own message box.** Blood's one-line field drops line breaks and its larger editor does not take keys on Windows,
   so Fleet draws the box itself. Enter sends, Shift+Enter starts a new line, and it scrolls after 8 lines.
 - **Removing a project only hides it.** Its folder and chats stay, and adding the folder again brings the chats back.
@@ -63,7 +75,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 - **Files go to agents by path.** All three open files and pictures themselves, so Fleet adds the paths to the message
   and never loads the files. A picture pasted from the clipboard is first saved under `files\`, and goes when its chat
-  is deleted. Dropping files on the window has to wait for Blood.
+  is deleted.
+- **Dropped files come from Windows directly.** Blood does not pass them on, so `drop.blood` listens in on the window's
+  messages, takes only that one, and hands the paths to `update`. Remove it once Blood reports drops itself.
 - **An own copy is a git worktree** on a new branch, `fleet/` and the end of the chat's ID, kept in Fleet's data folder.
   It starts from the last commit, so changes not committed yet, and ignored files such as `.env`, are not in it.
   Fleet does not merge: the header names the branch, and the user or an agent brings it back.

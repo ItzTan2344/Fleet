@@ -25,6 +25,10 @@ pub enum Event {
     Text(str)
     /// A tool starts. `input` is its command, file or search.
     Tool { id: str, name: str, input: str }
+    /// A tool started by a helper agent. `by` is the ID of the tool that runs the helper.
+    HelperTool { by: str, id: str, name: str, input: str }
+    /// The agent goes on by itself after its reply ended, for example because work it left running is done.
+    Resumed
     /// A tool ended. For file edits `output` is the changed lines, marked with + and -.
     ToolDone { id: str, failed: bool, output: str, added: u64, removed: u64 }
     /// The agent asked Fleet to start another chat, by default with the same agent.
@@ -63,6 +67,14 @@ pub struct Link {
     priv turn: str = ""
     /// Whether `.Started` was reported.
     priv told: bool = false
+    /// Whether a reply is under way.
+    priv replying: bool = false
+    /// Whether the agent began that reply by itself. Antigravity then never says that it ended.
+    priv alone: bool = false
+    /// Whether the last thing Antigravity sent was reply text.
+    priv spoke: bool = false
+    /// Codex's helper threads, each with the ID of the tool that runs it.
+    priv helpers: Map<str, str> = Map.new()
 }
 
 /// A link for a chat, not started yet. `session` is the one to resume, or for Claude also the one to create.
@@ -91,6 +103,8 @@ pub fn Link.hello(mut l: Link) -> str {
 pub fn Link.send(mut l: Link, text: str) -> str {
     if !l.ready { l.waiting = text.clone(); return "" }
     l.prompt = l.asked + 1
+    l.replying = true
+    l.alone = false
     match l.kind {
         .Claude => fleet.claude.message(text)
         .Codex => { l.turn = ""; l.request("turn/start", fleet.codex.message(l.session, text)) }
@@ -109,8 +123,27 @@ pub fn Link.interrupt(mut l: Link) -> str {
     }
 }
 
+/// Whether the agent confirms a stop. Antigravity stops what it began by itself without a word.
+pub fn Link.confirms(l: Link) -> bool { !(l.alone && l.kind is .Antigravity) }
+
 /// Reads one output line.
 pub fn Link.read(mut l: Link, line: str) -> Heard {
+    let heard = l.hear(line)
+    for e in heard.events {
+        if e is .Done | .Failed(_) { l.replying = false; l.alone = false; return heard }
+    }
+    if l.replying || !l.ready { return heard }
+    // A tool that ends, or a helper at work, does not mean that the agent itself goes on.
+    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. }) }) is .None { return heard }
+    l.replying = true
+    l.alone = true
+    // Its text is not part of what the last reply said.
+    if heard.events[0] is .Text(_) { heard.events.insert(0, .Block) ?? () }
+    heard.events.insert(0, .Resumed) ?? ()
+    heard
+}
+
+priv fn Link.hear(mut l: Link, line: str) -> Heard {
     if l.kind is .Claude { return Heard { events: fleet.claude.parse(line) } }
     let v = std.json.decode_value_bytes(line, 100) ?? return Heard {}
     let method = text_at(v, "method")
@@ -122,12 +155,15 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
     let params = at(v, "params")
     let events = match l.kind {
         .Codex => {
-            // A subagent works in a thread of its own, in the same stream.
-            if text_at(params, "threadId") != l.session { return Heard { events: starts(fleet.codex.parse(method, params)) } }
+            let item = at(params, "item")
+            if text_at(item, "type") == "subAgentActivity" && method == "item/completed" { return Heard { events: l.helper(item) } }
+            // A helper works in a thread of its own, in the same stream.
+            let thread = text_at(params, "threadId")
+            if thread != l.session { return Heard { events: helped(fleet.codex.parse(method, params), l.helpers.lookup(thread) ?? "") } }
             if method == "turn/started" { l.turn = text_at(at(params, "turn"), "id") }
             fleet.codex.parse(method, params)
         }
-        _ => if text_at(params, "sessionId") == l.session { fleet.antigravity.parse(at(params, "update")) } else { [] }
+        _ => if text_at(params, "sessionId") == l.session { l.update(at(params, "update")) } else { [] }
     }
     // Before the first sign of work, the agent may not have saved the session, and then it could not be resumed.
     if !l.told && events.len() > 0 {
@@ -135,6 +171,27 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
         events.insert(0, .Started(l.session.clone())) ?? ()
     }
     Heard { events }
+}
+
+/// Codex started a helper, or one is done. Fleet shows the helper as the tool that started it.
+priv fn Link.helper(mut l: Link, item: std.json.Value) -> Vec<Event> {
+    let thread = text_at(item, "agentThreadId")
+    let kind = text_at(item, "kind")
+    if kind == "started" {
+        l.helpers.insert(thread.clone(), text_at(item, "id"))
+        return [.Tool { id: text_at(item, "id"), name: "Subagent", input: text_at(item, "agentPath").replace("/root/", "") }]
+    }
+    if kind != "completed" && kind != "interrupted" { return [] }
+    [.ToolDone { id: l.helpers.lookup(thread) ?? "", failed: kind == "interrupted", output: "", added: 0, removed: 0 }]
+}
+
+/// Reads one update from Antigravity. After each stretch of work it reports its token use, so when that follows
+/// text, a reply it began by itself is over. If a tool still follows, the reply simply resumes.
+priv fn Link.update(mut l: Link, update: std.json.Value) -> Vec<Event> {
+    let kind = text_at(update, "sessionUpdate")
+    if kind == "usage_update" { return if l.alone && l.spoke { [.Done] } else { [] } }
+    l.spoke = kind == "agent_message_chunk"
+    fleet.antigravity.parse(update)
 }
 
 /// Handles the response to one of Fleet's own requests.
@@ -190,8 +247,19 @@ pub fn start_chat(id: str, args: std.json.Value) -> Vec<Event> {
     ]
 }
 
-/// Only the requests to start a chat. Whatever else a subagent does is not shown.
-pub fn starts(events: Vec<Event>) -> Vec<Event> { [e.clone() for e in events if e is .Start { .. }] }
+/// What a helper agent did, as steps of the tool `by` that runs it. Its words go to the agent that asked, not to the user.
+pub fn helped(events: Vec<Event>, by: str) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for e in events {
+        match e {
+            .Tool { id, name, input } => out.push(.HelperTool { by: by.clone(), id: id.clone(), name: name.clone(), input: input.clone() })
+            .ToolDone { .. } => out.push(e.clone())
+            .Start { .. } => out.push(e.clone())
+            _ => ()
+        }
+    }
+    out
+}
 
 /// `text` as a JSON string.
 pub fn quote(text: str) -> str { std.json.encode(text) }

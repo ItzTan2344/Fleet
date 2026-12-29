@@ -36,7 +36,7 @@ If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -F
 - Agents in these runs are stand-ins from `src/fake`, which lists the words that make them use tools, fail, hang or
   crash. `drive.ps1 -Real` uses the signed-in agents, with full access and at real cost, so keep it to a short message
   in an empty project folder. Use it after changing how Fleet talks to an agent.
-- Only the real window has the folder picker, the system clipboard, the file picker, input methods and true idle CPU. Start it with
+- Only the real window has the folder picker, the system clipboard, the file picker, dropped files, links that open, input methods and true idle CPU. Start it with
   `.\fleet.exe --data build\try`, detached, or it holds the output pipe open and the script hangs. **Without
   `--data` it opens the user's real chats.** `scripts\measure.ps1 -Name fleet` measures it for `docs/measurements.md`.
 
@@ -59,7 +59,7 @@ sample output lines for agents, never a real agent or the real disk.
 - **Every message goes through `update` in `src/app/main.blood`.** The window and the headless build share it, so a
   headless run tests the real app.
 - **Redraw only when something changed.** Timers run only while an agent replies or a folder is being picked, apart
-  from the slow 30-second one.
+  from the slow 30-second one and one a second while an agent is kept ready.
 - **Colors and sizes come from `settings.json`** through `src/store/settings.blood`, not from drawing code.
 - **Saved chats are the user's data.** Replace files whole, keep damaged ones under another name, and keep older
   saved files loading when a format changes.

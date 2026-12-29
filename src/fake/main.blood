@@ -3,7 +3,8 @@
 ///
 /// A word in the message picks what happens: `tools` runs a command and edits a file, `slow` waits to be stopped,
 /// `stream` writes for ten seconds, `fail` ends in an error, `crash` ends the program, `where` names the folder it works
-/// in, `litter` leaves a file there, `commit` commits in it, and `delegate TEXT` asks Fleet to start another chat with TEXT, when Fleet offers
+/// in, `helper` has a helper agent run a command, `later` leaves work running and goes on by itself two seconds after the
+/// reply, `litter` leaves a file there, `commit` commits in it, and `delegate TEXT` asks Fleet to start another chat with TEXT, when Fleet offers
 /// that. Anything else is repeated back.
 namespace fleet.fake
 
@@ -53,6 +54,38 @@ priv fn tool_lines(k: fleet.agent.Kind) -> str {
     }
 }
 
+/// A helper agent that runs a command. Antigravity does not tell what its helpers do.
+priv fn helper_lines(k: fleet.agent.Kind) -> str {
+    match k {
+        .Claude => r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"h","name":"Agent","input":{"description":"Look around","prompt":"Look"}}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"hr","name":"Bash","input":{"command":"git log"}}]},"parent_tool_use_id":"h"}
+{"type":"user","message":{"content":[{"tool_use_id":"hr","type":"tool_result","content":"first"}]},"parent_tool_use_id":"h"}
+{"type":"user","message":{"content":[{"tool_use_id":"h","type":"tool_result","content":"One commit"}]},"parent_tool_use_id":null}
+"##
+        .Codex => {
+            let out = note("item/completed", r##""item":{"type":"subAgentActivity","id":"h","kind":"started","agentThreadId":"helper","agentPath":"/root/look_around"}"##)
+            out.push(note("item/started", r##""item":{"type":"commandExecution","id":"hr","command":"git log","commandActions":[]}"##).replace("\"fake\"", "\"helper\""))
+            out.push(note("item/completed", r##""item":{"type":"commandExecution","id":"hr","status":"completed","aggregatedOutput":"first","exitCode":0}"##).replace("\"fake\"", "\"helper\""))
+            out.push(note("item/completed", r##""item":{"type":"subAgentActivity","id":"subagent-completed-h","kind":"completed","agentThreadId":"helper","agentPath":"/root/look_around"}"##))
+            out
+        }
+        .Antigravity => note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"h","name":"invoke_subagent","title":"Look around","status":"completed"}"##)
+    }
+}
+
+/// What the agents send after a reply that left work running. Codex does not go on by itself.
+priv fn later_lines(k: fleet.agent.Kind) -> str {
+    let said = text_line(k, "The work is done.")
+    match k {
+        .Claude => "{\"type\":\"system\",\"subtype\":\"init\"}\n${said}${end_line(k, "", "done")}"
+        .Codex => ""
+        .Antigravity => {
+            let done = note("session/update", r##""update":{"sessionUpdate":"tool_call_update","toolCallId":"l","status":"completed","rawOutput":{"exit_code":0},"content":[]}"##)
+            "${done}${said}${note("session/update", "\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":1,\"size\":2}")}"
+        }
+    }
+}
+
 /// Asks Fleet to start a chat, in the words of the real agents when they use its tool.
 priv fn start_lines(k: fleet.agent.Kind, text: str) -> str {
     let args = "{\"message\":${fleet.agent.quote(text)}}"
@@ -97,6 +130,8 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool) -> bool ne
     if text.contains("crash") { put(text_line(k, "About to crash"))?; return false }
     if text.contains("fail") { put(end_line(k, id, "failed"))?; return true }
     if text.contains("tools") { put(tool_lines(k))? }
+    if text.contains("helper") { put(helper_lines(k))? }
+    if text.contains("later") && k is .Antigravity { put(note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"l","name":"run_command","title":"npm start"}"##))? }
     if offered && text.starts_with("delegate ") { put(start_lines(k, text["delegate ".len()..text.len()]))? }
     if text.contains("where") { put(text_line(k, "Working in ${std.sys.cwd()?}. "))? }
     if text.contains("litter") { std.sys.write_text("litter.txt", "work in progress")? }
@@ -110,6 +145,7 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, offered: bool) -> bool ne
     }
     put(text_line(k, "You said: ${text}"))?
     put(end_line(k, id, "done"))?
+    if text.contains("later") { std.sys.Clock.sleep(std.time.millis(2000)); put(later_lines(k))? }
     true
 }
 
