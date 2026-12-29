@@ -4,11 +4,14 @@ namespace fleet.store
 
 @derive(Eq, Show, std.Json)
 pub struct ChatInfo {
-    /// Also the session ID the agent knows this chat by.
+    /// Also the session ID Claude knows this chat by.
     pub id: str
     /// Empty until the first message.
     pub title: str = ""
+    pub agent: fleet.agent.Kind = .Claude
     pub model: str
+    /// The ID that Codex or Antigravity gave this chat.
+    pub session: str = ""
     /// Whether the agent has a session to resume.
     pub started: bool = false
 }

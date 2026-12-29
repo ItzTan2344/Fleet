@@ -5,11 +5,28 @@ namespace fleet.store
 pub struct Settings {
     /// Names passed to `claude --model`. New chats start with the first.
     pub models: Vec<str> = ["opus", "sonnet", "haiku", "fable"]
-    /// How long a chat's Claude stays ready after its last reply. It takes about 4 s to start again.
+    /// The same for Codex and Antigravity. `agy models` lists more, without the effort at the end.
+    pub codex_models: Vec<str> = ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"]
+    pub antigravity_models: Vec<str> = ["gemini-4-neon", "gemini-helium", "gemini-4-carbon"]
+    /// How long a chat's agent stays ready after its last reply. Starting again takes a few seconds.
     pub keep_ready_minutes: u64 = 5
     pub window_width: f32 = 1100.0
     pub window_height: f32 = 760.0
     pub theme: Theme = Theme {}
+}
+
+/// The models to offer for an agent. The list is never empty, so a chat always has one.
+pub fn Settings.models_of(s: Settings, agent: fleet.agent.Kind) -> Vec<str> {
+    let own = s.listed(agent)
+    if own.is_empty() { Settings {}.listed(agent) } else { own }
+}
+
+priv fn Settings.listed(s: Settings, agent: fleet.agent.Kind) -> Vec<str> {
+    match agent {
+        .Claude => s.models.clone()
+        .Codex => s.codex_models.clone()
+        .Antigravity => s.antigravity_models.clone()
+    }
 }
 
 /// Colors are `#rrggbb` or `#rrggbbaa`. Sizes are in points. Defaults follow T3 Code's dark theme.

@@ -5,6 +5,7 @@ enum Msg {
     AddProject
     NewChat(u64)
     Open(str)
+    Agent(fleet.agent.Kind)
     Model(str)
     /// Text typed into the message.
     Put(str)
@@ -91,10 +92,10 @@ struct State {
     picking: bool = false
 }
 
-/// A running Claude that belongs to one chat.
+/// A running agent that belongs to one chat.
 struct Run {
     id: str
-    model: str
+    link: fleet.agent.Link
     child: std.sys.PipeChild
     /// Output of a line not finished yet.
     buf: std.bytes.Bytes
@@ -162,7 +163,7 @@ fn new_chat(mut s: State, p: u64) needs { std.sys.Fs, std.sys.Random, std.sys.Cl
     // An unused chat is reused, so pressing + twice does not pile them up.
     if chats.len() > 0 && chats[0].title.is_empty() { open(mut s, chats[0].id.clone()); return }
     let id = try { std.Uuid.v7()?.text() } catch { e => { s.note = "Could not start a chat: ${e}"; return } }
-    let info = fleet.store.ChatInfo { id: id.clone(), model: if s.settings.models.is_empty() { "opus" } else { s.settings.models[0].clone() } }
+    let info = fleet.store.ChatInfo { id: id.clone(), model: s.settings.models_of(.Claude)[0].clone() }
     s.lib.projects[p].chats.insert(0, info) ?? return
     open(mut s, id)
 }
@@ -175,7 +176,7 @@ fn rename(mut s: State) needs { std.sys.Fs } {
     s.header = .Title
 }
 
-/// Deletes the open chat for good, stopping its Claude first.
+/// Deletes the open chat for good, stopping its agent first.
 fn delete_chat(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
     s.header = .Title
     let id = s.lib.open.clone()
@@ -201,7 +202,7 @@ fn delete_chat(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sy
 fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Process, std.sys.Fs } {
     let project = s.lib.projects[p].clone()
     for c in project.chats {
-        if s.is_busy(c.id) { s.note = "Claude is still working in ${project.name()}. Stop it first."; return }
+        if s.is_busy(c.id) { s.note = "${c.agent.name()} is still working in ${project.name()}. Stop it first."; return }
     }
     s.lib.projects[p].hidden = true
     s.note = ""
@@ -238,6 +239,17 @@ fn edit_draft(mut s: State, host: u64, key: ui.KeyIn, mods: ui.Mods) needs { ui.
     s.draft.reveal(wrap)
 }
 
+/// Hands the open chat to another agent, which only works before the first message.
+fn choose_agent(mut s: State, agent: fleet.agent.Kind) needs { std.sys.Fs } {
+    let at = s.chat_at(s.lib.open) ?? return
+    if s.chats[at].chat.messages.len() > 0 { return }
+    if s.lib.find(s.lib.open) is .Some((p, c)) {
+        s.lib.projects[p].chats[c].agent = agent
+        s.lib.projects[p].chats[c].model = s.settings.models_of(agent)[0].clone()
+        save_library(mut s)
+    }
+}
+
 fn choose_model(mut s: State, model: str) needs { std.sys.Fs } {
     if s.is_busy(s.lib.open) { return }
     if s.lib.find(s.lib.open) is .Some((p, c)) {
@@ -253,24 +265,30 @@ fn stop(mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
     run.child.abort()
 }
 
-fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
+fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let text = s.draft.text().trim().clone()
     let (p, c) = s.lib.find(s.lib.open) ?? return
     let at = s.chat_at(s.lib.open) ?? return
     if s.chats[at].busy || text.is_empty() { return }
     let info = s.lib.projects[p].chats[c].clone()
-    // The model is fixed when Claude starts, so another model needs a fresh start.
-    if run_at(runs, info.id) is .Some(r) && runs[r].model != info.model { stop(mut runs, r) }
+    // The model is fixed when an agent starts, so another model needs a fresh start.
+    if run_at(runs, info.id) is .Some(r) && runs[r].link.model != info.model { stop(mut runs, r) }
+    let fresh = false
     if run_at(runs, info.id) is .None {
-        let child = try { fleet.claude.start(s.lib.projects[p].path, info.id, info.started, info.model)? } catch { e => {
-            s.note = "Could not start Claude in ${s.lib.projects[p].path}: ${e}"
+        let session = if info.agent is .Claude { info.id } else { info.session }
+        let link = fleet.agent.Link.new(info.agent, s.lib.projects[p].path, info.model, session, info.started)
+        let child = try { fleet.agent.start(link)? } catch { e => {
+            s.note = "Could not start ${info.agent.name()} in ${link.folder}: ${e}"
             return
         } }
-        runs.push_linear(Run { id: info.id.clone(), model: info.model.clone(), child, buf: std.bytes.Bytes.new(), rests: 0 })
+        runs.push_linear(Run { id: info.id.clone(), link, child, buf: std.bytes.Bytes.new(), rests: 0 })
+        fresh = true
     }
     let r = run_at(runs, info.id) ?? return
-    try { runs[r].child.write_all(fleet.claude.message(text))? } catch { e => {
-        s.note = "Could not reach Claude: ${e}"
+    let out = if fresh { runs[r].link.hello() } else { "" }
+    out.push(runs[r].link.send(text))
+    try { runs[r].child.write_all(out)? } catch { e => {
+        s.note = "Could not reach ${info.agent.name()}: ${e}"
         stop(mut runs, r)
         return
     } }
@@ -287,13 +305,14 @@ fn send(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } 
     }
 }
 
-/// Interrupts the open chat's reply. A second press closes its Claude, in case it does not react.
+/// Interrupts the open chat's reply. A second press closes its agent, in case it does not react.
 fn stop_reply(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } {
     let at = s.chat_at(s.lib.open) ?? return
     let r = run_at(runs, s.lib.open) ?? return
     if !s.chats[at].busy { return }
     let id = s.lib.open.clone()
-    let sent = !s.chats[at].stopping && (try runs[r].child.write_all(fleet.claude.INTERRUPT)).is_ok()
+    let out = runs[r].link.interrupt()
+    let sent = !s.chats[at].stopping && !out.is_empty() && (try runs[r].child.write_all(out)).is_ok()
     s.chats[at].stopping = true
     if !sent {
         stop(mut runs, r)
@@ -332,13 +351,14 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
 }
 
 /// Applies one event to its chat. Returns whether the turn is over.
-fn apply(mut s: State, id: str, event: fleet.claude.Event) -> bool needs { std.sys.Fs } {
+fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sys.Fs } {
     let at = s.chat_at(id) ?? return true
     s.chats[at].unsaved = true
     match event {
-        .Started => {
+        .Started(session) => {
             if s.lib.find(id) is .Some((p, c)) && !s.lib.projects[p].chats[c].started {
                 s.lib.projects[p].chats[c].started = true
+                s.lib.projects[p].chats[c].session = session.clone()
                 save_library(mut s)
             }
             false
@@ -393,14 +413,20 @@ fn pump(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process, std.sys.Fs } 
         for n in 0..bytes.len() {
             if bytes[n] == '\n' {
                 let line = std.text.from_utf8_slice(bytes[from..n]) ?? ""
-                for event in fleet.claude.parse(line) { if apply(mut s, id, event) { finish(mut s, id) } }
+                let heard = runs[i].link.read(line)
+                for event in heard.events {
+                    // Without a session there is nothing to continue, so the next message starts over.
+                    if event is .Failed(_) && !runs[i].link.ready { ended = true }
+                    if apply(mut s, id, event) { finish(mut s, id) }
+                }
+                if !heard.reply.is_empty() && (try runs[i].child.write_all(heard.reply)).is_err() { ended = true }
                 from = n + 1
             }
         }
         runs[i].buf.push_bytes(bytes[from..bytes.len()])
         if ended {
             if s.is_busy(id) {
-                let _ = apply(mut s, id, .Failed("Claude stopped before finishing"))
+                let _ = apply(mut s, id, .Failed("${runs[i].link.kind.name()} stopped before finishing"))
                 finish(mut s, id)
             }
             stop(mut runs, i)
@@ -461,6 +487,7 @@ pub fn main() -> u8 {
                 .AddProject => pick_folder(mut s, mut picker)
                 .NewChat(p) => { new_chat(mut s, p); cmds.focus(draft_id()) }
                 .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
+                .Agent(kind) => { choose_agent(mut s, kind); cmds.focus(draft_id()) }
                 .Model(name) => choose_model(mut s, name)
                 .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap) }
                 .Key { key, mods } => edit_draft(mut s, host, key, mods)

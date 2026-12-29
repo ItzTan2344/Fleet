@@ -1,0 +1,91 @@
+/// Talks to `agy acp`, Antigravity's server for the open Agent Client Protocol.
+namespace fleet.antigravity
+
+pub const HELLO: str = "{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":\"fleet\",\"title\":\"Fleet\",\"version\":\"0.1.0\"}}"
+
+/// Opens a session, or resumes `id` when it is not empty.
+pub fn session(folder: str, id: str) -> str {
+    let which = if id.is_empty() { "" } else { ",\"sessionId\":${fleet.agent.quote(id)}" }
+    "{\"cwd\":${fleet.agent.quote(folder)},\"mcpServers\":[]${which}}"
+}
+
+pub fn model(session: str, name: str) -> str {
+    "{\"sessionId\":${fleet.agent.quote(session)},\"configId\":\"model\",\"value\":${fleet.agent.quote(name)}}"
+}
+
+pub fn message(session: str, text: str) -> str {
+    "{\"sessionId\":${fleet.agent.quote(session)},\"prompt\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
+}
+
+/// Reads one session update.
+pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
+    let id = fleet.agent.text_at(update, "toolCallId")
+    match fleet.agent.text_at(update, "sessionUpdate") {
+        "agent_message_chunk" => [.Text(fleet.agent.text_at(fleet.agent.at(update, "content"), "text"))]
+        "tool_call" => {
+            let title = fleet.agent.text_at(update, "title")
+            let places = fleet.agent.items(fleet.agent.at(update, "locations"))
+            if fleet.agent.text_at(update, "name") == "run_command" { return [.Tool { id, name: "Run", input: title }] }
+            let verb = match fleet.agent.text_at(update, "kind") {
+                "edit" => "Edit"
+                "read" => "Read"
+                _ => ""
+            }
+            if verb.is_empty() || places.is_empty() { return [.Tool { id, name: title, input: "" }] }
+            [.Tool { id, name: verb, input: fleet.agent.text_at(places[0], "path") }]
+        }
+        "tool_call_update" => {
+            let status = fleet.agent.text_at(update, "status")
+            if status != "completed" && status != "failed" { return [] }
+            let output = ""
+            let added: u64 = 0
+            let removed: u64 = 0
+            for part in fleet.agent.items(fleet.agent.at(update, "content")) {
+                if fleet.agent.text_at(part, "type") == "diff" {
+                    let (diff, more, fewer) = changes(fleet.agent.text_at(part, "oldText"), fleet.agent.text_at(part, "newText"))
+                    if !output.is_empty() { output.push("\n...\n") }
+                    output.push(diff)
+                    added += more
+                    removed += fewer
+                } else { output.push(fleet.agent.text_at(fleet.agent.at(part, "content"), "text")) }
+            }
+            // A command that ran but went wrong still counts as completed here.
+            let code = fleet.agent.number_at(fleet.agent.at(update, "rawOutput"), "exit_code")
+            [.ToolDone { id, failed: status == "failed" || !(code.is_empty() || code == "0"), output: fleet.agent.trim_output(output), added, removed }]
+        }
+        _ => []
+    }
+}
+
+/// Reads the response that ends a reply.
+pub fn ended(result: std.json.Value) -> Vec<fleet.agent.Event> {
+    match fleet.agent.text_at(result, "stopReason") {
+        "end_turn" => [.Done]
+        "cancelled" => [.Failed("Antigravity was interrupted")]
+        why => [.Failed("Antigravity stopped early: ${why.replace("_", " ")}")]
+    }
+}
+
+/// The lines that differ between two versions of a file, which is how Antigravity reports an edit.
+/// shortcut: takes everything between the first and the last difference as changed, so two far apart edits in one
+/// step show the lines between them too. Compare line by line when that gets in the way.
+priv fn changes(old: str, new: str) -> (str, u64, u64) {
+    let a: Vec<str> = if old.is_empty() { [] } else { old.trim_end().split("\n") }
+    let b: Vec<str> = if new.is_empty() { [] } else { new.trim_end().split("\n") }
+    let top: u64 = 0
+    while top < a.len() && top < b.len() && a[top] == b[top] { top += 1 }
+    let end: u64 = 0
+    while top + end < a.len() && top + end < b.len() && a[a.len() - 1 - end] == b[b.len() - 1 - end] { end += 1 }
+    let rows: Vec<str> = []
+    for i in top..a.len() - end { rows.push("-${a[i]}") }
+    for i in top..b.len() - end { rows.push("+${b[i]}") }
+    (std.text.join(rows, "\n"), b.len() - end - top, a.len() - end - top)
+}
+
+/// Starts Antigravity with full access.
+pub fn start(folder: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("agy")
+    cmd.cwd = folder.clone()
+    for a in ["acp", "--dangerously-skip-permissions"] { std.sys.arg(mut cmd, a) }
+    std.sys.spawn_stdin(cmd)?
+}

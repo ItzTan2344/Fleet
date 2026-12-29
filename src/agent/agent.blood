@@ -1,0 +1,221 @@
+/// What the window needs from any agent: start it, say something, stop it, and read what it does.
+/// Every agent is its maker's own command-line program, signed in by the user. Fleet never sees a login.
+namespace fleet.agent
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Claude, Codex, Antigravity }
+
+pub const KINDS: [Kind; 3] = [.Claude, .Codex, .Antigravity]
+
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Claude => "Claude"
+        .Codex => "Codex"
+        .Antigravity => "Antigravity"
+    }
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    /// The session exists from here on, so the chat can be resumed. Carries the agent's own name for it,
+    /// or nothing when it goes by the chat's ID.
+    Started(str)
+    /// Another stretch of reply text begins, for example after using a tool.
+    Block
+    Text(str)
+    /// A tool starts. `input` is its command, file or search.
+    Tool { id: str, name: str, input: str }
+    /// A tool ended. For file edits `output` is the changed lines, marked with + and -.
+    ToolDone { id: str, failed: bool, output: str, added: u64, removed: u64 }
+    Done
+    Failed(str)
+}
+
+/// What one output line meant, and what to write back.
+@derive(Eq, Show)
+pub struct Heard {
+    pub events: Vec<Event> = []
+    pub reply: str = ""
+}
+
+/// The conversation with one running agent. Claude takes messages right away. Codex and Antigravity speak
+/// JSON-RPC, and first have to agree on a session.
+pub struct Link {
+    pub kind: Kind
+    pub folder: str
+    pub model: str
+    /// The chat's ID for Claude, otherwise the agent's own ID, empty until it has given one.
+    pub session: str = ""
+    pub resume: bool = false
+    /// Whether the session takes messages.
+    pub ready: bool = false
+    /// The message to send once the session is ready.
+    priv waiting: str = ""
+    /// Number of the last request.
+    priv asked: u64 = 0
+    /// Number of the request that began the latest reply.
+    priv prompt: u64 = 0
+    /// Codex's ID of the latest reply, empty until it has given one.
+    priv turn: str = ""
+    /// Whether `.Started` was reported.
+    priv told: bool = false
+}
+
+/// A link for a chat, not started yet. `session` is the one to resume, or for Claude also the one to create.
+pub fn Link.new(kind: Kind, folder: str, model: str, session: str, resume: bool) -> Link {
+    Link { kind, folder: folder.clone(), model: model.clone(), session: session.clone(), resume }
+}
+
+pub fn start(l: Link) -> std.sys.PipeChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    match l.kind {
+        .Claude => fleet.claude.start(l.folder, l.session, l.resume, l.model)?
+        .Codex => fleet.codex.start()?
+        .Antigravity => fleet.antigravity.start(l.folder)?
+    }
+}
+
+/// The first line to write after starting. Empty when there is none.
+pub fn Link.hello(mut l: Link) -> str {
+    match l.kind {
+        .Claude => { l.ready = true; "" }
+        .Codex => l.request("initialize", fleet.codex.HELLO)
+        .Antigravity => l.request("initialize", fleet.antigravity.HELLO)
+    }
+}
+
+/// What to write to send a message. Empty while the session is not ready: it then goes out by itself.
+pub fn Link.send(mut l: Link, text: str) -> str {
+    if !l.ready { l.waiting = text.clone(); return "" }
+    l.prompt = l.asked + 1
+    match l.kind {
+        .Claude => fleet.claude.message(text)
+        .Codex => { l.turn = ""; l.request("turn/start", fleet.codex.message(l.session, text)) }
+        .Antigravity => l.request("session/prompt", fleet.antigravity.message(l.session, text))
+    }
+}
+
+/// What to write to interrupt the reply. Empty while the message has not gone out.
+pub fn Link.interrupt(mut l: Link) -> str {
+    if !l.ready { return "" }
+    match l.kind {
+        .Claude => fleet.claude.INTERRUPT
+        // Without a turn ID, Codex stops the reply that is just starting.
+        .Codex => l.request("turn/interrupt", "{\"threadId\":${quote(l.session)},\"turnId\":${quote(l.turn)}}")
+        .Antigravity => "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":${quote(l.session)}}}\n"
+    }
+}
+
+/// Reads one output line.
+pub fn Link.read(mut l: Link, line: str) -> Heard {
+    if l.kind is .Claude { return Heard { events: fleet.claude.parse(line) } }
+    let v = std.json.decode_value_bytes(line, 100) ?? return Heard {}
+    let method = text_at(v, "method")
+    if method.is_empty() { return l.answered(v) }
+    if !(at(v, "id") is .Null) {
+        // Fleet offers agents no services and never asks the user, but an unanswered request would hang the reply.
+        return Heard { reply: "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(at(v, "id"))},\"error\":{\"code\":-32601,\"message\":\"Not supported by Fleet\"}}\n" }
+    }
+    let params = at(v, "params")
+    let events = match l.kind {
+        .Codex => {
+            // A subagent works in a thread of its own, in the same stream.
+            if text_at(params, "threadId") != l.session { return Heard {} }
+            if method == "turn/started" { l.turn = text_at(at(params, "turn"), "id") }
+            fleet.codex.parse(method, params)
+        }
+        _ => if text_at(params, "sessionId") == l.session { fleet.antigravity.parse(at(params, "update")) } else { [] }
+    }
+    // Before the first sign of work, the agent may not have saved the session, and then it could not be resumed.
+    if !l.told && events.len() > 0 {
+        l.told = true
+        events.insert(0, .Started(l.session.clone())) ?? ()
+    }
+    Heard { events }
+}
+
+/// Handles the response to one of Fleet's own requests.
+priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
+    let ends = number_at(v, "id") == "${l.prompt}"
+    let error = at(v, "error")
+    // Stopping a reply that has just finished is refused, which must not end the next one.
+    if l.ready && !ends { return Heard {} }
+    if !(error is .Null) {
+        let why = text_at(error, "message")
+        return Heard { events: [.Failed(if why.is_empty() { "${l.kind.name()} reported an error" } else { why })] }
+    }
+    let result = at(v, "result")
+    if l.ready {
+        // Codex reports the end of a reply separately.
+        return Heard { events: if l.kind is .Antigravity { fleet.antigravity.ended(result) } else { [] } }
+    }
+    let codex = l.kind is .Codex
+    // The handshake: 1 hello, 2 session, and for Antigravity 3 model.
+    match l.asked {
+        1 => Heard { reply: if codex {
+            let hi = "{\"method\":\"initialized\"}\n"
+            hi.push(l.request(if l.resume { "thread/resume" } else { "thread/start" }, fleet.codex.session(l.folder, l.model, l.session)))
+            hi
+        } else { l.request(if l.resume { "session/resume" } else { "session/new" }, fleet.antigravity.session(l.folder, l.session)) } }
+        2 => {
+            if !l.resume { l.session = if codex { text_at(at(result, "thread"), "id") } else { text_at(result, "sessionId") } }
+            if l.session.is_empty() { return Heard { events: [.Failed("${l.kind.name()} did not open a session")] } }
+            if codex { l.begin() } else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.model(l.session, l.model)) } }
+        }
+        _ => l.begin()
+    }
+}
+
+priv fn Link.begin(mut l: Link) -> Heard {
+    l.ready = true
+    let text = std.mem.replace(mut l.waiting, "")
+    Heard { reply: if text.is_empty() { "" } else { l.send(text) } }
+}
+
+priv fn Link.request(mut l: Link, method: str, params: str) -> str {
+    l.asked += 1
+    "{\"jsonrpc\":\"2.0\",\"id\":${l.asked},\"method\":\"${method}\",\"params\":${params}}\n"
+}
+
+/// `text` as a JSON string.
+pub fn quote(text: str) -> str { std.json.encode(text) }
+
+pub fn at(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+pub fn text_at(v: std.json.Value, key: str) -> str {
+    if at(v, key) is .Str { value } { value } else { "" }
+}
+
+/// A number as it was written, or nothing.
+pub fn number_at(v: std.json.Value, key: str) -> str {
+    if at(v, key) is .Number { value } { value.text.clone() } else { "" }
+}
+
+pub fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let i: u64 = 0
+    loop {
+        out.push(v.at(i) ?? break)
+        i += 1
+    }
+    out
+}
+
+pub fn is_true(v: std.json.Value, key: str) -> bool {
+    if at(v, key) is .Bool { value } { value } else { false }
+}
+
+/// Longest tool output kept, in lines and in bytes.
+const KEEP_LINES: u64 = 300
+const KEEP_BYTES: u64 = 20000
+
+pub fn trim_output(text: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for l in text.trim_end().split("\n") {
+        if n == KEEP_LINES || out.len() + l.len() > KEEP_BYTES { out.push("\n... (the rest is not kept)"); break }
+        if n > 0 { out.push("\n") }
+        out.push(l.replace("\t", "    ").replace("\r", ""))
+        n += 1
+    }
+    out
+}
