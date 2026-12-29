@@ -1,0 +1,12 @@
+# A reply that ends while another chat is open marks its chat, until that is opened.
+project src
+say stream one
+project docs
+say hello
+wait 20
+expect ✓ stream one
+expect-not ✓ hello
+shot unseen.png
+click ✓ stream one
+expect You said: stream one
+expect-not ✓ stream one

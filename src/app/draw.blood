@@ -8,10 +8,14 @@ const CHAR_WIDTH: f32 = 0.5
 const AROUND_CHAT: f32 = 160.0
 /// Attached files shown by name above the message. Removing one makes room for the next.
 const FILES_SHOWN: u64 = 4
+/// The pop-up with models and effort, and the knob on its bar.
+const PICKER_WIDTH: f32 = 340.0
+const PICKER_PAD: f32 = 10.0
+const KNOB: f32 = 16.0
 
-fn draft_id() -> ui.Id { ui.key("root").child("main").child("composer").child("draft") }
+fn draft_id() -> ui.Id { ui.key("window").child("root").child("main").child("composer").child("draft") }
 
-fn name_id() -> ui.Id { ui.key("root").child("main").child("header").child("name") }
+fn name_id() -> ui.Id { ui.key("window").child("root").child("main").child("header").child("name") }
 
 /// An unreadable color shows as magenta, so a typo in the settings is easy to spot.
 fn color(text: str) -> ui.Color {
@@ -112,12 +116,17 @@ fn text_line(mut v: ui.View<Msg>, pieces: Vec<Piece>, row: f32, mark: Option<(f3
 
 /// A clickable text row that lights up under the pointer.
 fn item(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selected: bool, w: ui.Sizing, left: f32, move msg: Msg) {
+    item_in(mut v, key, label, t, selected, if selected { t.text } else { t.muted }, w, left, move msg)
+}
+
+/// `item` with its text in the color `hex`.
+fn item_in(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selected: bool, hex: str, w: ui.Sizing, left: f32, move msg: Msg) {
     let box = v.style(ui.Style {
         bg: if selected { .Some(color(t.selected)) } else { .None }
         hover_bg: .Some(color(t.hover)), radius: t.radius
         pad: ui.Insets { left, right: t.padding, top: 0.0, bottom: 0.0 }
     })
-    let text = ink(mut v, if selected { t.text } else { t.muted }, t.small_font_size + 1.0, false)
+    let text = ink(mut v, hex, t.small_font_size + 1.0, false)
     v.row(key, ui.Box { w, h: .Fixed(t.sidebar_row_height), align: .Center, style: box }) { mut v =>
         v.on_click(move msg)
         v.text("label", label, text)
@@ -144,8 +153,11 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
                 for c in 0..project.chats.len() {
                     let chat = project.chats[c]
                     let name = if chat.title.is_empty() { "New chat" } else { chat.title }
-                    let mark = if s.is_working(chat.id) { "• " } else { "" }
-                    item(mut v, chat.id, "${mark}${fleet.store.short(name, fits)}", t, chat.id == s.lib.open, .Fill, t.padding * 2.0, .Open(chat.id.clone()))
+                    // A reply to read matters more than work the agent left running after it.
+                    let unseen = chat.unseen && !s.is_busy(chat.id)
+                    let mark = if unseen { "✓ " } else if s.is_working(chat.id) { "• " } else { "" }
+                    let on = chat.id == s.lib.open
+                    item_in(mut v, chat.id, "${mark}${fleet.store.short(name, fits)}", t, on, if on || unseen { t.text } else { t.muted }, .Fill, t.padding * 2.0, .Open(chat.id.clone()))
                 }
             }
         }
@@ -381,6 +393,99 @@ fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w:
     }
 }
 
+/// The effort levels as a bar with a knob to drag. A click anywhere on it works too, and so do the arrow keys.
+fn effort_bar(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let levels = info.agent.efforts()
+    let at = levels.find_index({ e => e == info.effort }) ?? 0
+    let step = (w - KNOB) / (levels.len() - 1).to_f32()
+    let track = v.style(ui.Style { bg: .Some(color(t.input_border)), radius: 3.0 })
+    let full = v.style(ui.Style { bg: .Some(color(t.primary)), radius: 3.0 })
+    let dot = v.style(ui.Style { bg: .Some(color(t.muted)), radius: 2.0 })
+    let knob = v.style(ui.Style { bg: .Some(color(t.text)), radius: KNOB / 2.0 })
+    v.stack("effort", ui.Box { w: .Fixed(w), h: .Fixed(KNOB + 8.0) }) { mut v =>
+        v.row("track", ui.Box { h: .Fill, align: .Center }) { mut v => v.rect("all", ui.Box { h: .Fixed(6.0), style: track }) }
+        v.row("full", ui.Box { h: .Fill, align: .Center }) { mut v => v.rect("part", ui.Box { w: .Fixed(at.to_f32() * step + KNOB / 2.0), h: .Fixed(6.0), style: full }) }
+        for i in at + 1..levels.len() {
+            v.row_at("level", i, ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.spacer("before", .Fixed(i.to_f32() * step + KNOB / 2.0 - 2.0), .Fill)
+                v.rect("dot", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: dot })
+            }
+        }
+        v.row("knob", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.spacer("before", .Fixed(at.to_f32() * step), .Fill)
+            v.rect("knob", ui.Box { w: .Fixed(KNOB), h: .Fixed(KNOB), style: knob })
+        }
+    }
+    v.describe_range(at.to_f32(), 0.0, (levels.len() - 1).to_f32(), false, true)
+    v.describe_label("Effort level")
+    v.on_input { move e =>
+        let to = std.num.clamp<f32>((e.x - KNOB / 2.0) / step + 0.5, 0.0, (levels.len() - 1).to_f32()).to_u64()
+        match e.kind {
+            .Down { button, .. } => if button is .Left { .Send(.Effort { at: to, held: true }) } else { .Pass }
+            .Move => if s.sliding { .Send(.Effort { at: to, held: true }) } else { .Pass }
+            .Up { .. } => .Send(.Effort { at: to, held: false })
+            .Cancel => .Send(.Effort { at, held: false })
+            _ => .Pass
+        }
+    }
+    if at > 0 { v.key(.Left, ui.Mods {}, .Effort { at: at - 1, held: false }) }
+    v.key(.Right, ui.Mods {}, .Effort { at: at + 1, held: false })
+}
+
+/// The pop-up over the message box: agents on the left while the chat is unused, their models, and the effort.
+/// `w` is the width of the message box.
+fn picker(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let unused = if s.chat_at(info.id) is .Some(at) { s.chats[at].chat.messages.is_empty() } else { false }
+    let over = v.style(ui.Style { overlay: true })
+    let panel = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius * 1.5, pad: ui.Insets.all(PICKER_PAD), clip_children: true })
+    let line = v.style(ui.Style { bg: .Some(color(t.input_border)) })
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    let strong = ink(mut v, t.text, t.small_font_size, true)
+    let models = s.settings.models_of(info.agent)
+    // A long list scrolls instead of growing out of the window.
+    let list_h = std.num.min<f32>(models.len().to_f32() * t.sidebar_row_height, 8.0 * t.sidebar_row_height)
+    // Lines up with the button that opens it.
+    let left = t.sidebar_width + (v.vp().w - t.sidebar_width - w) / 2.0 + v.measure_text("+ Attach", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + t.padding * 2.0 + 13.0
+    v.row("picker", ui.Box { h: .Fill, style: over }) { mut v =>
+        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(left, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
+        v.col("place", ui.Box { w: .Fixed(PICKER_WIDTH), h: .Fill }) { mut v =>
+            v.space()
+            v.col("panel", ui.Box { gap: 8.0, style: panel }) { mut v =>
+                v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
+                    if unused {
+                        v.col("agents", ui.Box { w: .Fixed(100.0) }) { mut v =>
+                            for k in fleet.agent.KINDS { item(mut v, k.name(), k.name(), t, k == info.agent, .Fill, t.padding, .Agent(k)) }
+                        }
+                        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(std.num.max<f32>(list_h, 3.0 * t.sidebar_row_height)), style: line })
+                    }
+                    v.scroll("models", ui.Box { h: .Fixed(list_h) }) { mut v =>
+                        for m in models { item(mut v, m, m, t, m == info.model, .Fill, t.padding, .Model(m.clone())) }
+                    }
+                }
+                v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+                v.row("words", ui.Box { gap: 6.0 }) { mut v =>
+                    v.text("effort", "Effort", muted)
+                    v.text("level", info.effort, strong)
+                }
+                effort_bar(s, info, PICKER_WIDTH - PICKER_PAD * 2.0 - 2.0, mut v)
+                v.row("ends", ui.Box {}) { mut v =>
+                    v.text("low", "Faster", muted)
+                    v.space()
+                    v.text("high", "Smarter", muted)
+                }
+            }
+            // A click between the choices keeps it open, one beside it closes it.
+            v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+            v.spacer("below", .Fill, .Fixed(t.sidebar_row_height + 28.0))
+            // Only keys from inside the pop-up work while it is open.
+            v.key(.Escape, ui.Mods {}, .Picker(false))
+        }
+    }
+    v.on_input { move e => if e.kind is .Down { .. } { .Send(.Picker(false)) } else { .Pass } }
+}
+
 fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let frame = v.style(ui.Style {
@@ -405,9 +510,7 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
         if busy { v.key(.Escape, ui.Mods {}, .Stop) }
         v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             item(mut v, "attach", "+ Attach", t, false, .Hug, t.padding, .Attach)
-            for m in s.settings.models_of(info.agent) {
-                item(mut v, m, m, t, m == info.model, .Hug, t.padding, .Model(m.clone()))
-            }
+            item(mut v, "model", "${info.model} · ${info.effort} ▾", t, false, .Hug, t.padding, .Picker(true))
             v.col("space", ui.Box { w: .Fill, h: .Fixed(1.0) }) { mut _v => }
             v.row("send", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), align: .Center, style: if busy { halt } else { go } }) { mut v =>
                 v.on_click(if busy { .Stop } else { .Send })
@@ -425,39 +528,40 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let w = chat_width(t, v.vp().w)
     let files_h = if s.draft.files.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
     let h = std.num.max<f32>(v.vp().h - AROUND_CHAT - files_h - s.draft.height(s.wrap()).to_f32() * t.line_height, t.line_height)
-    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        sidebar(s, mut v)
-        v.col("main", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 12.0 } }) { mut v =>
-            if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
-                let project = s.lib.projects[p]
-                let info = project.chats[c]
-                header(s, project, info, w, mut v)
-                // Only an unused chat can still change hands: agents cannot read each other's sessions.
-                let unused = s.chats[at].chat.messages.is_empty()
-                conversation(s, s.chats[at].chat, w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
-                if unused {
-                    v.row("agents", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
-                        for k in fleet.agent.KINDS { item(mut v, k.name(), k.name(), t, k == info.agent, .Hug, t.padding, .Agent(k)) }
-                        v.space()
-                        item(mut v, "copy", if info.own_copy { "✓ Own copy" } else { "Own copy" }, t, info.own_copy, .Hug, t.padding, .OwnCopy)
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+            sidebar(s, mut v)
+            v.col("main", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 12.0 } }) { mut v =>
+                if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
+                    let project = s.lib.projects[p]
+                    let info = project.chats[c]
+                    header(s, project, info, w, mut v)
+                    let unused = s.chats[at].chat.messages.is_empty()
+                    conversation(s, s.chats[at].chat, w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
+                    if unused {
+                        v.row("unused", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
+                            v.space()
+                            item(mut v, "copy", if info.own_copy { "✓ Own copy" } else { "Own copy" }, t, info.own_copy, .Hug, t.padding, .OwnCopy)
+                        }
                     }
-                }
-                v.row("status", ui.Box { w: .Fixed(w), h: .Hug, min_h: t.sidebar_row_height, align: .Center }) { mut v =>
-                    // A long note wraps next to the button instead of being cut off.
-                    v.col("note", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                        v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].is_working() { s.note }
-                        else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, muted)
+                    v.row("status", ui.Box { w: .Fixed(w), h: .Hug, min_h: t.sidebar_row_height, align: .Center }) { mut v =>
+                        // A long note wraps next to the button instead of being cut off.
+                        v.col("note", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].is_working() { s.note }
+                            else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, muted)
+                        }
+                        if s.up > t.line_height * 2.0 { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
                     }
-                    if s.up > t.line_height * 2.0 { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
+                    composer(s, info, w, mut v)
+                    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
+                    if s.header is .Title && !s.chats[at].busy && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
+                } else {
+                    v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
+                    v.text("note", s.note, muted)
+                    if s.lib.projects.find_index({ p => !p.hidden }) is .Some(p) { v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p)) }
                 }
-                composer(s, info, w, mut v)
-                v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
-                if s.header is .Title && !s.chats[at].busy && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
-            } else {
-                v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
-                v.text("note", s.note, muted)
-                if s.lib.projects.find_index({ p => !p.hidden }) is .Some(p) { v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p)) }
             }
         }
+        if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], w, mut v) }
     }
 }

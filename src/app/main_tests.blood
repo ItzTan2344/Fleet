@@ -126,7 +126,7 @@ test "dragging over the conversation selects text that can be copied" {
         let w = ui.Scene.open<Msg>(64, 1100.0, 760.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-        let list = w.slab.shown.presented[w.slab.shown.find(ui.key("root").child("main").child("chat")) ?? 0]
+        let list = w.slab.shown.presented[w.slab.shown.find(ui.key("window").child("root").child("main").child("chat")) ?? 0]
         w.input_with(mut s, .Down { x: list.x + 10.0, y: list.y + 5.0 }, draw, on_test)
         w.input_with(mut s, .Move { x: list.x + 700.0, y: list.y + 30.0 }, draw, on_test)
         w.input_with(mut s, .Up { x: list.x + 700.0, y: list.y + 30.0 }, draw, on_test)
@@ -173,6 +173,41 @@ test "a long draft scrolls to keep the caret in view" {
     e.place(0, false)
     e.key(.End, ui.Mods {}, 7)
     assert e.sel.caret == 3
+}
+
+test "a chat whose reply ended elsewhere is marked until it is opened" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].busy = true
+        open(mut s, "b")
+        finish(mut s, "a")
+        // The mark is saved, so closing Fleet does not lose it.
+        assert fleet.store.load_library("d")?.projects[0].chats[0].unseen
+        open(mut s, "a")
+        assert !fleet.store.load_library("d")?.projects[0].chats[0].unseen
+        s.chats[s.chat_at("a") ?? 0].busy = true
+        finish(mut s, "a")
+        assert !s.lib.projects[0].chats[0].unseen
+    }
+}
+
+test "effort starts at medium, stays within the agent's levels, and keeps still while it replies" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        assert s.lib.projects[0].chats[0].effort == "medium"
+        choose_effort(mut s, 4, true)
+        assert s.sliding && fleet.store.load_library("d")?.projects[0].chats[0].effort == "max"
+        choose_effort(mut s, 5, false)
+        assert !s.sliding && s.lib.projects[0].chats[0].effort == "max"
+        // Antigravity has no such level.
+        choose_agent(mut s, .Antigravity)
+        assert s.lib.projects[0].chats[0].effort == "medium"
+        s.chats[0].busy = true
+        choose_effort(mut s, 0, false)
+        assert s.lib.projects[0].chats[0].effort == "medium"
+    }
 }
 
 test "a chat is renamed, but never to nothing" {

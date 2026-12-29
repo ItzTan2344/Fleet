@@ -10,8 +10,14 @@ pub fn session(folder: str, id: str, tools: str) -> str {
     "{\"cwd\":${fleet.agent.quote(folder)},\"mcpServers\":[${offer}]${which}}"
 }
 
-pub fn model(session: str, name: str) -> str {
-    "{\"sessionId\":${fleet.agent.quote(session)},\"configId\":\"model\",\"value\":${fleet.agent.quote(name)}}"
+/// Changes a setting of the session: `model`, or `thought_level` for the effort.
+pub fn option(session: str, name: str, value: str) -> str {
+    "{\"sessionId\":${fleet.agent.quote(session)},\"configId\":${fleet.agent.quote(name)},\"value\":${fleet.agent.quote(value)}}"
+}
+
+/// Whether the chosen model has effort levels, going by the answer to choosing it.
+pub fn has_efforts(result: std.json.Value) -> bool {
+    fleet.agent.items(fleet.agent.at(result, "configOptions")).find_index({ o => fleet.agent.text_at(o, "id") == "thought_level" }) is .Some(_)
 }
 
 pub fn message(session: str, text: str) -> str {

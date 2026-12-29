@@ -100,11 +100,11 @@ pub fn message(text: str) -> str {
 
 /// Starts Claude with full access in `folder`, on a new session named `id` or resuming it.
 /// `tools` is the program that offers Fleet's own tools, if any.
-pub fn start(folder: str, id: str, resume: bool, model: str, tools: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn start(folder: str, id: str, resume: bool, model: str, effort: str, tools: str) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("claude")
     cmd.cwd = folder.clone()
     for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-              "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--model", model.clone(),
+              "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--model", model.clone(), "--effort", effort.clone(),
               if resume { "--resume" } else { "--session-id" }, id.clone()] {
         std.sys.arg(mut cmd, a)
     }
