@@ -736,6 +736,8 @@ pub fn main() -> u8 {
         if s.draft.doc.len() > 0 { send(mut s, mut runs, mut jobs) }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
+        r.font(FACE_ITALIC, ITALIC_FONT)
+        r.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT)
         // The native window, for the clipboard.
         let host: u64 = 0
         let dropping = false

@@ -28,10 +28,10 @@ pub struct Message {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Look { Blank, You, Agent, Heading, Code, Tool, Detail, Added, Removed }
+pub enum Look { Blank, You, Agent, Heading, Code, TableHead, TableRule, Table, Tool, Detail, Added, Removed }
 
 @derive(Copy, Eq, Show)
-pub enum Ink { Plain, Bold, Code, Link }
+pub enum Ink { Plain, Bold, Italic, BoldItalic, Code, Link, Muted }
 
 /// A stretch of a line in one ink. It starts where the one before it ends.
 @derive(Eq, Show)
@@ -62,6 +62,14 @@ pub struct Chat {
     priv tail: str = ""
     /// Index of the first line drawn from `tail`.
     priv tail_at: u64 = 0
+    /// Raw text of the line before `tail`, in case `tail` turns out to be a table divider.
+    priv prev_tail: str = ""
+    /// Index of the first line drawn from `prev_tail`.
+    priv prev_at: u64 = 0
+    /// Raw rows of a table currently being laid out (empty outside a table).
+    priv table: Vec<str> = []
+    /// Index of the first line drawn from `table`.
+    priv table_at: u64 = 0
     /// Whether `tail` sits inside a code block.
     priv fenced: bool = false
     /// Characters per line.
@@ -91,6 +99,10 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
     if i > 0 && !(m.who is .Tool && c.messages[i - 1].who is .Tool) { c.lines.push(Line { look: .Blank, text: "", at: i }) }
     c.tail = ""
     c.tail_at = c.lines.len()
+    c.prev_tail = ""
+    c.prev_at = c.lines.len()
+    c.table = []
+    c.table_at = c.lines.len()
     c.fenced = false
     if !(m.who is .Tool) {
         if !m.text.is_empty() { c.flow(i, m.text) }
@@ -124,6 +136,172 @@ priv fn Chat.put(mut c: Chat, at: u64, look: Look, text: str, spans: Vec<Span>, 
 
 fn is_fence(text: str) -> bool { text.trim().starts_with("```") }
 
+@derive(Copy, Eq)
+priv enum Align { Left, Center, Right }
+
+priv fn is_table_row(text: str) -> bool {
+    let trimmed = text.trim()
+    !trimmed.is_empty() && !is_fence(trimmed) && trimmed.contains("|")
+}
+
+/// Splits a pipe-separated table row into trimmed cells, respecting inline code spans and `\|`.
+priv fn split_table_row(text: str) -> Vec<str> {
+    let trimmed = text.trim()
+    let n = trimmed.len()
+    let from: u64 = if n > 0 && trimmed.byte(0) == '|' { 1 } else { 0 }
+    let to = n
+    if to > from && trimmed.byte(to - 1) == '|' && !(to >= from + 2 && trimmed.byte(to - 2) == '\\') { to -= 1 }
+    let cells: Vec<str> = []
+    let start = from
+    let i = from
+    let in_code = false
+    while i < to {
+        let b = trimmed.byte(i)
+        if b == '`' { in_code = !in_code; i += 1; continue }
+        if !in_code && b == '\\' && i + 1 < to && trimmed.byte(i + 1) == '|' { i += 2; continue }
+        if !in_code && b == '|' {
+            cells.push(trimmed[start..i].trim().replace("\\|", "|"))
+            start = i + 1
+        }
+        i += 1
+    }
+    cells.push(trimmed[start..to].trim().replace("\\|", "|"))
+    cells
+}
+
+/// Parses a GFM table separator row such as `| --- | :---: | ---: |` into column alignments.
+priv fn parse_table_sep(text: str) -> Option<Vec<Align>> {
+    if !is_table_row(text) { return .None }
+    let raw = split_table_row(text)
+    if raw.is_empty() { return .None }
+    let aligns: Vec<Align> = []
+    for cell in raw {
+        let s = cell.trim()
+        if s.is_empty() { return .None }
+        let left = s.starts_with(":")
+        let right = s.ends_with(":")
+        let a: u64 = if left { 1 } else { 0 }
+        let b: u64 = if right && s.len() > a { s.len() - 1 } else { s.len() }
+        if b <= a { return .None }
+        for i in a..b { if s.byte(i) != '-' { return .None } }
+        aligns.push(if left && right { .Center } else if right { .Right } else { .Left })
+    }
+    .Some(aligns)
+}
+
+priv fn display_width(text: str) -> u64 {
+    let w: u64 = 0
+    for ch in text.chars() { w += char_width(ch) }
+    w
+}
+
+/// Slices `spans` to the byte range `[from, to)` of a wrapped piece.
+priv fn slice_spans(spans: Vec<Span>, from: u64, to: u64) -> Vec<Span> {
+    let own: Vec<Span> = []
+    let start: u64 = 0
+    for s in spans {
+        if s.to > from && start < to {
+            own.push(Span { to: std.num.min<u64>(s.to, to) - from, ink: s.ink, link: s.link.clone() })
+        }
+        start = s.to
+    }
+    own
+}
+
+/// Emits one formatted table row (header or body), wrapping cells that exceed their column width.
+priv fn Chat.put_table_row(mut c: Chat, at: u64, look: Look, cells: Vec<(str, Vec<Span>)>, widths: Vec<u64>, aligns: Vec<Align>) {
+    let cols = widths.len()
+    let wrapped: Vec<Vec<(str, Vec<Span>)>> = []
+    let height: u64 = 1
+    for j in 0..cols {
+        let (plain, spans) = if j < cells.len() { (cells[j].0.clone(), cells[j].1.clone()) } else { ("", Vec.new<Span>()) }
+        let pieces: Vec<(str, Vec<Span>)> = []
+        let from: u64 = 0
+        for piece in wrap(plain, widths[j]) {
+            let to = from + piece.len()
+            pieces.push((piece.clone(), slice_spans(spans, from, to)))
+            from = to
+        }
+        if pieces.len() > height { height = pieces.len() }
+        wrapped.push(pieces)
+    }
+    for r in 0..height {
+        let text: str = ""
+        let spans: Vec<Span> = []
+        for j in 0..cols {
+            if j > 0 {
+                text.push(" │ ")
+                spans.push(Span { to: text.len(), ink: .Muted })
+            }
+            let (piece, own) = if r < wrapped[j].len() { (wrapped[j][r].0.clone(), wrapped[j][r].1.clone()) } else { ("", Vec.new<Span>()) }
+            let w = display_width(piece)
+            let pad = if widths[j] > w { widths[j] - w } else { 0 }
+            let align: Align = if j < aligns.len() { aligns[j] } else { .Left }
+            let left_pad: u64 = match align { .Left => 0, .Right => pad, .Center => pad / 2 }
+            let right_pad = pad - left_pad
+            if left_pad > 0 {
+                for _ in 0..left_pad { text.push(" ") }
+                spans.push(Span { to: text.len(), ink: .Plain })
+            }
+            let base = text.len()
+            text.push(piece)
+            if own.is_empty() {
+                if !piece.is_empty() { spans.push(Span { to: text.len(), ink: .Plain }) }
+            } else {
+                for s in own { spans.push(Span { to: base + s.to, ink: s.ink, link: s.link.clone() }) }
+            }
+            if right_pad > 0 {
+                for _ in 0..right_pad { text.push(" ") }
+                spans.push(Span { to: text.len(), ink: .Plain })
+            }
+        }
+        c.lines.push(Line { look, text, at, spans })
+    }
+}
+
+/// Lays out a GFM table (`rows[0]` header, `rows[1]` separator, `rows[2..]` body rows).
+priv fn Chat.lay_table(mut c: Chat, at: u64, rows: Vec<str>) {
+    if rows.len() < 2 { return }
+    let aligns = parse_table_sep(rows[1]) ?? return
+    let parsed: Vec<Vec<(str, Vec<Span>)>> = []
+    let cols = aligns.len()
+    for i in 0..rows.len() {
+        if i == 1 { continue }
+        let raw = split_table_row(rows[i])
+        if i == 0 && raw.len() > cols { cols = raw.len() }
+        let cells: Vec<(str, Vec<Span>)> = []
+        for cell in raw { cells.push(inline(cell)) }
+        parsed.push(cells)
+    }
+    if cols == 0 || parsed.is_empty() { return }
+    let widths = Vec.filled<u64>(cols, 1)
+    for row in parsed {
+        for j in 0..std.num.min<u64>(row.len(), cols) {
+            let w = display_width(row[j].0)
+            if w > widths[j] { widths[j] = w }
+        }
+    }
+    let sep_total = if cols > 1 { (cols - 1) * 3 } else { 0 }
+    let avail = if c.wrap > sep_total { c.wrap - sep_total } else { cols }
+    let sum: u64 = 0
+    for w in widths { sum += w }
+    while sum > avail {
+        let best: u64 = 0
+        for j in 1..cols { if widths[j] > widths[best] { best = j } }
+        if widths[best] <= 1 { break }
+        widths[best] -= 1
+        sum -= 1
+    }
+    c.put_table_row(at, .TableHead, parsed[0], widths, aligns)
+    let rule: str = ""
+    for j in 0..cols {
+        if j > 0 { rule.push("─┼─") }
+        for _ in 0..widths[j] { rule.push("─") }
+    }
+    c.lines.push(Line { look: .TableRule, text: rule, at })
+    for i in 1..parsed.len() { c.put_table_row(at, .Table, parsed[i], widths, aligns) }
+}
+
 /// Reads the link `[label](target)` that starts at `at`, as (label, target, end).
 priv fn link_at(text: str, at: u64) -> Option<(str, str, u64)> {
     let mid = text.find_from("](", at + 1) ?? return .None
@@ -151,30 +329,123 @@ priv fn link_at(text: str, at: u64) -> Option<(str, str, u64)> {
     .None
 }
 
-/// Takes the marks out of `**bold**` and `` `code` ``, and shows only the label of a `[label](target)`.
+priv fn is_alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn text_ink(bold: bool, italic: bool) -> Ink {
+    if bold && italic { .BoldItalic }
+    else if bold { .Bold }
+    else if italic { .Italic }
+    else { .Plain }
+}
+
+/// Whether `text` has a valid closing italic mark (`*` or `_`) at or after `from`.
+priv fn has_close_italic(text: str, from: u64, mark: u8) -> bool {
+    let n = text.len()
+    let i = from
+    while i < n {
+        let b = text.byte(i)
+        if b == '`' {
+            let end = text.find_from("`", i + 1) ?? 0
+            if end > i + 1 { i = end + 1; continue }
+        }
+        if b == '*' && mark == '*' && i + 1 < n && text.byte(i + 1) == '*' {
+            if i + 2 < n && text.byte(i + 2) == '*' && i > from && text.byte(i - 1) != ' ' { return true }
+            while i < n && text.byte(i) == '*' { i += 1 }
+            continue
+        }
+        if b == '_' && mark == '_' && i + 1 < n && text.byte(i + 1) == '_' {
+            while i < n && text.byte(i) == '_' { i += 1 }
+            continue
+        }
+        if b == mark && i > from && text.byte(i - 1) != ' ' {
+            if mark == '*' { return true }
+            if i + 1 == n || !is_alnum(text.byte(i + 1)) { return true }
+        }
+        i += 1
+    }
+    false
+}
+
+/// Reads a bare `http://` or `https://` address starting at `at`, returning its end byte.
+priv fn bare_url_at(text: str, at: u64, bold: bool, italic_mark: u8) -> Option<u64> {
+    let n = text.len()
+    let prefix: u64 = if text[at..n].starts_with("https://") { 8 }
+        else if text[at..n].starts_with("http://") { 7 }
+        else { return .None }
+    if at > 0 && (is_alnum(text.byte(at - 1)) || text.byte(at - 1) == '_') { return .None }
+    let end = at + prefix
+    while end < n {
+        let b = text.byte(end)
+        if b <= ' ' || b == '<' || b == '>' || b == '"' || b == '\'' || b == '`' || b == '{' || b == '}' || b == '|' || b == '\\' || b == '^' { break }
+        end += 1
+    }
+    while end > at + prefix {
+        let last = text.byte(end - 1)
+        if last == '.' || last == ',' || last == '!' || last == '?' || last == ':' || last == ';' {
+            end -= 1
+        } else if (bold || italic_mark == '*') && last == '*' {
+            end -= 1
+        } else if italic_mark == '_' && last == '_' {
+            end -= 1
+        } else if last == ')' || last == ']' {
+            let open: u8 = if last == ')' { '(' } else { '[' }
+            let opens: u64 = 0
+            let closes: u64 = 0
+            for i in at + prefix..end {
+                if text.byte(i) == open { opens += 1 }
+                if text.byte(i) == last { closes += 1 }
+            }
+            if closes > opens { end -= 1 } else { break }
+        } else { break }
+    }
+    if end <= at + prefix { return .None }
+    .Some(end)
+}
+
+/// Takes the marks out of `**bold**`, `*italic*`, `_italic_` and `` `code` ``, shows only the label
+/// of a `[label](target)`, and makes bare `http://` and `https://` addresses clickable.
 /// Marks without a partner stay as typed.
 pub fn inline(text: str) -> (str, Vec<Span>) {
     let out: str = ""
     let spans: Vec<Span> = []
     let n = text.len()
     let bold = false
+    let italic_mark: u8 = 0
     let from: u64 = 0
     let at: u64 = 0
     while at < n {
         let b = text.byte(at)
         let code_end = if b == '`' { text.find_from("`", at + 1) ?? 0 } else { 0 }
-        let star = b == '*' && at + 1 < n && text.byte(at + 1) == '*'
-        let opens = star && !bold && at + 3 < n && text.byte(at + 2) != ' ' && (text.find_from("**", at + 3) ?? 0) > 0
+        let star2 = b == '*' && at + 1 < n && text.byte(at + 1) == '*'
+        let opens_bold = star2 && !bold && at + 3 < n && text.byte(at + 2) != ' ' && (text.find_from("**", at + 3) ?? 0) > 0
+        let closes_bold = star2 && bold
+        let opens_star = b == '*' && !star2 && italic_mark == 0 && at + 2 < n && text.byte(at + 1) != ' ' && has_close_italic(text, at + 1, '*')
+        let closes_star = b == '*' && !star2 && italic_mark == '*' && at > 0 && text.byte(at - 1) != ' '
+        let opens_under = b == '_' && italic_mark == 0 && at + 2 < n && text.byte(at + 1) != ' ' && text.byte(at + 1) != '_'
+            && (at == 0 || !is_alnum(text.byte(at - 1))) && has_close_italic(text, at + 1, '_')
+        let closes_under = b == '_' && italic_mark == '_' && at > 0 && text.byte(at - 1) != ' ' && (at + 1 == n || !is_alnum(text.byte(at + 1)))
         let link: Option<(str, str, u64)> = if b == '[' { link_at(text, at) } else { .None }
-        if code_end > at + 1 || opens || (star && bold) || link is .Some(_) {
+        let url_end: Option<u64> = if b == 'h' { bare_url_at(text, at, bold, italic_mark) } else { .None }
+        if code_end > at + 1 || opens_bold || closes_bold || opens_star || closes_star || opens_under || closes_under || link is .Some(_) || url_end is .Some(_) {
             if at > from {
                 out.push(text[from..at])
-                spans.push(Span { to: out.len(), ink: if bold { .Bold } else { .Plain } })
+                spans.push(Span { to: out.len(), ink: text_ink(bold, italic_mark != 0) })
             }
-            if star { bold = !bold; at += 2 }
+            if opens_bold || closes_bold { bold = !bold; at += 2 }
+            else if opens_star { italic_mark = '*'; at += 1 }
+            else if closes_star { italic_mark = 0; at += 1 }
+            else if opens_under { italic_mark = '_'; at += 1 }
+            else if closes_under { italic_mark = 0; at += 1 }
             else if link is .Some((label, target, end)) {
                 out.push(label)
                 spans.push(Span { to: out.len(), ink: .Link, link: target.clone() })
+                at = end
+            } else if url_end is .Some(end) {
+                let url = text[at..end].clone()
+                out.push(url)
+                spans.push(Span { to: out.len(), ink: .Link, link: url })
                 at = end
             } else {
                 out.push(text[at + 1..code_end])
@@ -182,11 +453,19 @@ pub fn inline(text: str) -> (str, Vec<Span>) {
                 at = code_end + 1
             }
             from = at
+        } else if star2 {
+            // Leave an unmatched `**` whole so its second `*` is not read as italic.
+            at += 2
+        } else if b == '_' && at + 1 < n && text.byte(at + 1) == '_' {
+            // Leave `__` (such as `__init__`) untouched.
+            while at < n && text.byte(at) == '_' { at += 1 }
         } else { at += 1 }
     }
     if n > from {
         out.push(text[from..n])
-        if spans.len() > 0 || bold { spans.push(Span { to: out.len(), ink: if bold { .Bold } else { .Plain } }) }
+        if spans.len() > 0 || bold || italic_mark != 0 {
+            spans.push(Span { to: out.len(), ink: text_ink(bold, italic_mark != 0) })
+        }
     }
     (out, spans)
 }
@@ -289,20 +568,74 @@ pub fn wrap(text: str, max: u64) -> Vec<str> {
     out
 }
 
-/// Adds text to the lines of message `at`. Only its last paragraph is wrapped again.
+/// Adds text to the lines of message `at`. Only its last paragraph (or active table) is laid out again.
 priv fn Chat.flow(mut c: Chat, at: u64, text: str) {
     let you = c.messages[at].who is .You
     let parts = text.split("\n")
     for i in 0..parts.len() {
         if i > 0 {
-            if is_fence(c.tail) { c.fenced = !c.fenced }
+            if !you && !c.fenced {
+                if !c.table.is_empty() {
+                    if is_table_row(c.tail) { c.table.push(c.tail.clone()) }
+                    else { c.table = []; c.prev_tail = c.tail.clone(); c.prev_at = c.tail_at }
+                } else if is_fence(c.tail) {
+                    c.fenced = !c.fenced
+                    c.prev_tail = ""
+                } else {
+                    c.prev_tail = c.tail.clone()
+                    c.prev_at = c.tail_at
+                }
+            } else if !you && is_fence(c.tail) {
+                c.fenced = !c.fenced
+                c.prev_tail = ""
+            }
             c.tail = ""
             c.tail_at = c.lines.len()
         }
         c.tail.push(parts[i])
-        while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
         let tail = c.tail.clone()
-        if you { c.put(at, .You, tail, [], c.wrap, 0, 0) } else { c.lay_reply(at, tail) }
+        if you {
+            while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
+            c.put(at, .You, tail, [], c.wrap, 0, 0)
+        } else if !c.fenced && !c.table.is_empty() {
+            if c.table.len() == 1 {
+                if parse_table_sep(tail) is .Some(_) {
+                    while c.lines.len() > c.table_at { let _ = c.lines.pop() ?? break }
+                    let rows = c.table.clone()
+                    rows.push(tail)
+                    c.lay_table(at, rows)
+                } else {
+                    // The second line stopped looking like a table divider; lay both lines normally.
+                    let header = c.table[0].clone()
+                    while c.lines.len() > c.table_at { let _ = c.lines.pop() ?? break }
+                    c.table = []
+                    c.prev_at = c.table_at
+                    c.prev_tail = header.clone()
+                    c.lay_reply(at, header)
+                    c.tail_at = c.lines.len()
+                    c.lay_reply(at, tail)
+                }
+            } else if is_table_row(tail) {
+                while c.lines.len() > c.table_at { let _ = c.lines.pop() ?? break }
+                let rows = c.table.clone()
+                rows.push(tail)
+                c.lay_table(at, rows)
+            } else {
+                while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
+                c.lay_reply(at, tail)
+            }
+        } else if !c.fenced && !c.prev_tail.is_empty() && is_table_row(c.prev_tail) && parse_table_sep(tail) is .Some(_) {
+            while c.lines.len() > c.prev_at { let _ = c.lines.pop() ?? break }
+            c.table_at = c.prev_at
+            c.table = [c.prev_tail.clone()]
+            c.prev_tail = ""
+            let rows = c.table.clone()
+            rows.push(tail)
+            c.lay_table(at, rows)
+        } else {
+            while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
+            c.lay_reply(at, tail)
+        }
     }
 }
 

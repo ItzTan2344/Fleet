@@ -294,6 +294,8 @@ pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     let g = Stage { w: ui.Scene.open<Msg>(64, w, h), sh: ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: .Scale1x }) }
     defer g.sh.close()
     if !g.sh.is_open() { std.sys.Stdio.eprintln("Could not open an offscreen surface"); return 2 }
+    let _ = g.sh.font(FACE_ITALIC, ITALIC_FONT, 0u8)
+    let _ = g.sh.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT, 0u8)
     paint(a.s, mut g)
     let lines = script.lines()
     for i in 0..lines.len() {

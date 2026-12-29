@@ -43,11 +43,13 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 ## Everyday comfort
 
-- **Only the formatting replies really use:** bold, inline code, headings, lists, code blocks and links. Anything else, such
-  as tables and italics, shows as Claude wrote it. Your own messages are never reformatted. Copying gives the text as shown, without the marks.
+- **Only the formatting replies really use:** bold, italics, inline code, headings, lists, code blocks, tables and links.
+  Tables are laid out in the monospace face with box-drawing dividers so columns line up inside Fleet's fixed-height lines.
+  Your own messages are never reformatted. Copying gives the text as shown, without the marks.
 - **A link never runs anything.** An agent wrote it, so a file is shown in its folder instead of opened: it could be a
   program. Only web pages (`http`, `https`) and files on this computer work. A file on another computer is refused,
-  because asking for it alone can send that computer the user's Windows login. An address without a label stays plain text.
+  because asking for it alone can send that computer the user's Windows login. Bare `http://` and `https://` web
+  addresses are clickable too, without eating trailing punctuation.
 - **Own message box.** Blood's one-line field drops line breaks and its larger editor does not take keys on Windows,
   so Fleet draws the box itself. Enter sends, Shift+Enter starts a new line, and it scrolls after 8 lines.
 - **Removing a project only hides it.** Its folder and chats stay, and adding the folder again brings the chats back.
