@@ -61,3 +61,16 @@ wait 20
 expect Delegate task agy-subtask-2
 expect Waited: completed - You said: agy-subtask-2
 shot together.png
+
+# A chat attached while the agent is replying goes along with the message.
+project src
+say slow
+sleep 0.5
+expect Working on it
+click + Chat
+click remember secret-alpha-42
+say readchat now
+wait 20
+expect Attached chat: remember secret-alpha-42
+expect Read chat
+expect secret-alpha-42

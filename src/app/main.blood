@@ -41,6 +41,8 @@ enum Msg {
     DraftScroll(bool)
     Send
     Stop
+    /// Take this choice as an answer to the agent's question, or drop it again where several fit.
+    Choose(u64)
     /// Show or hide the details of the tool at this message.
     Toggle { at: u64, view_h: f32 }
     /// Collect what the agents have written.
@@ -91,6 +93,12 @@ struct Picked {
 /// What the header of the open chat shows.
 enum Header { Title, Renaming(str), Deleting }
 
+/// Questions an agent is waiting for. `id` is empty when an ordinary message answers them.
+struct Asking {
+    id: str
+    questions: Vec<fleet.agent.Question>
+}
+
 /// A chat held in memory: the one on screen, and any still being answered.
 struct OpenChat {
     id: str
@@ -102,6 +110,26 @@ struct OpenChat {
     failed: bool = false
     /// Whether something arrived since the last save.
     unsaved: bool = false
+    /// What the agent asked, oldest first. The first is on screen.
+    asks: Vec<Asking> = []
+    /// Answers given so far to the first of `asks`, one for each question.
+    answers: Vec<Vec<str>> = []
+    /// Choices taken for the question on screen, when several fit.
+    picks: Vec<str> = []
+}
+
+/// The question on screen.
+fn OpenChat.question(c: OpenChat) -> Option<fleet.agent.Question> {
+    if c.asks.is_empty() { .None } else { c.asks[0].questions.get_cloned(c.answers.len()) }
+}
+
+/// Whether the agent does nothing until its question is answered.
+fn OpenChat.is_waiting(c: OpenChat) -> bool { c.asks.find_index({ a => !a.id.is_empty() }) is .Some(_) }
+
+/// Takes the question at `i` off, with the answers begun for it.
+fn OpenChat.drop_ask(mut c: OpenChat, i: u64) {
+    let _ = c.asks.remove(i) ?? return
+    if i == 0 { c.answers = []; c.picks = [] }
 }
 
 /// A delegated child's result waiting to be delivered to its parent chat once idle.
@@ -169,8 +197,9 @@ fn State.is_busy(s: State, id: str) -> bool {
     if s.chat_at(id) is .Some(i) { s.chats[i].busy } else { false }
 }
 
+/// Whether some agent is replying, not counting those that wait for the user. One being stopped still counts.
 fn State.any_busy(s: State) -> bool {
-    for c in s.chats { if c.busy { return true } }
+    for c in s.chats { if c.busy && (c.stopping || !c.is_waiting()) { return true } }
     false
 }
 
@@ -181,7 +210,7 @@ fn State.is_working(s: State, id: str) -> bool {
 fn State.any_unsaved(s: State) -> bool { s.chats.find_index({ c => c.unsaved }) is .Some(_) }
 
 /// Forgets the chats that nobody needs in memory, except `id`.
-fn State.tidy(mut s: State, id: str) { s.chats.retain({ c => c.is_working() || c.unsaved || c.id == id }) }
+fn State.tidy(mut s: State, id: str) { s.chats.retain({ c => c.is_working() || c.unsaved || !c.asks.is_empty() || c.id == id }) }
 
 fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(s.up - dy, 0.0, most) }
 
@@ -428,7 +457,11 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
     let r = run_at(runs, id) ?? return "The agent is gone"
     let out = if fresh { runs[r].link.hello() } else { "" }
     out.push(runs[r].link.send(with_files(text, files, chats)))
-    try { runs[r].child.write_all(out)? } catch { e => { stop(mut s, mut runs, r); return "Could not reach ${info.agent.name()}: ${e}" } }
+    try { runs[r].child.write_all(out)? } catch { e => {
+        // `pump` ends a reply that was running, with what had still arrived.
+        if !s.is_busy(id) { stop(mut s, mut runs, r) }
+        return "Could not reach ${info.agent.name()}: ${e}"
+    } }
     runs[r].rests = 0
     ""
 }
@@ -446,21 +479,22 @@ fn chat_labels(lib: fleet.store.Library, ids: Vec<str>) -> Vec<str> {
     out
 }
 
-/// Adds a message to a chat and sends it. Returns what went wrong, or nothing.
+/// Adds a message to a chat and sends it, also while the agent is replying. Returns what went wrong, or nothing.
 fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let at = s.chat_at(id) ?? return "This chat is not open"
     let info = s.lib.projects[p].chats[c].clone()
     if info.own_copy && info.folder.is_empty() {
-        // The message goes out once the copy is made.
+        // The message goes out once the copy is made, with any that follow until then.
         let cmd = git(s.lib.projects[p].path, ["worktree", "add", "--quiet", "-b", fleet.store.branch_of(id), fleet.store.copy_path(s.dir, id)])
-        if !start_job(mut s, mut jobs, .Copy(id.clone()), cmd) { return s.note.clone() }
+        if !s.chats[at].busy && !start_job(mut s, mut jobs, .Copy(id.clone()), cmd) { return s.note.clone() }
     } else {
         let why = deliver(mut s, mut runs, id, text, files, chats)
         if !why.is_empty() { return why }
     }
     s.note = ""
-    s.chats[at].chat.ask_with_chats(text, files, chats)
+    // Antigravity sends whole paragraphs and does not mark where one begins.
+    if s.chats[at].busy && !(info.agent is .Antigravity) { s.chats[at].chat.ask_into(text, files, chats) } else { s.chats[at].chat.ask_with_chats(text, files, chats) }
     s.chats[at].busy = true
     s.chats[at].failed = false
     save_chat(mut s, at)
@@ -470,6 +504,49 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
         save_library(mut s)
     }
     ""
+}
+
+/// Answers the question on screen. Once all that were asked together have an answer, they go to the agent.
+/// Returns what went wrong, or nothing.
+fn answer(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, chosen: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let at = s.chat_at(id) ?? return "This chat is not open"
+    let ask = s.chats[at].asks[0].clone()
+    let answers = s.chats[at].answers.clone()
+    answers.push(chosen.clone())
+    if answers.len() == ask.questions.len() {
+        let said = std.text.join(["${ask.questions[i].text} ${std.text.join(answers[i], ", ")}" for i in 0..answers.len()], "\n")
+        if ask.id.is_empty() {
+            let why = post(mut s, mut runs, mut jobs, id, said, [], [])
+            if !why.is_empty() { return why }
+        } else {
+            let r = run_at(runs, id) ?? return "The agent is gone"
+            // If the agent has just ended, `pump` says so in the chat.
+            let _ = try runs[r].child.write_all(runs[r].link.answer(ask.id, answers))
+            s.chats[at].chat.ask(said, [])
+            save_chat(mut s, at)
+        }
+        s.chats[at].drop_ask(0)
+    } else {
+        s.chats[at].answers = answers
+        s.chats[at].picks = []
+    }
+    s.note = ""
+    s.up = 0.0
+    ""
+}
+
+fn choose(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, i: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let id = s.lib.open.clone()
+    let at = s.chat_at(id) ?? return
+    let q = s.chats[at].question() ?? return
+    if i >= q.choices.len() || s.chats[at].stopping { return }
+    let label = q.choices[i].label.clone()
+    if q.several {
+        if s.chats[at].picks.contains(label) { s.chats[at].picks.retain({ p => p != label }) } else { s.chats[at].picks.push(label) }
+        return
+    }
+    let why = answer(mut s, mut runs, mut jobs, id, [label])
+    if !why.is_empty() { s.note = why }
 }
 
 fn now_unix() -> u64 needs { std.sys.Clock } {
@@ -498,9 +575,16 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
         s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
         return
     }
-    if s.is_busy(id) || (text.is_empty() && files.is_empty() && chats.is_empty()) { return }
+    let at = s.chat_at(id) ?? return
+    let asked = s.chats[at].question() is .Some(_)
+    let chosen = if asked { s.chats[at].picks.clone() } else { [] }
+    if text.is_empty() && files.is_empty() && chats.is_empty() && chosen.is_empty() { return }
+    if s.chats[at].stopping { s.note = "Still stopping. Send it again in a moment."; return }
     if is_attaching(jobs) { s.note = "Still waiting for the files to attach."; return }
-    let why = post(mut s, mut runs, mut jobs, id, text, files, chats)
+    let why = if asked {
+        if !text.is_empty() || !files.is_empty() || !chats.is_empty() { chosen.push(with_files(text, files, chats)) }
+        answer(mut s, mut runs, mut jobs, id, chosen)
+    } else { post(mut s, mut runs, mut jobs, id, text, files, chats) }
     if !why.is_empty() { s.note = why; return }
     let _ = s.drafts.remove(id)
     s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
@@ -564,6 +648,7 @@ fn describe(name: str, input: str, folder: str) -> str {
         "WebSearch" => "Search the web"
         "Task" => "Subagent"
         "Agent" => "Subagent"
+        "AskUserQuestion" => "Ask a question"
         _ => name
     }
     let what = if input.starts_with("${folder}\\") { input[folder.len() + 1..input.len()].clone() } else { input.clone() }
@@ -643,6 +728,11 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             s.chats[at].chat.notice(label)
             false
         }
+        .Ask { id: ask, questions } => { s.chats[at].asks.push(Asking { id: ask.clone(), questions: questions.clone() }); false }
+        .Unask(ask) => {
+            if s.chats[at].asks.find_index({ a => a.id == ask }) is .Some(i) { s.chats[at].drop_ask(i) }
+            false
+        }
         // `pump` has already acted on it.
         .Start { .. } | .Context { .. } | .Usage(_) => false
         .Failed(why) => {
@@ -659,6 +749,11 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
 
 fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     let at = s.chat_at(id) ?? return
+    // A question that an ordinary message answers can still be answered after the reply, unless the user stopped it.
+    for i in 0..s.chats[at].asks.len() {
+        let last = s.chats[at].asks.len() - 1 - i
+        if s.chats[at].stopping || !s.chats[at].asks[last].id.is_empty() { s.chats[at].drop_ask(last) }
+    }
     let was_stopping = s.chats[at].stopping
     let was_failed = s.chats[at].failed
     s.chats[at].busy = false
@@ -752,8 +847,8 @@ fn cancel_task(mut s: State, mut runs: Vec<Run>, req: fleet.store.TaskRequest) n
     let info = s.lib.projects[p].chats[c].clone()
     if run_at(runs, id) is .Some(r) { stop(mut s, mut runs, r) }
     if s.chat_at(id) is .Some(at) {
-        s.chats[at].stopping = true
         if s.chats[at].busy {
+            s.chats[at].stopping = true
             let _ = apply(mut s, id, .Failed("Cancelled"))
             finish(mut s, id)
         }
@@ -890,6 +985,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
         .Send => send(mut s, mut runs, mut jobs)
         .Stop => stop_reply(mut s, mut runs)
+        .Choose(i) => { choose(mut s, mut runs, mut jobs, i); cmds.focus(draft_id()) }
         .Toggle { at, view_h } => toggle(mut s, at, view_h)
         .Tick => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); poll_jobs(mut s, mut runs, mut jobs) }
         .Rest => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); rest(mut s, mut runs) }

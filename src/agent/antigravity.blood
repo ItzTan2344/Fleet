@@ -1,7 +1,7 @@
 /// Talks to `agy acp`, Antigravity's server for the open Agent Client Protocol.
 namespace fleet.antigravity
 
-pub const HELLO: str = "{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":\"fleet\",\"title\":\"Fleet\",\"version\":\"0.1.0\"}}"
+pub const HELLO: str = "{\"protocolVersion\":1,\"clientCapabilities\":{\"elicitation\":{\"form\":{}}},\"clientInfo\":{\"name\":\"fleet\",\"title\":\"Fleet\",\"version\":\"0.1.0\"}}"
 
 /// Opens a session, or resumes `id` when it is not empty.
 pub fn session(l: fleet.agent.Link) -> str {
@@ -24,6 +24,50 @@ pub fn message(session: str, text: str) -> str {
     "{\"sessionId\":${fleet.agent.quote(session)},\"prompt\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
 }
 
+/// The questions in a form. Each may come with a second field, named after it, for an answer in the user's own words.
+/// Empty when the form has fields Fleet cannot show.
+pub fn questions(form: std.json.Value) -> Vec<fleet.agent.Question> {
+    let out: Vec<fleet.agent.Question> = []
+    for key in fields(form) {
+        let q = fleet.agent.at(form, key)
+        let kind = fleet.agent.text_at(q, "type")
+        if kind != "string" && kind != "array" { return [] }
+        let choices = [fleet.agent.Choice { label: fleet.agent.text_at(o, "title") } for o in options(q)]
+        out.push(fleet.agent.Question { text: fleet.agent.text_at(q, "title"), choices, several: kind == "array" })
+    }
+    out
+}
+
+/// The result that fills in the form.
+pub fn answer(form: std.json.Value, answers: Vec<Vec<str>>) -> str {
+    let out: Vec<str> = []
+    let keys = fields(form)
+    for i in 0..keys.len() {
+        let q = fleet.agent.at(form, keys[i])
+        let chosen: Vec<str> = []
+        let own: Vec<str> = []
+        for a in answers[i] {
+            let found = options(q).find_index({ o => fleet.agent.text_at(o, "title") == a })
+            if found is .Some(n) { chosen.push(fleet.agent.quote(fleet.agent.text_at(options(q)[n], "const"))) } else { own.push(a.clone()) }
+        }
+        let words = fleet.agent.quote(std.text.join(own, ", "))
+        if fleet.agent.text_at(q, "type") == "array" { out.push("${fleet.agent.quote(keys[i])}:[${std.text.join(chosen, ",")}]") }
+        else if !chosen.is_empty() { out.push("${fleet.agent.quote(keys[i])}:${chosen[0]}") }
+        if !own.is_empty() { out.push("${fleet.agent.quote(if options(q).is_empty() { keys[i].clone() } else { "${keys[i]}_other" })}:${words}") }
+    }
+    "{\"action\":\"accept\",\"content\":{${std.text.join(out, ",")}}}"
+}
+
+priv fn fields(form: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if form is .Object { keys, .. } { for i in 0..keys.len() { if !keys.get(i).ends_with("_other") { out.push(keys.get(i).clone()) } } }
+    out
+}
+
+priv fn options(q: std.json.Value) -> Vec<std.json.Value> {
+    fleet.agent.items(fleet.agent.at(if fleet.agent.text_at(q, "type") == "array" { fleet.agent.at(q, "items") } else { q.clone() }, if fleet.agent.text_at(q, "type") == "array" { "anyOf" } else { "oneOf" }))
+}
+
 /// Reads one session update.
 pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
     let id = fleet.agent.text_at(update, "toolCallId")
@@ -40,6 +84,7 @@ pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
                 "read" => "Read"
                 _ => ""
             }
+            if fleet.agent.text_at(update, "name") == "ask_question" { return [.Tool { id, name: "Ask a question", input: "" }] }
             if verb.is_empty() || places.is_empty() { return [.Tool { id, name: title, input: "" }] }
             [.Tool { id, name: verb, input: fleet.agent.text_at(places[0], "path") }]
         }

@@ -15,12 +15,29 @@ pub fn message(thread: str, text: str, effort: str) -> str {
     "{\"threadId\":${fleet.agent.quote(thread)},\"effort\":${fleet.agent.quote(effort)},\"input\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
 }
 
+/// Adds a message to the running reply `turn`.
+pub fn steer(thread: str, turn: str, text: str) -> str {
+    "{\"threadId\":${fleet.agent.quote(thread)},\"expectedTurnId\":${fleet.agent.quote(turn)},\"input\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}"
+}
+
+/// Codex asks in a message that arrives whole, and takes the answer as an ordinary message.
+priv fn spoke(item: std.json.Value) -> Vec<fleet.agent.Event> {
+    let questions: Vec<fleet.agent.Question> = []
+    for q in fleet.agent.items(fleet.agent.at(item, "questions")) {
+        let choices: Vec<fleet.agent.Choice> = []
+        for o in fleet.agent.items(fleet.agent.at(q, "options")) { if o is .Str { value } { choices.push(fleet.agent.Choice { label: value.clone() }) } }
+        questions.push(fleet.agent.Question { text: fleet.agent.text_at(q, "title"), choices })
+    }
+    if questions.is_empty() { return [.Block] }
+    [.Block, .Text(fleet.agent.text_at(item, "text")), .Ask { id: "", questions }]
+}
+
 /// Reads one notification.
 pub fn parse(method: str, params: std.json.Value) -> Vec<fleet.agent.Event> {
     let item = fleet.agent.at(params, "item")
     match method {
         "item/agentMessage/delta" => [.Text(fleet.agent.text_at(params, "delta"))]
-        "item/started" => if fleet.agent.text_at(item, "type") == "agentMessage" { [.Block] } else { began(item) }
+        "item/started" => if fleet.agent.text_at(item, "type") == "agentMessage" { spoke(item) } else { began(item) }
         "item/completed" => ended(item)
         "thread/tokenUsage/updated" => token_usage(fleet.agent.at(params, "tokenUsage"))
         "thread/compacted" => [.Compacted { before: 0, after: 0 }]

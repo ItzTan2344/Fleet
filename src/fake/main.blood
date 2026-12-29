@@ -5,7 +5,7 @@
 /// `stream` writes for ten seconds, `fail` ends in an error, `crash` ends the program, `where` names the folder it works
 /// in, `helper` has a helper agent run a command, `later` leaves work running and goes on by itself two seconds after the
 /// reply, `litter` leaves a file there, `commit` commits in it, and `delegate TEXT` asks Fleet to start another chat with TEXT, when Fleet offers
-/// that. `effort` names the effort it was given. Anything else is repeated back.
+/// that. A message starting with `question` asks the user two things and says what came back. `effort` names the effort it was given. Anything else is repeated back.
 namespace fleet.fake
 
 /// Which program this stands in for, going by how Fleet starts it.
@@ -97,6 +97,22 @@ priv fn mcp_tool_line(k: fleet.agent.Kind, id: str, tool: str, args: str) -> str
         .Claude => "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":${fleet.agent.quote(id)},\"name\":\"mcp__fleet__${tool}\",\"input\":${args}}]},\"parent_tool_use_id\":null}\n"
         .Codex => note("item/started", "\"item\":{\"type\":\"mcpToolCall\",\"id\":${fleet.agent.quote(id)},\"server\":\"fleet\",\"tool\":${fleet.agent.quote(tool)},\"arguments\":${args}}")
         .Antigravity => note("session/update", "\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":${fleet.agent.quote(id)},\"name\":\"call_mcp_tool\",\"kind\":\"execute\",\"title\":\"MCP Tool ${tool}\",\"rawInput\":{\"Arguments\":${args},\"ServerName\":\"fleet\",\"ToolName\":${fleet.agent.quote(tool)}}}")
+    }
+}
+
+/// Asks for a color and for fruits. Codex goes on meanwhile, the others wait.
+priv fn question_lines(k: fleet.agent.Kind) -> str {
+    match k {
+        .Claude => r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[]}}]},"parent_tool_use_id":null}
+{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","display_name":"AskUserQuestion","input":{"questions":[{"question":"Which color do you like?","header":"Color","options":[{"label":"Red","description":"Warm and loud. Most people notice it first, which is why warning signs, fire engines and sale stickers use it, and it stays readable from far away even in poor light"},{"label":"Blue","description":"Calm"}],"multiSelect":false},{"question":"Which fruits do you like?","header":"Fruits","options":[{"label":"Apple","description":"Apple"},{"label":"Pear","description":"Pear"},{"label":"Plum","description":"Plum"}],"multiSelect":true}]},"tool_use_id":"q","requires_user_interaction":true}}
+"##
+        .Codex => note("item/started", r##""item":{"type":"agentMessage","id":"q","text":"Which color do you like?\n- Red\n- Blue\n\nWhich fruits do you like?","phase":"final_answer","delivery":"async","questions":[{"title":"Which color do you like?","options":["Red","Blue"]},{"title":"Which fruits do you like?","options":null}]}"##)
+        .Antigravity => {
+            let out = note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"q","name":"ask_question","status":"in_progress","kind":"other","title":"Run ask_question"}"##)
+            out.push(r##"{"jsonrpc":"2.0","method":"elicitation/create","params":{"sessionId":"fake","toolCallId":"q","mode":"form","message":"The agent has 2 questions.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Which color do you like?","oneOf":[{"const":"1","title":"Red"},{"const":"2","title":"Blue"}]},"q1_other":{"type":"string","title":"Other","description":"Optional free-form answer to: Which color do you like?"},"q2":{"type":"array","title":"Which fruits do you like?","items":{"anyOf":[{"const":"1","title":"Apple"},{"const":"2","title":"Pear"},{"const":"3","title":"Plum"}]}},"q2_other":{"type":"string","title":"Other","description":"Optional free-form answer to: Which fruits do you like?"}}}},"id":"1"}"##)
+            out.push("\n")
+            out
+        }
     }
 }
 
@@ -194,6 +210,7 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
         return true
     }
     if text.contains("slow") { put(text_line(k, "Working on it"))?; return true }
+    if text.starts_with("question") { put(question_lines(k))?; return true }
     if text.contains("crash") { put(text_line(k, "About to crash"))?; return false }
     if text.contains("fail") { put(end_line(k, id, "failed"))?; return true }
     if text.contains("tools") { put(tool_lines(k))? }
@@ -298,17 +315,31 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
     true
 }
 
-/// Handles one line from Fleet. `last` is the request being answered, for a stop, and `mcp_cmd`/`mcp_args` hold
-/// Fleet's MCP tool server config when offered. `effort` is the level it chose.
-priv fn hear(k: fleet.agent.Kind, line: str, mut last: str, mut mcp_cmd: str, mut mcp_args: Vec<str>, mut effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
+/// Handles one line from Fleet. `open` is whether a reply waits to be stopped, answered or added to. `last` is the
+/// request being answered, for a stop, and `mcp_cmd`/`mcp_args` hold Fleet's MCP tool server config when offered.
+/// `effort` is the level it chose.
+priv fn hear(k: fleet.agent.Kind, line: str, mut open: bool, mut last: str, mut mcp_cmd: str, mut mcp_args: Vec<str>, mut effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
     let v = std.json.decode_value_bytes(line, 100) ?? return true
     if k is .Claude {
         if fleet.agent.text_at(v, "type") == "control_request" { put(end_line(k, "", "stopped"))?; return true }
+        if fleet.agent.text_at(v, "type") == "control_response" {
+            let given = fleet.agent.at(fleet.agent.at(fleet.agent.at(fleet.agent.at(v, "response"), "response"), "updatedInput"), "answers")
+            put("{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"answered\",\"tool_use_id\":\"q\"}]},\"parent_tool_use_id\":null}\n")?
+            put("${text_line(k, "Answers: ${std.json.encode(given)}")}${end_line(k, "", "done")}")?
+            return true
+        }
         return reply(k, "", fleet.agent.text_at(fleet.agent.at(v, "message"), "content"), mcp_cmd, mcp_args, effort)?
     }
     let id = fleet.agent.number_at(v, "id")
     let params = fleet.agent.at(v, "params")
-    match fleet.agent.text_at(v, "method") {
+    let method = fleet.agent.text_at(v, "method")
+    if method.is_empty() {
+        // The answer to a question.
+        put("${text_line(k, "Answers: ${std.json.encode(fleet.agent.at(fleet.agent.at(v, "result"), "content"))}")}${end_line(k, last, "done")}")?
+        open = false
+        return true
+    }
+    match method {
         "thread/start" | "thread/resume" => {
             let (c, a) = mcp_from(fleet.agent.at(fleet.agent.at(fleet.agent.at(params, "config"), "mcp_servers"), "fleet"))
             if !c.is_empty() { mcp_cmd = c; mcp_args = a }
@@ -322,19 +353,37 @@ priv fn hear(k: fleet.agent.Kind, line: str, mut last: str, mut mcp_cmd: str, mu
             }
             put(answer(id, "{\"sessionId\":\"fake\"}"))?
         }
-        "turn/start" => { last = id.clone(); return reply(k, id, said(params, "input"), mcp_cmd, mcp_args, fleet.agent.text_at(params, "effort"))? }
-        "session/prompt" => { last = id.clone(); return reply(k, id, said(params, "prompt"), mcp_cmd, mcp_args, effort)? }
+        "turn/start" => {
+            last = id.clone()
+            open = waits(said(params, "input"))
+            return reply(k, id, said(params, "input"), mcp_cmd, mcp_args, fleet.agent.text_at(params, "effort"))?
+        }
+        "turn/steer" => {
+            if !open { put("{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32600,\"message\":\"no active turn to steer\"}}\n")?; return true }
+            open = false
+            put("${answer(id, "{\"turnId\":\"u\"}")}${note("item/started", r##""item":{"type":"agentMessage","id":"m","text":""}"##)}${text_line(k, "Also heard: ${said(params, "input")}")}${end_line(k, id, "done")}")?
+        }
+        "session/prompt" => {
+            // A message sent into a reply takes it over.
+            if open { put(end_line(k, last, "done"))? }
+            last = id.clone()
+            open = waits(said(params, "prompt"))
+            return reply(k, id, said(params, "prompt"), mcp_cmd, mcp_args, effort)?
+        }
         "session/set_config_option" => {
             if fleet.agent.text_at(params, "configId") == "thought_level" { effort = fleet.agent.text_at(params, "value") }
             put(answer(id, "{\"configOptions\":[{\"id\":\"model\"},{\"id\":\"thought_level\"}]}"))?
         }
-        "turn/interrupt" => { put(answer(id, "{}"))?; put(end_line(k, last, "stopped"))? }
+        "turn/interrupt" => { open = false; put(answer(id, "{}"))?; put(end_line(k, last, "stopped"))? }
         "account/rateLimits/read" => put(answer(id, "{\"rateLimits\":{\"primary\":{\"usedPercent\":24,\"windowDurationMins\":300,\"resetsAt\":0},\"secondary\":{\"usedPercent\":4,\"windowDurationMins\":10080,\"resetsAt\":0}}}"))?
-        "session/cancel" => put(end_line(k, last, "stopped"))?
+        "session/cancel" => { open = false; put(end_line(k, last, "stopped"))? }
         _ => if !id.is_empty() { put(answer(id, "{}"))? }
     }
     true
 }
+
+/// Whether a reply to `text` stays open.
+priv fn waits(text: str) -> bool { text.contains("slow") || text.starts_with("question") }
 
 priv fn said(params: std.json.Value, key: str) -> str {
     let parts = fleet.agent.items(fleet.agent.at(params, key))
@@ -361,6 +410,7 @@ pub fn main() -> u8 {
         // The same goes for Claude's effort. Antigravity is told once its session is open, and Codex with each message.
         let effort = if args.find_index({ a => a == "--effort" }) is .Some(i) { args[i + 1].clone() } else { "" }
         let last = ""
+        let open = false
         let buf = std.bytes.Bytes.new()
         loop {
             let got = std.sys.Stdio.read_in(mut buf) ?? 0
@@ -370,7 +420,7 @@ pub fn main() -> u8 {
             let from: u64 = 0
             for n in 0..bytes.len() {
                 if bytes[n] == '\n' {
-                    let go = try { hear(k, std.text.from_utf8_slice(bytes[from..n]) ?? "", mut last, mut mcp_cmd, mut mcp_args, mut effort)? } catch { std.sys.IoError { .. } => false }
+                    let go = try { hear(k, std.text.from_utf8_slice(bytes[from..n]) ?? "", mut open, mut last, mut mcp_cmd, mut mcp_args, mut effort)? } catch { std.sys.IoError { .. } => false }
                     if !go { return 1 }
                     from = n + 1
                 }

@@ -12,10 +12,10 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
 
 ## 1. Gaps met every day
 
-- [ ] **Answer an agent's question** (M). Agents asked 40 times, in 29 chats. Fleet has no way to show a question or
-      answer it. Record what each agent really sends first.
-- [ ] **Send while the agent is still replying** (M). Done 56 times, in 43 chats. Now Send does nothing until the reply ends.
-      T3 was set to pass the message on at once (steer), not to queue it. Queue it where an agent cannot take it.
+- [x] **Answer an agent's question** (M). Agents asked 40 times, in 29 chats. The question now shows above the message box,
+      with its choices to click. An answer can also be typed.
+- [x] **Send while the agent is still replying** (M). Done 56 times, in 43 chats. The message reaches the agent at once, as
+      T3 was set to do. All three agents take it, so it only waits while an agent starts.
 - [x] **Effort per chat** (S). 82 chats ran on low or high instead of medium. Claude takes `--effort`, Antigravity has it
       in the model name, and Codex takes it as a setting of its own.
 - [x] **Mark chats that finished while you were elsewhere** (S). Chats were opened about 11,000 times, so there is a lot of

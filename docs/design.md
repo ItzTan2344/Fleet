@@ -76,8 +76,20 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   model closes it. Dragging the effort does not, and it cannot be opened while the agent replies.
 - **Codex starts through a shell,** because npm installs it as a script. That shell runs in Codex's own folder, because in the
   project folder a file with the right name could take the place of Node.
-- **Requests from an agent are refused, not ignored.** Fleet offers no approvals or questions, and an unanswered
-  request would leave the reply hanging.
+- **Requests from an agent are answered or refused, never ignored.** An unanswered request would leave the reply hanging.
+  Fleet passes on questions, and offers no approvals.
+- **A question shows above the message box, not in the conversation,** so it stays in sight while reading back. One click
+  answers it. Where several choices fit, they are marked first and sent together. Typed text counts as the user's own
+  answer. A chat that waits for an answer has a `?` in the sidebar.
+- **Each agent asks in its own way.** Claude has the question tool only when Fleet handles its permission requests
+  (`--permission-prompt-tool stdio`), so Fleet also has to refuse the ones it does not know. Antigravity asks only if
+  Fleet says it can show forms. Both wait. Codex goes on working and takes an ordinary message as the answer, so its
+  question also stays after the reply has ended.
+- **A message sent during a reply goes out at once.** Claude takes it as another message, Codex as `turn/steer`, and
+  Antigravity ends the running request and goes on under the new one. It waits only while an agent starts, or until Codex
+  has named the reply. If the reply ended just before, the message starts the next one. Stopping drops what still waits.
+- **Such a message does not cut a paragraph in two.** What the agent was writing is finished above it. Antigravity sends
+  no mark where a text begins, so there the reply goes on below.
 - **Antigravity's edits are compared by Fleet,** since it sends the whole file before and after. Two far apart changes
   in one step also show the lines between them.
 - **Shortened memory, fullness, and usage come from the agents themselves.** Claude sends `compact_boundary`,

@@ -10,6 +10,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | What a click or key does | `Msg`, then its arm in `update` (`main.blood`) |
 | What the app remembers while running | `State`, `OpenChat` |
 | Sending, stopping, and starting agents | `send`, `post`, `deliver`, `stop_reply`, `stop` |
+| An agent's questions and their answers | `choose` and `answer`; `question_card` in `draw.blood` draws them |
 | What an agent's output does to a chat | `pump` reads it, `apply` handles each event, `finish` ends the reply |
 | How a tool is named in the chat | `describe`, `State.step` |
 | Timers, startup, command-line options | `main` |

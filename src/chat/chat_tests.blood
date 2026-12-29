@@ -233,3 +233,20 @@ test "notices appear on their own lines, and token counts format compactly" {
     assert fleet.chat.format_tokens(1000000) == "1M"
     assert fleet.chat.format_tokens(1250000) == "1.2M"
 }
+
+test "a message sent mid-reply does not cut the paragraph being written" {
+    let c = fleet.chat.Chat.new([], 60)
+    c.ask("hi", [])
+    c.say("First ha")
+    c.ask_into("wait", [], [])
+    c.ask_into("more", [], [])
+    c.say("lf.")
+    c.pause()
+    c.say("Second.")
+    assert [m.text.clone() for m in c.messages] == ["hi", "First half.", "wait", "more", "Second."]
+    // The next reply does not go on above.
+    c.ask_into("late", [], [])
+    c.ask("next", [])
+    c.say("Third.")
+    assert c.messages[c.messages.len() - 1].text == "Third." && c.messages[4].text == "Second."
+}
