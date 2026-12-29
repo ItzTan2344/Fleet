@@ -1,0 +1,32 @@
+# A message sent while the agent is replying reaches it at once.
+project src
+say slow
+sleep 0.5
+expect Working on it
+say hello early
+wait 10
+expect You said: hello early
+expect-not [Stopped]
+
+project docs
+click ▾
+click Codex
+key Escape
+say slow
+sleep 0.7
+say hello early
+wait 10
+expect Also heard: hello early
+say hello again
+wait 10
+expect You said: hello again
+
+project tests
+click ▾
+click Antigravity
+key Escape
+say slow
+sleep 0.7
+say hello early
+wait 10
+expect You said: hello early

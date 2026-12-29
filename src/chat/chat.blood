@@ -72,6 +72,8 @@ pub struct Chat {
     priv table_at: u64 = 0
     /// Whether `tail` sits inside a code block.
     priv fenced: bool = false
+    /// The reply still being written above a message that was sent into it.
+    priv above: Option<u64> = .None
     /// Characters per line.
     priv wrap: u64 = 92
 }
@@ -649,7 +651,18 @@ priv fn Chat.add(mut c: Chat, move m: Message) {
 }
 
 /// Adds a message from the user.
-pub fn Chat.ask(mut c: Chat, text: str, files: Vec<str>) { c.add(Message { who: .You, text: text.clone(), files: files.clone() }) }
+pub fn Chat.ask(mut c: Chat, text: str, files: Vec<str>) {
+    c.above = .None
+    c.add(Message { who: .You, text: text.clone(), files: files.clone() })
+}
+
+/// Adds a message from the user while the agent is replying. The paragraph being written goes on above it.
+pub fn Chat.ask_into(mut c: Chat, text: str, files: Vec<str>) {
+    let n = c.messages.len()
+    let above = if n > 0 && c.messages[n - 1].who is .Agent && !c.messages[n - 1].text.ends_with("\n\n") { Option.Some(n - 1) } else { c.above }
+    c.ask(text, files)
+    c.above = above
+}
 
 /// Adds a short notice inside the conversation, such as when the agent shortened its memory.
 pub fn Chat.notice(mut c: Chat, text: str) { c.add(Message { who: .Notice, text: text.clone() }) }
@@ -667,6 +680,12 @@ pub fn format_tokens(n: u64) -> str {
 /// Appends streamed reply text, starting a new reply unless one is in progress.
 pub fn Chat.say(mut c: Chat, text: str) {
     let n = c.messages.len()
+    if c.above is .Some(i) {
+        c.messages[i].text.push(text)
+        while c.lines.len() > 0 && c.lines[c.lines.len() - 1].at >= i { let _ = c.lines.pop() ?? break }
+        for m in i..n { c.lay_message(m) }
+        return
+    }
     if n == 0 || !(c.messages[n - 1].who is .Agent) {
         // Antigravity separates its text from a tool with empty lines, and there is a gap already.
         let from: u64 = 0
@@ -681,12 +700,14 @@ pub fn Chat.say(mut c: Chat, text: str) {
 
 /// Separates two stretches of reply text that follow each other directly.
 pub fn Chat.pause(mut c: Chat) {
+    if c.above is .Some(_) { c.above = .None; return }
     let n = c.messages.len()
     if n > 0 && c.messages[n - 1].who is .Agent && !c.messages[n - 1].text.ends_with("\n\n") { c.say("\n\n") }
 }
 
 /// Shows that a tool started. `text` says what it does, `detail` holds its full input.
 pub fn Chat.tool(mut c: Chat, id: str, text: str, detail: str) {
+    c.above = .None
     c.add(Message { who: .Tool, text: text.clone(), id: id.clone(), progress: .Running, detail: detail.clone() })
 }
 
@@ -698,6 +719,7 @@ pub fn Chat.helper_tool(mut c: Chat, by: str, id: str, text: str, detail: str) {
     if i == 0 { c.add(move m); return }
     while i < c.messages.len() && !c.messages[i].by.is_empty() { i += 1 }
     c.messages.insert(i, move m) ?? ()
+    if c.above is .Some(a) && a >= i { c.above = .Some(a + 1) }
     c.lay_out()
 }
 

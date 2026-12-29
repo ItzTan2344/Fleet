@@ -1,0 +1,69 @@
+# An agent's questions: one choice, several choices, the user's own words, and stopping instead of answering.
+project src
+say question
+wait 10
+expect Claude asks · 1 of 2
+expect Which color do you like?
+expect Red: Warm and loud
+expect Claude is waiting for your answer.
+shot one.png
+click Blue: Calm
+expect Claude asks · 2 of 2 · choose any that fit, then press Send
+click Apple
+click Plum
+type Mango
+sleep 0.3
+shot several.png
+click Send
+wait 10
+expect-not Claude asks
+expect Which fruits do you like? Apple, Plum, Mango
+expect "Which color do you like?":"Blue"
+expect "Which fruits do you like?":"Apple, Plum, Mango"
+say question
+wait 10
+click Stop
+wait 10
+expect-not Claude asks
+expect [Stopped]
+say hello after
+wait 10
+expect You said: hello after
+
+project docs
+click ▾
+click Codex
+key Escape
+say question
+sleep 0.7
+expect Codex asks · 1 of 2
+click Red
+expect Codex asks · 2 of 2
+expect Write your answer
+type Figs
+key Enter
+wait 10
+expect-not Codex asks
+expect Also heard: Which color do you like? Red
+expect Which fruits do you like? Figs
+
+project tests
+click ▾
+click Antigravity
+key Escape
+say question
+wait 10
+expect Antigravity asks · 1 of 2
+say Green
+expect Antigravity asks · 2 of 2
+click Pear
+key Enter
+wait 10
+expect-not Antigravity asks
+expect "q1_other":"Green"
+expect "q2":["2"]
+say question
+wait 10
+click Stop
+wait 10
+expect-not Antigravity asks

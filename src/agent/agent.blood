@@ -36,6 +36,22 @@ pub struct Limit {
     pub resets_at: u64 = 0
 }
 
+/// One answer to choose from. `detail` explains it and may be empty.
+@derive(Eq, Show)
+pub struct Choice {
+    pub label: str
+    pub detail: str = ""
+}
+
+/// Something an agent wants to know. Without choices, only the user's own words can answer it.
+@derive(Eq, Show)
+pub struct Question {
+    pub text: str
+    pub choices: Vec<Choice> = []
+    /// Whether more than one choice may be taken.
+    pub several: bool = false
+}
+
 @derive(Eq, Show)
 pub enum Event {
     /// The session exists from here on, so the chat can be resumed. Carries the agent's own name for it,
@@ -60,6 +76,11 @@ pub enum Event {
     Context { used: u64, window: u64 }
     /// Rate-limit windows reported by the agent.
     Usage(Vec<Limit>)
+    /// The agent asks the user. It waits for `Link.answer`, unless `id` is empty: then it goes on meanwhile, and the
+    /// answer is an ordinary message.
+    Ask { id: str, questions: Vec<Question> }
+    /// The agent no longer waits for this answer.
+    Unask(str)
     Done
     Failed(str)
 }
@@ -85,8 +106,12 @@ pub struct Link {
     pub tools: str = ""
     /// Whether the session takes messages.
     pub ready: bool = false
-    /// The message to send once the session is ready.
+    /// The message to send once the agent can take it.
     priv waiting: str = ""
+    /// Messages sent into a running Codex reply, by request number, until Codex has taken them.
+    priv steers: Map<str, str> = Map.new()
+    /// What the open questions looked like, by ID, to answer in the same terms.
+    priv asks: Map<str, std.json.Value> = Map.new()
     /// Number of the last request.
     priv asked: u64 = 0
     /// Number of the request that began the latest reply.
@@ -133,9 +158,16 @@ pub fn Link.hello(mut l: Link) -> str {
     }
 }
 
-/// What to write to send a message. Empty while the session is not ready: it then goes out by itself.
+/// What to write to send a message, also into a running reply. Empty while the agent cannot take it: it then goes out by itself.
 pub fn Link.send(mut l: Link, text: str) -> str {
-    if !l.ready { l.waiting = text.clone(); return "" }
+    let steer = l.kind is .Codex && l.replying
+    // Codex only takes more once it has named the running reply.
+    if !l.ready || (steer && l.turn.is_empty()) { l.hold(text); return "" }
+    if steer {
+        let line = l.request("turn/steer", fleet.codex.steer(l.session, l.turn, text))
+        l.steers.insert("${l.asked}", text.clone())
+        return line
+    }
     l.prompt = l.asked + 1
     l.replying = true
     l.alone = false
@@ -147,9 +179,32 @@ pub fn Link.send(mut l: Link, text: str) -> str {
     }
 }
 
+priv fn Link.hold(mut l: Link, text: str) {
+    if !l.waiting.is_empty() { l.waiting.push("\n\n") }
+    l.waiting.push(text)
+}
+
+/// Sends what had to wait.
+priv fn Link.release(mut l: Link) -> str {
+    let text = std.mem.replace(mut l.waiting, "")
+    if text.is_empty() { "" } else { l.send(text) }
+}
+
+/// What to write to answer the question `id`: for each part the labels chosen, or the user's own words.
+pub fn Link.answer(mut l: Link, id: str, answers: Vec<Vec<str>>) -> str {
+    let asked = l.asks.remove(id) ?? return ""
+    match l.kind {
+        .Claude => fleet.claude.answer(id, asked, answers)
+        _ => "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${fleet.antigravity.answer(asked, answers)}}\n"
+    }
+}
+
 /// What to write to interrupt the reply. Empty while the message has not gone out.
 pub fn Link.interrupt(mut l: Link) -> str {
     if !l.ready { return "" }
+    // Stopping also calls off what has not reached the agent yet.
+    l.waiting = ""
+    l.steers = Map.new()
     match l.kind {
         .Claude => fleet.claude.INTERRUPT
         // Without a turn ID, Codex stops the reply that is just starting.
@@ -173,11 +228,21 @@ pub fn Link.confirms(l: Link) -> bool { !(l.alone && l.kind is .Antigravity) }
 pub fn Link.read(mut l: Link, line: str) -> Heard {
     let heard = l.hear(line)
     for e in heard.events {
-        if e is .Done | .Failed(_) { l.replying = false; l.alone = false; return heard }
+        if e is .Done | .Failed(_) {
+            l.replying = false
+            l.alone = false
+            l.asks = Map.new()
+            // A message that came too late for this reply starts the next one.
+            if l.ready && !l.waiting.is_empty() {
+                heard.reply.push(l.release())
+                heard.events.push(.Resumed)
+            }
+            return heard
+        }
     }
     if l.replying || !l.ready { return heard }
     // A tool that ends, a helper at work, or a status report does not mean that the agent itself goes on.
-    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_)) }) is .None { return heard }
+    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Unask(_)) }) is .None { return heard }
     l.replying = true
     l.alone = true
     // Its text is not part of what the last reply said.
@@ -187,12 +252,25 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
 }
 
 priv fn Link.hear(mut l: Link, line: str) -> Heard {
-    if l.kind is .Claude { return Heard { events: fleet.claude.parse(line) } }
+    if l.kind is .Claude {
+        // Quotes inside JSON strings are escaped, so message text cannot contain this.
+        if line.contains("\"type\":\"control_") { return l.controlled(std.json.decode_value_bytes(line, 100) ?? return Heard {}) }
+        return Heard { events: fleet.claude.parse(line) }
+    }
     let v = std.json.decode_value_bytes(line, 100) ?? return Heard {}
     let method = text_at(v, "method")
     if method.is_empty() { return l.answered(v) }
     if !(at(v, "id") is .Null) {
-        // Fleet offers agents no services and never asks the user, but an unanswered request would hang the reply.
+        if method == "elicitation/create" {
+            let form = at(at(at(v, "params"), "requestedSchema"), "properties")
+            let questions = fleet.antigravity.questions(form)
+            if !questions.is_empty() {
+                let id = std.json.encode(at(v, "id"))
+                l.asks.insert(id.clone(), form)
+                return Heard { events: [.Ask { id, questions }] }
+            }
+        }
+        // Fleet offers agents no other services, but an unanswered request would hang the reply.
         return Heard { reply: "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(at(v, "id"))},\"error\":{\"code\":-32601,\"message\":\"Not supported by Fleet\"}}\n" }
     }
     let params = at(v, "params")
@@ -219,7 +297,24 @@ priv fn Link.hear(mut l: Link, line: str) -> Heard {
         l.told = true
         events.insert(0, .Started(l.session.clone())) ?? ()
     }
-    Heard { events }
+    Heard { events, reply: if method == "turn/started" { l.release() } else { "" } }
+}
+
+/// Handles a request from Claude about the conversation itself, or the answer to one of Fleet's.
+priv fn Link.controlled(mut l: Link, v: std.json.Value) -> Heard {
+    let id = text_at(v, "request_id")
+    match text_at(v, "type") {
+        "control_cancel_request" => { let _ = l.asks.remove(id); Heard { events: [.Unask(id)] } }
+        "control_request" => {
+            let request = at(v, "request")
+            let input = at(request, "input")
+            let questions = if text_at(request, "tool_name") == "AskUserQuestion" { fleet.claude.questions(input) } else { [] }
+            if questions.is_empty() { return Heard { reply: fleet.claude.permit(id, request) } }
+            l.asks.insert(id.clone(), input)
+            Heard { events: [.Ask { id, questions }] }
+        }
+        _ => Heard {}
+    }
 }
 
 /// Codex started a helper, or one is done. Fleet shows the helper as the tool that started it.
@@ -265,6 +360,12 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
         if !(error is .Null) { return Heard {} }
         return Heard { events: fleet.codex.rate_limits(at(at(v, "result"), "rateLimits")) }
     }
+    if l.steers.remove(id) is .Some(text) {
+        if error is .Null { return Heard {} }
+        // The reply was over already, or cannot take a message. Either way it goes out as the next one.
+        if l.replying { l.hold(text); return Heard {} }
+        return Heard { events: [.Resumed], reply: l.send(text) }
+    }
     let ends = id == "${l.prompt}"
     // Stopping a reply that has just finished is refused, which must not end the next one.
     if l.ready && !ends { return Heard {} }
@@ -298,8 +399,7 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
 
 priv fn Link.begin(mut l: Link) -> Heard {
     l.ready = true
-    let text = std.mem.replace(mut l.waiting, "")
-    Heard { reply: if text.is_empty() { "" } else { l.send(text) } }
+    Heard { reply: l.release() }
 }
 
 priv fn Link.request(mut l: Link, method: str, params: str) -> str {

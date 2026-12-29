@@ -12,6 +12,7 @@ Open only the agent you are changing.
 | Program arguments | `start` in that agent's file. The shared `start` in `agent.blood` picks one. |
 | What a message to the agent looks like | `message` in that agent's file, sent by `Link.send` |
 | Stopping a reply | `Link.interrupt` |
+| Sending into a running reply, and answering a question | `Link.send`, `Link.answer`; each agent's own `questions` and `answer`, `steer` for Codex |
 | Usage limits and context size | Claude `rate_limits`, `result_events`; Codex `rate_limits`, `token_usage`; Antigravity `parse_usage`, `parse` |
 | The `start_chat` tool agents can use | `tools.blood` |
 | Reading JSON safely | `at`, `text_at`, `u64_at`, `items`, `is_true` in `agent.blood` |

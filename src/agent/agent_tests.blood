@@ -185,3 +185,66 @@ test "Antigravity: detects shortened memory from a sharp drop, and parses usage 
     assert fleet.antigravity.parse_usage(r##"{"models":[{"name":"Gemini","remainingPercent":85}]}"##)
         == [fleet.agent.Limit { label: "Gemini", used_pct: 15, resets_at: 0 }]
 }
+
+test "Claude: a question reaches the user, and the answer goes back with the questions" {
+    let l = link(.Claude, "s1")
+    let _ = l.send("ask me")
+    let line = r##"{"type":"control_request","request_id":"a-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which color?","header":"Color","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Calm"}],"multiSelect":true}]},"tool_use_id":"q","requires_user_interaction":true}}"##
+    let heard = l.read(line)
+    assert heard.reply == ""
+    assert heard.events == [.Ask { id: "a-1", questions: [fleet.agent.Question { text: "Which color?", choices: [fleet.agent.Choice { label: "Red", detail: "Warm" }, fleet.agent.Choice { label: "Blue", detail: "Calm" }], several: true }] }]
+    let said = l.answer("a-1", [["Red", "Blue"]])
+    assert said.contains("\"request_id\":\"a-1\"") && said.contains("\"behavior\":\"allow\"") && said.contains("\"Which color?\":\"Red, Blue\"") && said.contains("\"multiSelect\"")
+    assert l.answer("a-1", [["Red"]]) == ""
+    // Taken back by the agent, as after a stop.
+    let _ = l.read(line)
+    assert l.read(r##"{"type":"control_cancel_request","request_id":"a-1"}"##).events == [.Unask("a-1")]
+    // Any other request gets an answer at once.
+    assert l.read(r##"{"type":"control_request","request_id":"b","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"##).reply.contains("deny")
+}
+
+test "Codex: messages sent early go out together, and later ones reach the running reply" {
+    let l = link(.Codex, "")
+    let _ = l.hello()
+    assert l.send("one") == "" && l.send("two") == ""
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let begun = l.read(r##"{"id":2,"result":{"thread":{"id":"t1"}}}"##).reply
+    assert begun.contains("\"turn/start\"") && begun.contains("one\\n\\ntwo")
+    // Not named yet, so the message waits for the name.
+    assert l.send("three") == ""
+    let steer = l.read(r##"{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u1"}}}"##).reply
+    assert steer.contains("\"turn/steer\"") && steer.contains("\"expectedTurnId\":\"u1\"") && steer.contains("three")
+    // Too late: the reply ended first, so the message starts the next one.
+    let _ = l.read(r##"{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}"##)
+    let again = l.read(r##"{"error":{"code":-32600,"message":"no active turn to steer"},"id":4}"##)
+    assert again.reply.contains("\"turn/start\"") && again.reply.contains("three")
+}
+
+test "Codex: a question is answered with an ordinary message" {
+    let l = link(.Codex, "t1")
+    let line = r##"{"method":"item/completed","params":{"threadId":"t1","item":{"type":"agentMessage","id":"q","text":"Which?","delivery":"async","questions":[{"title":"Which?","options":["Red","Blue"]},{"title":"Why?","options":null}]}}}"##
+    let asked: u64 = 0
+    for l2 in [line.replace("item/completed", "item/started"), line.clone()] {
+        for e in l.read(l2).events {
+            if e is .Ask { id, questions } {
+                asked += 1
+                assert id.is_empty() && questions.len() == 2 && questions[0].choices.len() == 2 && questions[1].choices.is_empty()
+            }
+        }
+    }
+    assert asked == 1
+}
+
+test "Antigravity: a question is a form, with room for the user's own words" {
+    let l = link(.Antigravity, "")
+    assert l.hello().contains("\"elicitation\"")
+    let heard = l.read(r##"{"jsonrpc":"2.0","method":"elicitation/create","params":{"sessionId":"s","toolCallId":"q","mode":"form","message":"2","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Which?","oneOf":[{"const":"1","title":"Red"},{"const":"2","title":"Blue"}]},"q1_other":{"type":"string","title":"Other"},"q2":{"type":"array","title":"Fruits?","items":{"anyOf":[{"const":"1","title":"Apple"},{"const":"2","title":"Pear"}]}},"q2_other":{"type":"string","title":"Other"}}}},"id":"1"}"##)
+    assert heard.reply == "" && heard.events.len() == 1
+    let id = match heard.events[0] {
+        .Ask { id, questions } => { assert questions.len() == 2 && !questions[0].several && questions[1].several; id.clone() }
+        _ => ""
+    }
+    let said = l.answer(id, [["Blue"], ["Apple", "Pear", "Figs"]])
+    assert said.contains("\"id\":\"1\"") && said.contains("\"action\":\"accept\"") && said.contains("\"q1\":\"2\"")
+    assert said.contains("\"q2\":[\"1\",\"2\"]") && said.contains("\"q2_other\":\"Figs\"")
+}
