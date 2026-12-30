@@ -9,7 +9,7 @@ expect Smarter
 shot started.png
 drag 546 647 780 700
 expect max
-drag 700 647 300 647
+drag 590 647 300 647
 key Escape
 expect-not Smarter
 expect Opus 5.6 · low ▾
@@ -20,9 +20,9 @@ expect Effort is low.
 project docs
 click ▾
 click Codex
-click gpt-6-luna
+click GPT-6 Luna
 expect-not Smarter
-expect gpt-6-luna · medium ▾
+expect GPT-6 Luna · medium ▾
 click ▾
 key Right
 key Right
@@ -34,7 +34,7 @@ click-at 600 627
 expect Smarter
 click-at 900 200
 expect-not Smarter
-expect gpt-6-luna · max ▾
+expect GPT-6 Luna · max ▾
 say effort two
 wait 10
 expect Effort is max.
@@ -47,17 +47,17 @@ key Right
 key Right
 key Right
 expect ultra
-click gpt-6.3-astra
+click GPT-6.3 Astra
 click ▾
 key Right
 key Escape
-expect gpt-6.3-astra · persistent ▾
+expect GPT-6.3 Astra · persistent ▾
 say effort at Astra's highest level
 wait 10
 expect Effort is persistent.
 click ▾
-click gpt-6-luna
-expect gpt-6-luna · medium ▾
+click GPT-6 Luna
+expect GPT-6 Luna · medium ▾
 
 project tests
 click ▾
@@ -76,8 +76,8 @@ say effort two
 wait 10
 expect Effort is xhigh.
 click ▾
-click gemini-4-carbon
-expect gemini-4-carbon · medium ▾
+click Gemini Carbon
+expect Gemini Carbon · medium ▾
 click ▾
 key Right
 key Right

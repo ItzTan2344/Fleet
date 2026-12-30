@@ -566,3 +566,23 @@ test "unsent messages come back after closing, and a damaged file of them is set
         assert std.sys.Fs.read_text("d/drafts.json.damaged")? == "{broken"
     }
 }
+
+test "model labels format Claude, Codex and Antigravity IDs cleanly" {
+    assert model_label(.Claude, "claude-opus-5-6") == "Opus 5.6"
+    assert model_label(.Claude, "claude-opus-5") == "Opus 5"
+    assert model_label(.Claude, "claude-haiku-4-5-20251001") == "Haiku 4.5"
+    assert model_label(.Claude, "opus") == "Opus (auto)"
+    assert model_label(.Codex, "gpt-6.3-astra") == "GPT-6.3 Astra"
+    assert model_label(.Codex, "gpt-6-luna") == "GPT-6 Luna"
+    assert model_label(.Codex, "gpt-5.6-luna") == "GPT-5.6 Luna"
+    assert model_label(.Antigravity, "gemini-4-neon") == "Gemini Neon"
+    assert model_label(.Antigravity, "gemini-helium") == "Gemini Helium"
+    assert model_label(.Antigravity, "gemini-4-carbon") == "Gemini Carbon"
+    assert model_label(.Antigravity, "gemini-4-hydrogen") == "Gemini Hydrogen"
+    assert model_label(.Antigravity, "gemini-pro-orchestrator-neon") == "Orchestrator (Neon)"
+    assert model_label(.Antigravity, "gemini-pro-orchestrator") == "Orchestrator (Carbon)"
+    assert model_label(.Antigravity, "claude-opus-5-5") == "Claude Opus 5.5"
+    assert model_label(.Antigravity, "claude-sonnet-5-5") == "Claude Sonnet 5.5"
+    assert model_label(.Antigravity, "gemini-3-pro") == "Gemini 3 Pro"
+    assert model_label(.Antigravity, "custom-model") == "custom-model"
+}

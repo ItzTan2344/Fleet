@@ -7,7 +7,8 @@ const CHAR_WIDTH: f32 = 0.5
 /// Attached files shown by name above the message. Removing one makes room for the next.
 const FILES_SHOWN: u64 = 4
 /// The pop-up with models and effort, and the knob on its bar.
-const PICKER_WIDTH: f32 = 340.0
+const PICKER_WIDTH: f32 = 380.0
+const PICKER_SOLO_WIDTH: f32 = 250.0
 const PICKER_PAD: f32 = 10.0
 const KNOB: f32 = 16.0
 /// Blood moves 24 points for one notch of the wheel, a browser about 100.
@@ -644,8 +645,8 @@ fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
         // A narrow window has room for the numbers only.
         icon(mut v, "icon", if s.changes_open { ICON_BACK } else { ICON_CHANGES }, t.muted, t.small_font_size + 2.0)
         if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 { v.text("label", "Changes", muted) }
-        v.text("added", "+${s.changes.added}", plus)
-        v.text("removed", "-${s.changes.removed}", minus)
+        if s.changes.added > 0 { v.text("added", "+${s.changes.added}", plus) }
+        if s.changes.removed > 0 { v.text("removed", "-${s.changes.removed}", minus) }
     }
 }
 
@@ -711,10 +712,41 @@ fn effort_bar(s: State, levels: Vec<str>, effort: str, w: f32, mut v: ui.View<Ms
     if at + 1 < levels.len() { v.key(.Right, ui.Mods {}, .Effort { at: at + 1, held: false }) }
 }
 
-/// Name a Claude model without changing the ID passed to the agent.
-fn model_label(model: str) -> str {
-    if model == "claude-haiku-4-5-20251001" { return "Haiku 4.5" }
+/// Capitalizes the first letter of an ASCII word.
+fn title_word(word: str) -> str {
+    if word.is_empty() { return "" }
+    let b = word.byte(0)
+    if b >= 'a' && b <= 'z' {
+        let head = std.text.ascii_upper_str(word[0..1].clone())
+        "${head}${word[1..word.len()]}"
+    } else { word.clone() }
+}
+
+/// Name a model for display without changing the ID passed to the agent.
+fn model_label(agent: fleet.agent.Kind, model: str) -> str {
+    match model {
+        "claude-haiku-4-5-20251001" => return if agent is .Claude { "Haiku 4.5" } else { "Claude Haiku 4.5" }
+        "gemini-pro-orchestrator" => return "Orchestrator (Carbon)"
+        "gemini-pro-orchestrator-neon" => return "Orchestrator (Neon)"
+        _ => ()
+    }
     let parts = model.split("-")
+    if parts.is_empty() { return model.clone() }
+    if parts[0] == "gpt" && parts.len() >= 2 {
+        let out = "GPT-${parts[1]}"
+        for i in 2..parts.len() { out.push(" ${title_word(parts[i])}") }
+        return out
+    }
+    if parts[0] == "gemini" && parts.len() >= 2 {
+        if parts.len() >= 4 && parts[1] == "pro" && parts[2] == "orchestrator" {
+            let rest = [title_word(parts[i]) for i in 3..parts.len()]
+            return "Orchestrator (${std.text.join(rest, " ")})"
+        }
+        let start: u64 = if parts.len() == 3 && parts[1] == "4" { 2 } else { 1 }
+        let out = "Gemini"
+        for i in start..parts.len() { out.push(" ${title_word(parts[i])}") }
+        return out
+    }
     let family = if parts.len() >= 3 && parts[0] == "claude" { parts[1].clone() } else { model.clone() }
     let name = match family {
         "opus" => "Opus"
@@ -723,10 +755,11 @@ fn model_label(model: str) -> str {
         "fable" => "Fable"
         _ => return model.clone()
     }
+    let prefix = if agent is .Claude { "" } else { "Claude " }
     match parts.len() {
-        1 => "$name (auto)"
-        3 => "$name ${parts[2]}"
-        4 => "$name ${parts[2]}.${parts[3]}"
+        1 => "${prefix}${name} (auto)"
+        3 => "${prefix}${name} ${parts[2]}"
+        4 => "${prefix}${name} ${parts[2]}.${parts[3]}"
         _ => model.clone()
     }
 }
@@ -746,9 +779,10 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
     if !models.contains(info.model) { models.insert(0, info.model.clone()) ?? return }
     // A long list scrolls instead of growing out of the window.
     let list_h = std.num.min<f32>(models.len().to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
+    let width = if unused { PICKER_WIDTH } else { PICKER_SOLO_WIDTH }
     v.row("picker", ui.Box { h: .Fill, style: over }) { mut v =>
-        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(s.anchor.x, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
-        v.col("place", ui.Box { w: .Fixed(PICKER_WIDTH), h: .Fill }) { mut v =>
+        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(s.anchor.x, v.vp().w - width - 8.0), 0.0)), .Fill)
+        v.col("place", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
             if up { v.space() } else { v.spacer("above", .Fill, .Fixed(s.anchor.y + s.anchor.h + 8.0)) }
             v.col("panel", ui.Box { gap: 8.0, style: panel }) { mut v =>
                 v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
@@ -758,8 +792,8 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
                         }
                         v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(std.num.max<f32>(list_h, 3.0 * t.height_of("choice_row"))), style: line })
                     }
-                    v.scroll("models", ui.Box { h: .Fixed(list_h) }) { mut v =>
-                        for m in models { row_item(mut v, "choice_row", m, model_label(m), t, m == info.model, 0.0, .Model(m.clone())) }
+                    v.scroll("models-${info.agent.name()}", ui.Box { h: .Fixed(list_h) }) { mut v =>
+                        for m in models { row_item(mut v, "choice_row", m, model_label(info.agent, m), t, m == info.model, 0.0, .Model(m.clone())) }
                     }
                 }
                 let effort = info.agent.effort_for(info.model, info.effort)
@@ -769,7 +803,7 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
                         v.text("effort", "Effort", muted)
                         v.text("level", effort, strong)
                     }
-                    effort_bar(s, info.agent.efforts(info.model), effort, PICKER_WIDTH - PICKER_PAD * 2.0 - 2.0, mut v)
+                    effort_bar(s, info.agent.efforts(info.model), effort, width - PICKER_PAD * 2.0 - 2.0, mut v)
                     v.row("ends", ui.Box {}) { mut v =>
                         v.text("low", "Faster", muted)
                         v.space()
