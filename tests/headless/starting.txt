@@ -4,7 +4,7 @@ say delegate delegate hello from Claude
 wait 20
 expect Start chat delegate hello from Claude
 expect You said: delegate delegate hello from Claude
-click ✓ delegate hello from Cl...
+click ✓ delegate hello from
 wait 20
 expect You said: delegate hello from Claude
 expect-not Start chat

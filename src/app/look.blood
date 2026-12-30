@@ -17,6 +17,7 @@ fn refresh_look(mut s: State) needs { std.sys.Fs } {
         s.note = s.look_note.clone()
         return
     }
+    fresh = fresh.renewed()
     let (theme, wrong) = fleet.store.with_look(fresh.theme, look)
     if !wrong.is_empty() {
         let more = if wrong.len() > 1 { " (and ${wrong.len() - 1} more)" } else { "" }
@@ -77,17 +78,23 @@ fn is_shown(s: State, name: str) -> bool {
 
 /// Room inside a bar or column, left and right, then above and below.
 fn pads(t: fleet.store.Theme, name: str) -> (f32, f32) {
-    let (x, y): (f32, f32) = match name { "sidebar" | "composer" => (8.0, 8.0), "main" => (16.0, 12.0), _ => (0.0, 0.0) }
+    let (x, y): (f32, f32) = match name { "window" => (6.0, 6.0), "sidebar" => (6.0, 6.0), "composer" => (12.0, 10.0), "main" => (16.0, 10.0), _ => (0.0, 0.0) }
     let own = t.part(name)
     (own.padding ?? x, own.padding_y ?? y)
 }
 
 fn gap_of(t: fleet.store.Theme, name: str) -> f32 {
-    t.part(name).gap ?? match name { "main" => 8.0, "header" => 10.0, "composer" => 6.0, "window" => 0.0, _ => 4.0 }
+    t.part(name).gap ?? match name { "main" => 8.0, "header" => 6.0, "composer" => 8.0, "window" => 4.0, "sidebar" => 2.0, _ => 4.0 }
 }
 
-/// Width the sidebar takes, nothing while a look leaves it out.
-fn side_width(t: fleet.store.Theme) -> f32 { if t.has("window", "sidebar") { t.sidebar_width } else { 0.0 } }
+/// Width of everything beside the main column: the sidebar, unless a look leaves it out, and the frame around both.
+fn side_width(t: fleet.store.Theme) -> f32 { pads(t, "window").0 * 2.0 + if t.has("window", "sidebar") { t.sidebar_width + gap_of(t, "window") } else { 0.0 } }
+
+/// The color around the main column, and of the title bar.
+fn frame_color(t: fleet.store.Theme) -> str {
+    let own = t.part("window").background
+    if own.is_empty() { t.sidebar.clone() } else { own }
+}
 
 /// Height of one piece of the main column or of the message box, except the conversation.
 fn piece_height(s: State, name: str, vp_h: f32) -> f32 {
@@ -116,7 +123,7 @@ fn piece_height(s: State, name: str, vp_h: f32) -> f32 {
 /// Height of the conversation for window height `vp_h`: what the rest of the main column leaves.
 fn chat_view_height(s: State, vp_h: f32) -> f32 {
     let t = s.settings.theme
-    let h = vp_h - pads(t, "main").1 * 2.0
+    let h = vp_h - (pads(t, "window").1 + pads(t, "main").1) * 2.0
     for n in t.pieces("main") {
         if n != "conversation" && n != "space" && is_shown(s, n) { h -= piece_height(s, n, vp_h) + gap_of(t, "main") }
     }
@@ -124,7 +131,7 @@ fn chat_view_height(s: State, vp_h: f32) -> f32 {
 }
 
 /// The style of a bar, column or card: what a look says over `base`.
-fn box_style(mut v: ui.View<Msg>, own: fleet.store.Part, base: fleet.store.Part, pad: ui.Insets, clip: bool) -> ui.StyleId {
+fn box_style(mut v: ui.View<Msg>, own: fleet.store.Part, base: fleet.store.Part, pad: ui.Insets, clip: bool, lifted: bool) -> ui.StyleId {
     let p = own.over(base)
     v.style(ui.Style {
         bg: if p.background.is_empty() { .None } else { .Some(color(p.background)) }
@@ -133,12 +140,13 @@ fn box_style(mut v: ui.View<Msg>, own: fleet.store.Part, base: fleet.store.Part,
         radius: p.radius ?? 0.0
         pad
         clip_children: clip
+        shadow_blur: if lifted { 24.0 } else { 0.0 }, shadow_dy: if lifted { 8.0 } else { 0.0 }, shadow_alpha: if lifted { 0.45 } else { 0.0 }
     })
 }
 
 /// A card: a box that keeps its own room inside.
 fn card_style(mut v: ui.View<Msg>, t: fleet.store.Theme, name: str, border: str, radius: f32, pad: ui.Insets) -> ui.StyleId {
-    box_style(mut v, t.part(name), fleet.store.Part { background: t.input.clone(), border: border.clone(), radius: .Some(radius) }, pad, true)
+    box_style(mut v, t.part(name), fleet.store.Part { background: t.input.clone(), border: border.clone(), radius: .Some(radius) }, pad, true, name == "popup")
 }
 
 fn face(name: str) -> u8 {
@@ -184,12 +192,15 @@ fn arrange(s: State, name: str, w: f32, h: f32, mut v: ui.View<Msg>) {
 fn bar(s: State, name: str, width: ui.Sizing, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, name)
-    let style = box_style(mut v, t.part(name), fleet.store.Part {}, ui.Insets.xy(x, y), false)
+    let style = box_style(mut v, t.part(name), fleet.store.Part {}, ui.Insets.xy(x, y), false, false)
     // It grows only with a note that needs several lines.
     v.row(name, ui.Box { w: width, h: .Hug, min_h: piece_height(s, name, h), gap: gap_of(t, name), align: .Center, style }) { mut v =>
         if name == "header" && !(s.header is .Title) { header_asks(s, mut v) } else { arrange(s, name, w, h, mut v) }
     }
 }
+
+/// Below this width of the conversation the header drops its less important words.
+const NARROW: f32 = 560.0
 
 /// Draws one piece, which `is_shown` said is on screen. `holder` is the place it is in.
 fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) {
@@ -198,10 +209,10 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
     match name {
         "sidebar" => { sidebar(s, w, h, mut v); return }
         "main" => { main_column(s, w, h, mut v); return }
-        "add" => { item(mut v, "add", "+  Add project", t, false, wide, t.padding, .AddProject); return }
+        "add" => { button(mut v, "add", Sign { glyph: ICON_ADD }, "Add project", true, t, false, wide, .AddProject); return }
         "search" => {
             let label = if s.search.open { "Close search" } else { "Search chats" }
-            item(mut v, "search", label, t, false, wide, t.padding, .ShowSearch(!s.search.open))
+            button(mut v, "search", Sign { glyph: if s.search.open { ICON_CLOSE } else { ICON_SEARCH } }, label, true, t, false, wide, .ShowSearch(!s.search.open))
             return
         }
         "projects" => { projects(s, mut v); return }
@@ -212,6 +223,7 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
     let project = s.lib.projects[p]
     let info = project.chats[c]
     match name {
+        "conversation" if !s.changes_open && s.chats[at].chat.messages.is_empty() => welcome(project.name(), info, w, chat_view_height(s, h), t, mut v)
         "conversation" => conversation(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder_of(project, info), w, chat_view_height(s, h), mut v)
         "plan" => plan_card(s, info, s.chats[at], w, plan_height(s, info, s.chats[at], h), mut v)
         "question" => question_card(s, s.chats[at], info.agent.name(), w, question_height(s, s.chats[at], h), mut v)
@@ -223,30 +235,35 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             let place = if info.own_copy { fleet.store.branch_of(info.id).len().to_f32() + 3.0 } else { 0.0 }
             // Leaves room for the project name, the branch and the buttons.
             let room = if holder == "sidebar" { t.sidebar_width / (size * CHAR_WIDTH) - 4.0 } else { w / (size * CHAR_WIDTH) - 70.0 - place }
-            v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, std.num.max<f32>(room, 10.0).to_u64()) }, text_ink(mut v, t, "title", t.text, t.font_size, "medium"))
+            v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, std.num.max<f32>(room, 10.0).to_u64()) }, text_ink(mut v, t, "title", t.text, t.font_size, "semibold"))
         }
         "project" => {
             let place = if info.own_copy { " · ${fleet.store.branch_of(info.id)}" } else { "" }
-            v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", text_ink(mut v, t, "project", t.muted, t.small_font_size, "regular"))
+            v.row("project", ui.Box { w: .Hug, gap: 7.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                dot(mut v, "agent", agent_color(info.agent, t), 7.0)
+                // A narrow header has room for the agent's dot only.
+                if holder != "header" || w >= NARROW { v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", text_ink(mut v, t, "project", t.muted, t.small_font_size, "regular")) }
+            }
         }
         "changes" => changes_button(s, w, mut v)
-        "settle" => item(mut v, "settle", "Settle", t, false, wide, t.padding, .Settle)
-        "rename" => item(mut v, "rename", "Rename", t, false, wide, t.padding, .AskRename)
-        "delete" => item(mut v, "delete", "Delete", t, false, wide, t.padding, .AskDelete)
-        "copy" => item(mut v, "copy", if info.own_copy { "✓ Own copy" } else { "Own copy" }, t, info.own_copy, wide, t.padding, .OwnCopy)
+        "settle" => button(mut v, "settle", Sign { glyph: ICON_SETTLE }, "Settle", holder != "header" || w >= NARROW, t, false, wide, .Settle)
+        "rename" => button(mut v, "rename", Sign { glyph: ICON_RENAME }, "Rename", false, t, false, wide, .AskRename)
+        "delete" => button(mut v, "delete", Sign { glyph: ICON_DELETE }, "Delete", false, t, false, wide, .AskDelete)
+        "copy" => button(mut v, "copy", Sign { glyph: ICON_COPY }, if info.own_copy { "✓ Own copy" } else { "Own copy" }, true, t, info.own_copy, wide, .OwnCopy)
         "note" => {
             let ink = text_ink(mut v, t, "note", t.muted, t.small_font_size, "regular")
             // A long note wraps next to the button instead of being cut off.
-            v.col("note", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            if s.chats[at].is_working() { dot(mut v, "working", if s.chats[at].is_waiting() { t.attention } else { agent_color(info.agent, t) }, 7.0) }
+            v.col("note", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                 v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].is_working() { s.note }
                     else if s.chats[at].is_waiting() { "${info.agent.name()} is waiting for your answer." }
                     else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, ink)
             }
         }
-        "latest" => item(mut v, "latest", "↓ Latest", t, false, wide, t.padding, .JumpBottom)
-        "attach" => item(mut v, "attach", "+ Attach", t, false, wide, t.padding, .Attach)
+        "latest" => button_as(mut v, "latest", "latest", Sign {}, "↓ Latest", true, t, false, fleet.store.Part { background: t.selected.clone(), color: t.text.clone(), radius: .Some(t.sidebar_row_height / 2.0) }, wide, .JumpBottom)
+        "attach" => button(mut v, "attach", Sign { glyph: ICON_ATTACH }, "Attach files", false, t, false, wide, .Attach)
         "attach_chat" => {
-            item(mut v, "attach_chat", "+ Chat", t, s.chat_picker, wide, t.padding, .ChatPicker(!s.chat_picker))
+            button(mut v, "attach_chat", Sign { glyph: ICON_CHAT }, "Add a chat", false, t, s.chat_picker, wide, .ChatPicker(!s.chat_picker))
             // A press says where the button is, so the pop-up opens beside it wherever a look puts it.
             v.on_input { move e => if e.kind is .Down { button, .. } && button is .Left { .Send(.ChatPickerAt(Anchor { x: e.rect.x, y: e.rect.y, h: e.rect.h })) } else { .Pass } }
         }
@@ -254,12 +271,12 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             let effort = info.agent.effort_for(info.model, info.effort)
             let model = model_label(info.model)
             let label = if effort.is_empty() { "$model ▾" } else { "$model · ${effort} ▾" }
-            item(mut v, "model", label, t, false, wide, t.padding, .Picker(true))
+            button_as(mut v, "model", "model", Sign { hex: agent_color(info.agent, t) }, label, true, t, s.picker, fleet.store.Part { color: t.text.clone() }, wide, .Picker(true))
             v.on_input { move e => if e.kind is .Down { button, .. } && button is .Left { .Send(.PickerAt(Anchor { x: e.rect.x, y: e.rect.y, h: e.rect.h })) } else { .Pass } }
         }
         "context" => context_meter(info, t, mut v)
-        "stop" => item_as(mut v, "stop", "stop", "Stop", t, false, fleet.store.Part { background: t.selected.clone(), hover: t.selected.clone(), color: "#ffffff", font: "medium", padding: .Some(14.0) }, wide, 0.0, .Stop)
-        "send" => item_as(mut v, "send", "send", "Send", t, false, fleet.store.Part { background: t.primary.clone(), hover: t.primary.clone(), color: "#ffffff", font: "medium", padding: .Some(14.0) }, wide, 0.0, .Send)
+        "stop" => button_as(mut v, "stop", "stop", Sign { glyph: ICON_STOP }, "Stop", false, t, false, fleet.store.Part { background: t.selected.clone(), hover: t.input_border.clone(), color: t.text.clone(), font: "medium", radius: .Some(t.height_of("stop") / 2.0) }, wide, .Stop)
+        "send" => button_as(mut v, "send", "send", Sign { glyph: ICON_SEND }, "Send", false, t, false, fleet.store.Part { background: t.primary.clone(), hover: t.primary.clone(), color: "#ffffff", font: "medium", radius: .Some(t.height_of("send") / 2.0) }, wide, .Send)
         _ => ()
     }
 }

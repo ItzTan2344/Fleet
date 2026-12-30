@@ -16,7 +16,7 @@ expect Attached files:
 expect \MAP.md
 
 # Without words, the file names the chat.
-click +
+click New chat in
 attach README.md
 key Enter
 wait 10

@@ -1,0 +1,22 @@
+# A new chat says who will answer and what it works on.
+project src
+expect What should Claude do in src?
+expect New chat in src
+click New chat in src
+expect What should Claude do in src?
+say hello
+wait 10
+expect-not What should Claude do in src?
+
+# The way back to the newest message shows only while scrolled up.
+fill 60
+expect-not Latest
+wheel 700 300 -600
+expect Latest
+shot up.png
+click Latest
+expect-not Latest
+
+# The first message of a chat and its buttons keep their names for a screen reader.
+expect Attach files
+expect Add a chat

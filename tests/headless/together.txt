@@ -5,8 +5,8 @@ wait 20
 expect You said: remember secret-alpha-42
 
 # New chat: attach the first chat using the + Chat picker and let the agent read it.
-click +
-click + Chat
+click New chat in
+click Add a chat
 expect Attach a chat
 click remember secret-alpha-42
 expect Chat: remember secret...
@@ -67,7 +67,7 @@ project src
 say slow
 sleep 0.5
 expect Working on it
-click + Chat
+click Add a chat
 click remember secret-alpha-42
 say readchat now
 wait 20

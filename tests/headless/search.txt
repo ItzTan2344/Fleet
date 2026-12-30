@@ -6,12 +6,12 @@ wait
 say Found the Needle
 wait
 click Settle
-click +
+click New chat in
 say Active topic
 wait
 say Another needle
 wait
-click +
+click New chat in
 say Other topic
 wait
 click Rename

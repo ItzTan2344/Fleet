@@ -45,14 +45,14 @@ fn stuck(why: str) -> Stuck { Stuck { why: why.clone() } }
 
 /// Draws the current state offscreen, loading any visible images and releasing off-screen ones first.
 fn paint(mut s: State, mut g: Stage) needs { std.sys.Fs, ui.WindowHost } {
-    let _ = sync_images(mut s, mut g.sh)
+    let _ = sync_images(mut s, mut g.sh, false)
     // Text is measured while drawing, so a changed layout can need more than one pass.
     for _ in 0..3 {
         g.w.invalidate()
         let kind = g.w.step_host_with(s, mut g.sh, draw)
         let _ = g.sh.present_offscreen(mut g.w, kind, false)
     }
-    if sync_images(mut s, mut g.sh) {
+    if sync_images(mut s, mut g.sh, false) {
         g.w.invalidate()
         let kind = g.w.step_host_with(s, mut g.sh, draw)
         let _ = g.sh.present_offscreen(mut g.w, kind, false)
@@ -344,9 +344,12 @@ pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     defer a.close()
     let g = Stage { w: ui.Scene.open<Msg>(64, w, h), sh: ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: .Scale1x }) }
     defer g.sh.close()
+    // Scripts and pictures show where things end up, not the way there.
+    g.w.prefer(.Reduced)
     if !g.sh.is_open() { std.sys.Stdio.eprintln("Could not open an offscreen surface"); return 2 }
     let _ = g.sh.font(FACE_ITALIC, ITALIC_FONT, 0u8)
     let _ = g.sh.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT, 0u8)
+    let _ = g.sh.font(FACE_ICON, icon_font(), 0u8)
     paint(mut a.s, mut g)
     let lines = script.lines()
     for i in 0..lines.len() {

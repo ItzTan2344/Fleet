@@ -40,23 +40,29 @@ priv fn Settings.listed(s: Settings, agent: fleet.agent.Kind) -> Vec<str> {
     }
 }
 
-/// Colors are `#rrggbb` or `#rrggbbaa`. Sizes are in points. Defaults follow T3 Code's dark theme.
+/// Colors are `#rrggbb` or `#rrggbbaa`. Sizes are in points. A cool dark hull with the chat on a lighter deck.
 @derive(Eq, Show, std.Json)
 pub struct Theme {
-    pub background: str = "#000000"
-    pub sidebar: str = "#111111"
-    pub text: str = "#f5f5f5"
-    pub muted: str = "#a3a3a3"
-    pub primary: str = "#3f6ae8"
+    pub background: str = "#101216"
+    pub sidebar: str = "#090a0c"
+    pub text: str = "#e8eaee"
+    pub muted: str = "#8e95a1"
+    pub primary: str = "#3f6fe0"
     pub link: str = "#7aa2ff"
-    pub hover: str = "#1a1a1a"
-    pub selected: str = "#262626"
-    pub input: str = "#141414"
-    pub input_border: str = "#2e2e2e"
-    pub your_message: str = "#1a1a1a"
+    pub hover: str = "#1a1d23"
+    pub selected: str = "#23272f"
+    pub input: str = "#171a20"
+    pub input_border: str = "#292e37"
+    pub your_message: str = "#1c2028"
     /// Lines an edit added, then lines it removed, also used for tools that failed.
-    pub added: str = "#4ade80"
-    pub removed: str = "#f87171"
+    pub added: str = "#5ccb8a"
+    pub removed: str = "#f0787a"
+    /// What waits for you, such as an agent's question.
+    pub attention: str = "#e5b454"
+    /// The color of each agent, on its chats and beside its name.
+    pub claude: str = "#d97757"
+    pub codex: str = "#4fb8a3"
+    pub antigravity: str = "#9a86f5"
     pub font_size: f32 = 14.0
     pub small_font_size: f32 = 12.0
     pub line_height: f32 = 22.0
@@ -69,6 +75,32 @@ pub struct Theme {
     /// Changes to single parts, and what each bar or column holds. `look.blood` lists the names.
     pub parts: Map<str, Part> = Map.new()
     pub layout: Map<str, Vec<str>> = Map.new()
+}
+
+/// Fleet writes its defaults into `settings.json` on first launch. What is still exactly as an early version wrote it is
+/// no choice of the user, so it follows the new defaults.
+pub fn Settings.renewed(s: Settings) -> Settings {
+    let first = Theme {
+        background: "#000000"
+        sidebar: "#111111"
+        text: "#f5f5f5"
+        muted: "#a3a3a3"
+        primary: "#3f6ae8"
+        hover: "#1a1a1a"
+        selected: "#262626"
+        input: "#141414"
+        input_border: "#2e2e2e"
+        your_message: "#1a1a1a"
+        added: "#4ade80"
+        removed: "#f87171"
+    }
+    let fresh = Settings {}
+    let out = s.clone()
+    if s.theme == first { out.theme = fresh.theme.clone() }
+    if s.models == ["opus", "sonnet", "haiku", "fable"] { out.models = fresh.models.clone() }
+    if s.codex_models == ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"] { out.codex_models = fresh.codex_models.clone() }
+    if s.antigravity_models == ["gemini-4-neon", "gemini-helium", "gemini-4-carbon"] { out.antigravity_models = fresh.antigravity_models.clone() }
+    out
 }
 
 /// Reads a `#rrggbb` or `#rrggbbaa` color as (rgb, opacity).

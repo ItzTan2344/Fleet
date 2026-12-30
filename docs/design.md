@@ -20,7 +20,8 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **✓ marks a chat whose reply ended while another was open.** It is saved with the list, so it survives a restart, and opening
   the chat clears it.
 - **Every color and size lives in `settings.json`, with the look over it.** Nothing in the drawing code picks its own colors, except the
-  white text on the Send button. Defaults follow T3 Code's dark theme.
+  white on the Send and first Add project buttons. Settings files that still hold exactly the first version's defaults follow
+  the new ones, because early versions wrote all of them out; a theme with any change in it stays whole.
 
 ## Tool activity and stopping
 
@@ -95,6 +96,22 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   continues in the same Claude session.
 
 ## The look
+
+- **A hull and a deck.** A near-black frame carries the sidebar and the title bar, and the chat sits on one lighter, rounded panel.
+  Color is kept for meaning: blue for what acts or runs, amber for what waits for you, and one color per agent.
+- **Each agent has a color,** shown as a dot on its chats, its models and its usage, so the sidebar says who works where.
+- **Icons are text in the icon font that comes with Windows,** so there is nothing to ship or load, and Windows 10 has them too.
+  A button that is only an icon shows its words under the pointer and gives them to screen readers.
+- **Marks stay in the labels.** `✓`, `?`, `•`, `▾` and the like are drawn as icons but stay in the accessible name, so a screen reader
+  and a headless run still tell the states apart. `unmarked` in `draw.blood` splits them.
+- **Cards in the chat are drawn line by line.** Your message, a code block, a table and a tool's output each share one background,
+  rounded at its first and last line. `row_height` in `images.blood` is the only place that knows how high a line is.
+- **Nothing moves by itself.** A running agent is a still dot, because an animation would redraw the window all the time.
+- **The chat glides after the wheel.** One notch goes about as far as in a browser and takes a fifth of a second. Frames are
+  drawn only until it lands. Opening a chat or a tool's details and new text in a reply do not glide. Windows' "animation effects" setting
+  turns it off. Lists beside the chat still jump, because Blood's own scroll area has no glide.
+  Each frame is drawn for the moment the screen shows it (`Pace` in `main.blood`), not for the clock: the wheel makes Blood draw between
+  two frames, and by the clock the chat would stop and jump at every notch.
 
 - **One file, applied while Fleet runs.** `look\look.json` in the data folder holds only what differs from normal, over the
   theme in `settings.json`. `{}` is Fleet as it comes. Agents edit it with the file tools they already have.
@@ -178,7 +195,7 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   `read_chat` read the database directly.
 - **A chat started or delegated by an agent cannot delegate or start more,** so one misunderstanding cannot multiply
   into many paid chats. It can still list and read other chats.
-- **Users can attach another chat to a message** with `+ Chat` in the composer. Fleet sends the chat's title and ID in
+- **Users can attach another chat to a message** with the chat button in the composer. Fleet sends the chat's title and ID in
   the message so the agent reads it with `read_chat`.
 
 ## Running without a window

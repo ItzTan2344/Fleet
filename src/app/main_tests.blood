@@ -34,10 +34,66 @@ test "the wheel scrolls the conversation and stops at both ends" {
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 0.0 - 100.0 }, draw, on_test)
-        assert s.up == 100.0
+        assert s.up == 100.0 * NOTCH
         w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 500.0 }, draw, on_test)
         assert s.up == 0.0
     }
+}
+
+/// How far down the window the text is drawn, or -1.
+fn shown_at(w: ui.Scene<Msg>, text: str) -> f32 {
+    let ids = w.slab.shown.id
+    for i in 0..ids.len() {
+        let e = w.a11y.node(ids[i]) ?? continue
+        let names = w.a11y.curr.name_bytes()
+        let label = std.text.from_utf8_slice(names[e.label_at.to_u64()..(e.label_at + e.label_len).to_u64()]) ?? ""
+        if label.trim() == text { return w.slab.shown.presented[i].y }
+    }
+    0.0 - 1.0
+}
+
+test "the chat glides after the wheel, lands exactly, and then draws no more frames" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        for i in 0..200 { s.chats[0].chat.say("line ${i}\n") }
+        let w = ui.Scene.open<Msg>(64, 1100.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let start = shown_at(w, "line 190")
+        assert start > 0.0
+        w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 0.0 - 25.0 }, draw, on_test)
+        let last = start
+        for t in 1..5u64 {
+            w.input_with(mut s, .Tick { now_ns: t * 16000000 }, draw, on_test)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            let now = shown_at(w, "line 190")
+            assert now > last && now < start + 25.0 * NOTCH
+            last = now
+        }
+        assert w.wants_frame()
+        for t in 5..80u64 {
+            w.input_with(mut s, .Tick { now_ns: t * 16000000 }, draw, on_test)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        }
+        assert (shown_at(w, "line 190") - start - 25.0 * NOTCH).abs() < 0.2
+        assert !w.wants_frame()
+    }
+}
+
+test "a frame drawn between two others is drawn for when the screen shows it" {
+    let p = Pace {}
+    let ms: u64 = 1000000
+    for t in [100u64, 114, 128] { p.reach(t * ms) }
+    assert p.moment(128 * ms) == 128 * ms
+    // The wheel turns right after a frame. Its frame is shown a whole step later, and the next one is on time again.
+    assert p.moment(129 * ms) == 142 * ms
+    p.reach(129 * ms)
+    assert p.moment(129 * ms) == 142 * ms && p.moment(156 * ms) == 156 * ms
+    p.reach(156 * ms)
+    assert p.gap == 14 * ms
+    // After a rest there is nothing to keep step with.
+    assert p.moment(900 * ms) == 900 * ms
 }
 
 test "a reply keeps arriving in its own chat after switching away, and is saved" {
@@ -71,7 +127,8 @@ test "opening details keeps the clicked line in place, and a short chat still fo
         assert s.chats[0].chat.lines.len() == 4 && s.up == 0.0
         toggle(mut s, 0, 500.0)
         toggle(mut s, 0, 44.0)
-        assert s.up == 44.0
+        // Three lines and the room around them, as far as this short chat can scroll.
+        assert s.up == 26.0 + 3.0 * 22.0 + CARD_PAD * 2.0 - 44.0
         toggle(mut s, 0, 44.0)
         assert s.up == 0.0
     }
@@ -449,13 +506,37 @@ test "the conversation takes exactly the room that is left, whatever the look" {
         let s = sample()
         s.chats[0].chat.say("hello")
         // One message line, the header, the status bar and the message box, as before there were looks.
-        assert chat_view_height(s, 760.0) == 760.0 - 160.0 - s.settings.theme.line_height
+        assert chat_view_height(s, 760.0) == 760.0 - 174.0 - s.settings.theme.line_height
         let (tall, wrong) = fleet.store.with_look(fleet.store.Theme {}, "{\"parts\":{\"send\":{\"height\":60},\"header\":{\"hidden\":true}}}")
         assert wrong.is_empty()
         s.settings.theme = tall
-        assert chat_view_height(s, 760.0) == 760.0 - 160.0 - s.settings.theme.line_height - 30.0 + 38.0
+        assert chat_view_height(s, 760.0) == 760.0 - 174.0 - s.settings.theme.line_height - 30.0 + 38.0
         // Renaming happens in the header, so a hidden one comes back.
         s.header = .Renaming("x")
         assert is_shown(s, "header")
     }
+}
+
+test "a card is as high as its lines and the room at its ends, and two messages never share one" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        let t = s.settings.theme
+        let chat = fleet.chat.Chat.new([
+            fleet.chat.Message { who: .You, text: "one\ntwo" }, fleet.chat.Message { who: .Agent, text: "```\ncode\n```" }
+        ], 40)
+        let high = [row_height(s, chat, i, "", 700.0, t) for i in 0..chat.lines.len()]
+        assert chat.lines[0].look is .You && chat.lines[1].look is .You && chat.lines[2].look is .Blank
+        assert high[0] == t.line_height + CARD_PAD && high[1] == t.line_height + CARD_PAD
+        assert card_ends(chat, 0) == (true, false) && card_ends(chat, 1) == (false, true) && card_ends(chat, 2) == (false, false)
+        let last = chat.lines.len() - 1
+        assert card_of(chat, last) == 2 && card_ends(chat, last).1
+    }
+}
+
+test "marks in a label become icons, and the words stay" {
+    assert unmarked("✓ Fix it") == (ICON_CHECK, "Fix it", "")
+    assert unmarked("Opus 5.6 · medium ▾") == ("", "Opus 5.6 · medium", ICON_DOWN)
+    assert unmarked("MAP.md  ×") == ("", "MAP.md", ICON_CLOSE)
+    assert unmarked("Plain") == ("", "Plain", "")
+    assert tool_icon("Run git status") == ICON_RUN && tool_icon("mcp__x__y a") == ICON_TOOL
 }

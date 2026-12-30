@@ -29,6 +29,8 @@ v.vp() -> Size                      v.measure_text(text, font) -> f32         wi
 `let id = v.style(ui.Style { .. })`, then `Box { style: id }` or `v.text(key, text, id)`. The fields Fleet uses:
 
 - `bg`, `hover_bg`, `border`, `color`: `Option<ui.Color>`, so `.Some(color(t.input))`. `border` also needs `border_w`.
+- A `bg` on a text style is not drawn: put it on a box around the text. `radii` rounds single corners, `shadow_blur`, `shadow_dy` and
+  `shadow_alpha` lift a box.
 - `radius`, `pad`, `font`, `clip_children`, `overlay`. An overlay blocks clicks and keys behind it.
 - `ui.Font.sized(size, face)`, with `ui.FACE_REGULAR`, `FACE_MEDIUM`, `FACE_SEMIBOLD`, `FACE_BOLD` or `FACE_MONO`. Own fonts start at
   `ui.FACE_USER` and are registered twice: `r.font` in `main`, and `g.sh.font` in `headless`.
@@ -53,6 +55,8 @@ v.on_input { move e => match e.kind { .. } }       returns .Send(msg), .Take (sw
 - Dragging: `.Down` sends a message that sets a `held` flag, `.Move` acts while it is set, `.Up` and `.Cancel` clear it.
   `effort_bar` in `draw.blood` is the shortest example.
 - Move the focus from `update`: `cmds.focus(draft_id())`. An id is the path of keys: `ui.key("window").child("root")`.
+- **`v.describe_label` names the last closed child, so call it before the children** to name the open box.
+- Under the pointer: `v.is_hovered(v.scope_id())` inside the open box. A larger child of a fixed box hangs out evenly on both sides.
 - For screen readers and headless `click`: `v.describe_label(text)`, `v.describe(0, value)`, `v.describe_range(now, min, max, false, true)`, `v.describe_image(label)`.
 - Images: `sh.upload_image(rgba, w, h) -> ui.ImageId` and `sh.release_image(id)` on `ui.Window` (from `Runner.take_slot` / `restore_slot` in `main`, or `g.sh` in `headless`).
 
@@ -62,6 +66,9 @@ These are in `main` in `main.blood`. `r.next(mut s, shell, draw, update)` runs o
 
 - In `shell`: `sh.window(ui.app.MAIN, title, w, h)`, `sh.on_change({ info => .Resized(info.w) })`,
   `sh.every("name", std.time.millis(33), .Tick)`. A timer lives only while each turn declares it.
+- `v.spring("name", target, token)` in `draw` is a number on its way to `target`. It draws each frame until it lands, then stops. Another name starts
+  in place. `motion.Token` needs a `Dep` on `motion`. In a test, `.Tick { now_ns }` moves time on; `w.prefer(.Reduced)` skips the way there.
+- A wheel notch is only 24 points at Windows' default of three lines.
 - `r.send(mut s, ui.app.MAIN, msg, update)` puts in a message from outside. `r.window_handle(ui.app.MAIN)` is the Windows handle.
 - Clipboard, text only: go through `copy_out` and `paste_in`, so headless runs leave the real one alone.
 

@@ -4,7 +4,7 @@ project-in-data box\inner
 expect-not Settle
 say first chat
 wait
-click +
+click New chat in
 say second chat
 wait
 click Settle
@@ -24,7 +24,7 @@ wait
 expect You said: more of it
 
 # A chat that is still working stays.
-click +
+click New chat in
 say slow one
 click Settle
 expect still working in it
@@ -32,7 +32,7 @@ click Stop
 wait
 
 # An agent puts all others away, reads and finds them, and deletes the oldest.
-click +
+click New chat in
 say settleothers
 wait
 expect Done: 3.
@@ -53,7 +53,7 @@ wait
 expect There are no settled chats here.
 
 # An own copy leaves the disk when its chat is settled, and is made again for the next message, with its commits.
-click +
+click New chat in
 click Own copy
 say commit
 wait

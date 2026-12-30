@@ -3,7 +3,7 @@ project src
 say tools
 wait 10
 expect-order Add project | tools | Message Claude
-expect-order + Attach | + Chat | Opus 5.6 | Send
+expect-order Attach files | Add a chat | Opus 5.6 | Send
 
 # One button changes, and the others stay.
 look {"primary":"#e6a3c9","parts":{"send":{"height":60,"width":120,"label":"Go"},"rename":{"hidden":true}}}
@@ -22,7 +22,7 @@ expect Smarter
 shot moved.png
 key Escape
 expect-not Smarter
-click + Chat
+click Add a chat
 expect Attach a chat
 key Escape
 
