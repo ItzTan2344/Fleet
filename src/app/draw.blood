@@ -606,14 +606,26 @@ fn draft_box(s: State, ask: str, mut v: ui.View<Msg>) {
             .Up { .. } => if d.held { .Send(.PointEnd) } else { .Pass }
             .Cancel => if d.held { .Send(.PointEnd) } else { .Pass }
             .Wheel { dy, .. } => .Send(.DraftScroll(dy > 0.0))
-            .Key { key, .. } => draft_key(d, key, e.mods)
+            .Key { key, .. } => draft_key(s, key, e.mods)
             _ => .Pass
         }
     }
 }
 
 /// What a key does in the message box. Enter sends, and Shift+Enter starts a new line.
-fn draft_key(d: Draft, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+fn draft_key(s: State, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    let d = s.draft
+    if s.mention.open {
+        if key is .Escape { return .Send(.MentionClose) }
+        if key is .Up { return .Send(.MentionMove(false)) }
+        if key is .Down { return .Send(.MentionMove(true)) }
+        if (key is .Enter && !mods.shift) || key is .Tab {
+            if !s.mention.shown.is_empty() {
+                let i = std.num.min<u64>(s.mention.at, s.mention.shown.len() - 1)
+                return .Send(.MentionPick(s.mention.shown[i].clone()))
+            }
+        }
+    }
     if key is .Enter { return if mods.shift { .Send(.Put("\n")) } else { .Send(.Send) } }
     if key is .Space && !mods.cmd && !mods.ctrl { return .Send(.Put(" ")) }
     if key is .Up | .Down { return .Send(.Key { key, mods }) }
@@ -1091,6 +1103,41 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// The pop-up above the message box when typing `@` to mention a project file.
+fn mention_picker(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(PICKER_PAD))
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    let w = chat_width(t, v.vp().w)
+    let pw = std.num.clamp<f32>(w, 240.0, 420.0)
+    let left = std.num.max<f32>(std.num.min<f32>(side_width(t) + pads(t, "window").0 + pads(t, "main").0, v.vp().w - pw - 8.0), 8.0)
+    let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
+    let rows = std.num.max<u64>(s.mention.shown.len(), 1)
+    let list_h = std.num.min<f32>(rows.to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
+    // Drawn without `overlay: true` so the message box keeps taking typed characters and navigation keys.
+    v.row("mention_picker", ui.Box { h: .Fill }) { mut v =>
+        v.spacer("left", .Fixed(left), .Fill)
+        v.col("place", ui.Box { w: .Fixed(pw), h: .Fill }) { mut v =>
+            v.space()
+            v.col("panel", ui.Box { gap: 6.0, style: panel }) { mut v =>
+                v.text("heading", if s.mention.loading { "Loading files..." } else { "Mention a file" }, muted)
+                if s.mention.shown.is_empty() {
+                    v.text("none", if s.mention.loading { "Scanning project..." } else { "No matching files." }, muted)
+                } else {
+                    v.scroll("files", ui.Box { h: .Fixed(list_h) }) { mut v =>
+                        for i in 0..s.mention.shown.len() {
+                            let path = s.mention.shown[i]
+                            row_item(mut v, "choice_row", "m${i}", fleet.store.short(path, 48), t, i == s.mention.at, 0.0, .MentionPick(path.clone()))
+                        }
+                    }
+                }
+            }
+            v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+            v.spacer("below", .Fill, .Fixed(below))
+        }
+    }
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "window")
@@ -1101,6 +1148,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v => arrange(s, "window", w, h, mut v) }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
+        if s.mention.open && s.lib.find(s.lib.open) is .Some(_) { mention_picker(s, mut v) }
         if s.closing { close_question(s, mut v) }
     }
 }

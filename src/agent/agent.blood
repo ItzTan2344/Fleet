@@ -122,6 +122,8 @@ pub enum Event {
     Usage(Vec<Limit>)
     /// The agent's latest to-do list, replacing any previous one.
     Plan(Vec<Step>)
+    /// A concise title suggested or updated by the agent for this chat.
+    Title(str)
     /// The agent asks the user. It waits for `Link.answer`, unless `id` is empty: then it goes on meanwhile, and the
     /// answer is an ordinary message.
     Ask { id: str, questions: Vec<Question> }
