@@ -23,6 +23,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | Where the big parts sit | `draw`, and `AROUND_CHAT` when the height around the chat changes |
 | Text editing in the message box | `draft.blood` |
 | File and folder pickers, pasted files, links, git copies | `jobs.blood`. Slow programs run as a `Job`, and `poll_jobs` collects them. |
+| Window placement and Windows notifications | `window.blood`, native messages in `drop.blood` |
 | Files dropped on the window | `drop.blood` |
 | Script commands for headless runs | `follow` in `headless.blood`, listed at the top of `scripts/drive.ps1` |
 

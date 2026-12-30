@@ -7,6 +7,15 @@ const DROP_FILES: u32 = 0x233
 const WAKE: u32 = 0x8001
 
 pub extern service DropSys {
+    fn front() -> u64 = "GetForegroundWindow";
+    fn position(window: u64, @ptr mut data: [i32]) -> i32 = "GetWindowPlacement";
+    fn restore(window: u64, @ptr data: [i32]) -> i32 = "SetWindowPlacement";
+    fn module(name: u64) -> u64 = "GetModuleHandleW";
+    fn icon(module: u64, id: u64) -> u64 = "LoadIconW";
+    fn tray(action: u32, data: TrayIcon) -> i32 = "Shell_NotifyIconW";
+    fn activate(window: u64) -> i32 = "SetForegroundWindow";
+    fn minimized(window: u64) -> i32 = "IsIconic";
+    fn show(window: u64, how: i32) -> i32 = "ShowWindow";
     fn window_of(host: u64) -> u64 = "ui_win_hwnd_for_host";
     fn accept(window: u64, yes: i32) = "DragAcceptFiles";
     fn count(drop: u64, at: u32, out: u64, size: u32) -> u32 = "DragQueryFileW";
@@ -23,10 +32,16 @@ pub extern service DropSys {
 
 priv fn place() -> Vec<u16> { std.sys.utf8_to_utf16_nul("FleetDrop") }
 
-/// Sees each message to the window before the window library does. It only keeps a drop on the window for `dropped`.
+/// Sees each message to the window before the window library does. Handles notification clicks and keeps drops for `dropped`.
 @c_fn("fleet_window_message")
 pub fn fleet_window_message(window: u64, message: u32, w: u64, l: u64, _id: u64, _data: u64) -> u64 {
     provide { DropSys } {
+        // A click on the icon or its balloon brings Fleet back.
+        if message == TRAY_CLICK && (l == 0x202 || l == 0x405) {
+            if DropSys.minimized(window) != 0 { let _ = DropSys.show(window, 9) }
+            let _ = DropSys.activate(window)
+            return 0
+        }
         if message != DROP_FILES { return DropSys.pass_on(window, message, w, l) }
         let old = DropSys.take(window, place())
         if old != 0 { DropSys.finish(old) }
