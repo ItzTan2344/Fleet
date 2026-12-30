@@ -9,6 +9,7 @@ const FILES_SHOWN: u64 = 4
 /// The pop-up with models and effort, and the knob on its bar.
 const PICKER_WIDTH: f32 = 380.0
 const PICKER_SOLO_WIDTH: f32 = 250.0
+const OPENER_WIDTH: f32 = 170.0
 const PICKER_PAD: f32 = 10.0
 const KNOB: f32 = 16.0
 /// Blood moves 24 points for one notch of the wheel, a browser about 100.
@@ -188,7 +189,7 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
         v.on_click(move msg)
         // Before the children, or it would name the last of them.
         v.describe_label(if own { p.label } else { label })
-        if bare { let id = v.scope_id(); lone_icon(mut v, sign_of, hex, size, label, high, HINT_ABOVE.find_index({ n => n == part }) is .Some(_), v.is_hovered(id), t); return }
+        if bare { let id = v.scope_id(); lone_icon(mut v, sign_of, hex, size, label, high, HINT_ABOVE.find_index({ n => n == part }) is .Some(_), part == "copy_text", v.is_hovered(id), t); return }
         if words { sign(mut v, sign_of, hex, size + 1.0) }
         if !signed { state_mark(mut v, lead, hex, size, t) }
         if !shown.is_empty() { v.text("label", shown, text) }
@@ -204,14 +205,14 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
 const HINT_ABOVE: [str; 4] = ["attach", "attach_chat", "send", "stop"]
 
 /// The inside of a button that is only an icon, with its words as a hint under the pointer.
-fn lone_icon(mut v: ui.View<Msg>, s: Sign, hex: str, size: f32, hint: str, high: f32, above: bool, hovered: bool, t: fleet.store.Theme) {
+fn lone_icon(mut v: ui.View<Msg>, s: Sign, hex: str, size: f32, hint: str, high: f32, above: bool, left: bool, hovered: bool, t: fleet.store.Theme) {
     v.stack("face", ui.Box { w: .Fixed(high), h: .Fixed(high) }) { mut v =>
         v.row("icon", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => sign(mut v, s, hex, size + 1.0) }
         if hovered {
             let chip = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(t.selected)), border: .Some(color(t.input_border)), border_w: 1.0, radius: t.radius * 0.75, pad: ui.Insets.xy(8.0, 0.0) })
             let words = ink(mut v, t.text, t.small_font_size, false)
-            // It is larger than the button, so it hangs out on both sides.
-            v.col("hint", ui.Box { h: .Fill, align: .Center, justify: if above { .End } else { .Start } }) { mut v =>
+            // It is larger than the button, so it hangs out on both sides, or only to the left where the right would cut it off.
+            v.col("hint", ui.Box { h: .Fill, align: if left { .End } else { .Center }, justify: if above { .End } else { .Start } }) { mut v =>
                 if !above { v.spacer("gap", .Fill, .Fixed(high + 4.0)) }
                 v.row("chip", ui.Box { w: .Fixed(v.measure_text(hint, ui.Font.sized(t.small_font_size, ui.FACE_REGULAR)) + 18.0), h: .Fixed(24.0), align: .Center, style: chip }) { mut v => v.decorative(); v.text("t", hint, words) }
                 if above { v.spacer("gap", .Fill, .Fixed(high + 4.0)) }
@@ -225,6 +226,15 @@ fn state_mark(mut v: ui.View<Msg>, glyph: str, hex: str, size: f32, t: fleet.sto
     if glyph.is_empty() { return }
     if glyph == "•" { dot(mut v, "state", t.primary, 7.0); return }
     icon(mut v, "state", glyph, if glyph == ICON_CHECK { t.added } else if glyph == ICON_ASKS { t.attention } else { hex }, if glyph == ICON_DOWN || glyph == ICON_RIGHT { size - 4.0 } else { size - 1.0 })
+}
+
+/// How long a reply has been running, in steps of ten seconds, or empty at first.
+fn elapsed(since: u64, now_sec: u64) -> str {
+    if since == 0 || now_sec < since + 10 { return "" }
+    let took = now_sec - since
+    if took >= 3600 { return " ${took / 3600} h ${took / 60 % 60} min" }
+    if took >= 60 { return " ${took / 60} min ${took / 10 % 6 * 10} s" }
+    " ${took / 10 * 10} s"
 }
 
 /// Time remaining until a usage window resets, or empty when unknown or passed.
@@ -428,6 +438,16 @@ fn picked_range(mut v: ui.View<Msg>, chat: fleet.chat.Chat, p: Picked, t: fleet.
     if a == b && from == to { .None } else { .Some((a, from, b, to)) }
 }
 
+/// What the copy button on line `i` copies, if it has one: a code block has it on its first line, and a reply above it.
+/// Of a reply in several stretches only the last one counts, and `writing` says that it is not complete yet.
+fn copy_label(chat: fleet.chat.Chat, i: u64, writing: bool) -> str {
+    if card_of(chat, i) == 2 { return if card_ends(chat, i).0 { "Copy code" } else { "" } }
+    let at = chat.lines[i].at
+    if !(chat.lines[i].look is .Blank) || !(chat.messages[at].who is .Agent) { return "" }
+    let last = at + 1 == chat.messages.len()
+    if if last { writing } else { chat.messages[at + 1].who is .Tool } { "" } else { "Copy reply" }
+}
+
 fn indent_of(line: fleet.chat.Line, t: fleet.store.Theme) -> f32 { line.indent.to_f32() * t.font_size * CHAR_WIDTH }
 
 fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mut v: ui.View<Msg>) {
@@ -447,6 +467,8 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let minus = mono(mut v, t.removed, t)
     // Leaves room for the sign and the line counts.
     let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 20.0, 10.0).to_u64()
+    let writing = !s.changes_open && s.is_busy(s.lib.open)
+    let copies = !t.part("copy_text").hidden
     let count = chat.lines.len()
     let total = chat_total_height(s, chat, folder, w, t)
     let most = std.num.max<f32>(total - h, 0.0)
@@ -528,6 +550,11 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
                         if line.indent > 0 { v.spacer("indent", .Fixed(std.num.max<f32>(indent_of(line, t) - 8.0, 0.0)), .Fill) }
                         text_line(mut v, pieces, row, mark, .None, t)
                     }
+                }
+                let label = if copies { copy_label(chat, i, writing) } else { "" }
+                if !label.is_empty() {
+                    let done = s.copied is .Some(line) && line == i
+                    button_as(mut v, "copy_text", "copy", if done { Sign { glyph: ICON_CHECK, hex: t.added.clone() } } else { Sign { glyph: ICON_COPY } }, label, false, t, false, fleet.store.Part { color: t.muted.clone(), height: .Some(row) }, .Hug, .CopyBlock(i))
                 }
             }
         }
@@ -885,6 +912,27 @@ fn chat_picker(s: State, mut v: ui.View<Msg>) {
     v.on_input { move e => if e.kind is .Down { .. } { .Send(.ChatPicker(false)) } else { .Pass } }
 }
 
+/// The pop-up beside the button that opens the chat's folder.
+fn opener(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let over = v.style(ui.Style { overlay: true })
+    let up = s.anchor.y > v.vp().h / 2.0
+    let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(PICKER_PAD))
+    v.row("opener", ui.Box { h: .Fill, style: over }) { mut v =>
+        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(s.anchor.x, v.vp().w - OPENER_WIDTH - 8.0), 0.0)), .Fill)
+        v.col("place", ui.Box { w: .Fixed(OPENER_WIDTH), h: .Fill }) { mut v =>
+            if up { v.space() } else { v.spacer("above", .Fill, .Fixed(s.anchor.y + s.anchor.h + 8.0)) }
+            v.col("panel", ui.Box { gap: 2.0, style: panel }) { mut v =>
+                for (how, label) in [(Opener.Explorer, "File Explorer"), (Opener.Editor, "Editor"), (Opener.Terminal, "Terminal")] { row_item(mut v, "choice_row", label, label, t, false, 0.0, .OpenFolder(how)) }
+            }
+            v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+            if up { v.spacer("below", .Fill, .Fixed(std.num.max<f32>(v.vp().h - s.anchor.y + 8.0, 0.0))) }
+            v.key(.Escape, ui.Mods {}, .Opener(false))
+        }
+    }
+    v.on_input { move e => if e.kind is .Down { .. } { .Send(.Opener(false)) } else { .Pass } }
+}
+
 /// Asks before closing while agents still work.
 fn close_question(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
@@ -1148,6 +1196,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v => arrange(s, "window", w, h, mut v) }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
+        if s.opener && s.lib.find(s.lib.open) is .Some(_) { opener(s, mut v) }
         if s.mention.open && s.lib.find(s.lib.open) is .Some(_) { mention_picker(s, mut v) }
         if s.closing { close_question(s, mut v) }
     }

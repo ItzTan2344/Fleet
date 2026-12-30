@@ -672,3 +672,26 @@ test "model labels format Claude, Codex and Antigravity IDs cleanly" {
     assert model_label(.Antigravity, "gemini-3-pro") == "Gemini 3 Pro"
     assert model_label(.Antigravity, "custom-model") == "custom-model"
 }
+
+test "a reply shows its running time in steps of ten seconds" {
+    assert elapsed(0, 5000) == ""
+    assert elapsed(100, 90) == ""
+    assert elapsed(100, 109) == ""
+    assert elapsed(100, 129) == " 20 s"
+    assert elapsed(100, 305) == " 3 min 20 s"
+    assert elapsed(100, 4000) == " 1 h 5 min"
+}
+
+test "trying again sends everything said since the last answer" {
+    let said: Vec<fleet.chat.Message> = [
+        fleet.chat.Message { who: .You, text: "old" }
+        fleet.chat.Message { who: .Agent, text: "answer" }
+        fleet.chat.Message { who: .You, text: "one", files: ["a.png"] }
+        fleet.chat.Message { who: .You, text: "two", chats: ["Chat b"] }
+        fleet.chat.Message { who: .Agent, text: "[Broke]" }
+    ]
+    let (text, files, chats) = last_said(said)
+    assert text == "one\n\ntwo"
+    assert files == ["a.png"]
+    assert chats == ["Chat b"]
+}

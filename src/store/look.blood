@@ -58,9 +58,12 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "bring_back", kind: .Button, about: "asks the agent to bring an own copy’s work back", hides: true, labels: true }
         PartInfo { name: "find_in_chat", kind: .Button, about: "searches messages in the open chat", hides: true, labels: true }
         PartInfo { name: "settle", kind: .Button, about: "puts the chat away", hides: true, labels: true }
+        PartInfo { name: "open", kind: .Button, about: "opens the chat's folder, also in the editor or a terminal", hides: true, labels: true }
         PartInfo { name: "rename", kind: .Button, about: "F2 does the same", hides: true, labels: true }
         PartInfo { name: "delete", kind: .Button, about: "deletes the chat, after asking", hides: true, labels: true }
         PartInfo { name: "copy", kind: .Button, about: "Own copy, before the first message only", hides: true }
+        PartInfo { name: "retry", kind: .Button, about: "Try again, after a reply that failed", hides: true, labels: true }
+        PartInfo { name: "copy_text", kind: .Button, about: "copies a code block or a reply, in the conversation", hides: true }
         PartInfo { name: "latest", kind: .Button, about: "jumps to the newest line, while scrolled up", hides: true, labels: true }
         PartInfo { name: "attach", kind: .Button, about: "attaches files", hides: true, labels: true }
         PartInfo { name: "attach_chat", kind: .Button, about: "attaches another chat", hides: true, labels: true }
@@ -93,9 +96,9 @@ pub fn places() -> Vec<(str, Vec<str>)> {
         ("window", ["sidebar", "main"])
         ("sidebar", ["add", "search", "projects", "usage"])
         ("main", ["header", "conversation", "unused", "status", "plan", "question", "composer"])
-        ("header", ["title", "project", "space", "find_in_chat", "changes", "bring_back", "settle", "rename", "delete"])
+        ("header", ["title", "project", "space", "find_in_chat", "changes", "bring_back", "settle", "open", "rename", "delete"])
         ("unused", ["space", "copy"])
-        ("status", ["note", "latest"])
+        ("status", ["note", "retry", "latest"])
         ("composer", ["files", "draft", "tools"])
         ("tools", ["attach", "attach_chat", "model", "space", "context", "stop", "send"])
     ]
@@ -176,7 +179,7 @@ pub fn Theme.part(t: Theme, name: str) -> Part {
     let own = t.parts.lookup(name) ?? Part {}
     let group = match name {
         "chat_row" | "settled_row" | "choice_row" => "row"
-        "add" | "new" | "remove" | "usage" | "changes" | "bring_back" | "find_in_chat" | "settle" | "rename" | "delete" | "copy" | "latest" | "attach" | "attach_chat"
+        "add" | "new" | "remove" | "usage" | "changes" | "bring_back" | "find_in_chat" | "settle" | "open" | "rename" | "delete" | "copy" | "retry" | "copy_text" | "latest" | "attach" | "attach_chat"
             | "model" | "send" | "stop" | "file" | "save" | "cancel" | "yes" | "no" | "refresh" | "close" => "button"
         _ => return own
     }

@@ -7,7 +7,7 @@ Package {
         symbols: [
             "ui_win_hwnd_for_host", "DragAcceptFiles", "DragQueryFileW", "DragFinish", "SetWindowSubclass", "DefSubclassProc"
             "SetPropW", "RemovePropW", "PostMessageW", "fleet_window_message"
-            "GetWindowPlacement", "SetWindowPlacement", "GetForegroundWindow", "Shell_NotifyIconW", "LoadIconW", "GetModuleHandleW", "SetForegroundWindow", "IsIconic", "ShowWindow", "DwmSetWindowAttribute"
+            "GetWindowPlacement", "SetWindowPlacement", "GetForegroundWindow", "Shell_NotifyIconW", "LoadIconW", "GetModuleHandleW", "SetForegroundWindow", "IsIconic", "ShowWindow", "DwmSetWindowAttribute", "ShellExecuteW"
         ]
         windows: Link { libs: ["shell32", "comctl32", "user32", "dwmapi"] }
     }

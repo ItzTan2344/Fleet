@@ -33,6 +33,44 @@ fn paint_title(window: u64, t: fleet.store.Theme) needs { DropSys } {
     for (what, value) in [(20u32, if dark { 1u32 } else { 0u32 }), (35u32, bgr(back)), (36u32, bgr(t.muted))] { let _ = DropSys.paint(window, what, [value], 4) }
 }
 
+/// What the chat's folder can be opened in.
+@derive(Copy, Eq)
+enum Opener { Explorer, Editor, Terminal }
+
+/// Opens the open chat's folder. Windows starts the program, so unlike a `Job` it stays when Fleet closes.
+fn open_folder(mut s: State) needs { std.sys.Fs, std.sys.Env, DropSys } {
+    let how = s.opening ?? return
+    s.opening = .None
+    let (p, c) = s.lib.find(s.lib.open) ?? return
+    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    if !(std.sys.Fs.exists(folder) ?? false) { s.note = "Not found: ${folder}"; return }
+    s.note = ""
+    match how {
+        // With the last slash it can only be a folder, not a program of the same name.
+        .Explorer => if !launch("${folder}\\", "", folder, true) { s.note = "Could not open ${folder}" }
+        .Editor => {
+            // Looked up first, because in the project folder a file with the right name could take its place.
+            let editor = s.settings.editor
+            let found: Option<str> = if editor.contains(":") { .Some(editor.clone()) } else { std.sys.which(editor, .AllowScripts) }
+            let path = found ?? { s.note = "There is no editor \"${editor}\". Name another as \"editor\" in settings.json."; return }
+            // A script such as VS Code's would show an empty console.
+            if !launch(path, ".", folder, path.ends_with(".exe") || path.ends_with(".EXE")) { s.note = "Could not start ${path}" }
+        }
+        .Terminal => {
+            let modern = "${std.os.env("LOCALAPPDATA") ?? ""}\\Microsoft\\WindowsApps\\wt.exe"
+            let plain = "${std.os.env("SystemRoot") ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+            if !launch(modern, "-d .", folder, true) && !launch(plain, "", folder, true) { s.note = "Could not start a terminal" }
+        }
+    }
+}
+
+/// Starts `file` in `folder`. Returns whether that worked.
+priv fn launch(file: str, args: str, folder: str, shown: bool) -> bool needs { DropSys } {
+    let (verb, what, with, place) = (std.sys.utf8_to_utf16_nul("open"), std.sys.utf8_to_utf16_nul(file), std.sys.utf8_to_utf16_nul(args), std.sys.utf8_to_utf16_nul(folder))
+    // Windows answers with more than 32 when it worked.
+    DropSys.launch(0, verb, what, with, place, if shown { 1 } else { 0 }) > 32
+}
+
 const TRAY_CLICK: u32 = 0x8002
 
 /// NOTIFYICONDATAW through dwInfoFlags (version 2 on Win64).

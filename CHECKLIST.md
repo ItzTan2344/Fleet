@@ -102,11 +102,11 @@ Found on 2026-12-30 by reading the code and driving the app with stand-in agents
 
 **Small comforts**
 
-- [ ] **Copy button on code blocks and replies** (S). Now it takes dragging over the text and Ctrl+C.
-- [ ] **Try again after a failure** (S). A failed or crashed reply leaves only a line that says so.
-- [ ] **Show how long a reply has been running** (S). "Claude is working..." looks the same after 5 seconds and 20 minutes. Updating it
+- [x] **Copy button on code blocks and replies** (S). Now it takes dragging over the text and Ctrl+C.
+- [x] **Try again after a failure** (S). A failed or crashed reply leaves only a line that says so.
+- [x] **Show how long a reply has been running** (S). "Claude is working..." looks the same after 5 seconds and 20 minutes. Updating it
       every 10 seconds or so keeps Fleet nearly idle.
-- [ ] **Open the chat's folder, editor or terminal** (S). Most useful for own copies, which sit deep in Fleet's data folder.
+- [x] **Open the chat's folder, editor or terminal** (S). Most useful for own copies, which sit deep in Fleet's data folder.
 
 **Worth considering**
 

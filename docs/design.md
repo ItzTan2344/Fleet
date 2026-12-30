@@ -106,6 +106,14 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   every 30 seconds if something changed, so typing itself never touches the disk.
 - **Closing asks only while an agent has not finished,** in any chat, also one that waits for an answer. The question goes away by itself
   once the work is done. A minimized window comes back to show it.
+- **The copy button on a reply copies what the agent wrote,** marks included, so it pastes well into another chat or a Markdown file.
+  Copying a selection gives the text as shown. A reply interrupted by tools has the button on its last stretch, usually the answer.
+- **Try again sends the last message again** and leaves the failed attempt in the chat, because the agent may already have done part
+  of the work. It is saved with the chat, so it is still offered after a restart. A reply you stopped yourself does not get it.
+- **The time a reply has been running moves in steps of 10 seconds** and uses the timer that already runs while an agent works.
+- **Windows starts the editor and the terminal, not Fleet's job runner,** which ends its programs when Fleet closes. Programs are looked up
+  before they start, so a file in the project with the same name never runs in their place. The editor is `editor` in
+  `settings.json`, VS Code unless changed. The terminal is Windows Terminal, or PowerShell where that is missing.
 
 ## The look
 

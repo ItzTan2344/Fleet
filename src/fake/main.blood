@@ -2,7 +2,7 @@
 /// `scripts/drive.ps1` puts copies of it under those names first on the `PATH`. Its lines have the shape of the real ones.
 ///
 /// A word in the message picks what happens: `tools` runs a command and edits a file, `slow` waits to be stopped,
-/// `stream` writes for ten seconds, `fail` ends in an error, `crash` ends the program, `where` names the folder it works
+/// `stream` writes for ten seconds, `snippet` shows a code block, `fail` ends in an error, `crash` ends the program, `where` names the folder it works
 /// in, `helper` has a helper agent run a command, `later` leaves work running and goes on by itself five seconds after the
 /// reply, `litter` leaves a file there, `commit` commits in it, and `delegate TEXT` asks Fleet to start another chat with TEXT, when Fleet offers
 /// that. `call TOOL JSON` uses one of Fleet's tools, and `settleothers` settles every listed chat but its own. A message starting with `question` asks the user two things and says what came back. `effort` names the effort it was given. Anything else is repeated back.
@@ -246,6 +246,7 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
     if text.contains("table") {
         put(text_line(k, "Summary of *recent* changes (see https://example.com/docs):\n\n| File | Lines | Status |\n| --- | ---: | :---: |\n| `chat.blood` | 620 | **OK** |\n| `draw.blood` | 480 | [diff](https://example.com/diff) |\n\nAlso _italic_ and ***bold italic*** work, while foo_bar stays plain.\n\n"))?
     }
+    if text.contains("snippet") { put(text_line(k, "Run **this**:\n\n```\nlet a = 1\nlet b = 2\n```\n\nThen stop.\n\n"))? }
     if text.contains("helper") { put(helper_lines(k))? }
     if text.contains("later") && k is .Antigravity { put(note("session/update", r##""update":{"sessionUpdate":"tool_call","toolCallId":"l","name":"run_command","title":"npm start"}"##))? }
     if offered && text.starts_with("delegate ") { put(start_lines(k, text["delegate ".len()..text.len()]))? }
