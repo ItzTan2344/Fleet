@@ -1,0 +1,424 @@
+/// How the user, or an agent asked to, changes what Fleet looks like: the parts of the window with their options, where
+/// each piece goes, and the checks on `look/look.json`. The guide for agents is made from the same tables.
+namespace fleet.store
+
+/// Changes to one part of the window. What is left out keeps its normal look.
+@derive(Eq, Show, std.Json)
+pub struct Part {
+    pub background: str = ""
+    pub hover: str = ""
+    pub selected: str = ""
+    pub color: str = ""
+    pub border: str = ""
+    pub border_width: Option<f32> = .None
+    pub radius: Option<f32> = .None
+    pub font: str = ""
+    pub font_size: Option<f32> = .None
+    pub width: Option<f32> = .None
+    pub height: Option<f32> = .None
+    pub padding: Option<f32> = .None
+    pub padding_y: Option<f32> = .None
+    pub gap: Option<f32> = .None
+    pub align: str = ""
+    pub label: str = ""
+    pub hidden: bool = false
+}
+
+/// What a part is, which decides the options it takes.
+@derive(Copy, Eq)
+pub enum PartKind { Button, Row, Text, Bar, Column, Card, Line }
+
+pub struct PartInfo {
+    pub name: str
+    pub kind: PartKind
+    pub about: str
+    /// Whether it can be hidden, and whether its words can be replaced.
+    pub hides: bool = false
+    pub labels: bool = false
+}
+
+pub fn parts() -> Vec<PartInfo> {
+    [
+        PartInfo { name: "button", kind: .Button, about: "every button at once; a button's own entry wins" }
+        PartInfo { name: "row", kind: .Row, about: "every clickable list row at once" }
+        PartInfo { name: "window", kind: .Bar, about: "holds the sidebar and the main area" }
+        PartInfo { name: "sidebar", kind: .Column, about: "the list of projects and chats", hides: true }
+        PartInfo { name: "main", kind: .Column, about: "the open chat" }
+        PartInfo { name: "header", kind: .Bar, about: "bar with the chat's name and its actions; comes back while renaming or deleting", hides: true }
+        PartInfo { name: "unused", kind: .Bar, about: "bar shown before a chat's first message", hides: true }
+        PartInfo { name: "status", kind: .Bar, about: "bar saying what the agent does, and errors" }
+        PartInfo { name: "composer", kind: .Column, about: "the message box with its files and tools" }
+        PartInfo { name: "tools", kind: .Bar, about: "bar of buttons in the message box", hides: true }
+        PartInfo { name: "add", kind: .Button, about: "Add project", hides: true, labels: true }
+        PartInfo { name: "search", kind: .Button, about: "opens or closes chat search", hides: true, labels: true }
+        PartInfo { name: "new", kind: .Button, about: "+ beside a project", hides: true, labels: true }
+        PartInfo { name: "remove", kind: .Button, about: "× beside a project", hides: true, labels: true }
+        PartInfo { name: "usage", kind: .Button, about: "opens the usage panel", hides: true }
+        PartInfo { name: "changes", kind: .Button, about: "changed lines, opens the view of all changes", hides: true }
+        PartInfo { name: "settle", kind: .Button, about: "puts the chat away", hides: true, labels: true }
+        PartInfo { name: "rename", kind: .Button, about: "F2 does the same", hides: true, labels: true }
+        PartInfo { name: "delete", kind: .Button, about: "deletes the chat, after asking", hides: true, labels: true }
+        PartInfo { name: "copy", kind: .Button, about: "Own copy, before the first message only", hides: true }
+        PartInfo { name: "latest", kind: .Button, about: "jumps to the newest line, while scrolled up", hides: true, labels: true }
+        PartInfo { name: "attach", kind: .Button, about: "attaches files", hides: true, labels: true }
+        PartInfo { name: "attach_chat", kind: .Button, about: "attaches another chat", hides: true, labels: true }
+        PartInfo { name: "model", kind: .Button, about: "the model and effort, opens their pop-up", hides: true }
+        PartInfo { name: "send", kind: .Button, about: "Enter does the same", hides: true, labels: true }
+        PartInfo { name: "stop", kind: .Button, about: "while the agent works; Escape does the same", hides: true, labels: true }
+        PartInfo { name: "file", kind: .Button, about: "an attached file or chat above the message" }
+        PartInfo { name: "chat_row", kind: .Row, about: "a chat in the sidebar" }
+        PartInfo { name: "settled_row", kind: .Row, about: "settled chats in the sidebar and the line that opens them" }
+        PartInfo { name: "choice_row", kind: .Row, about: "an agent, model or chat in a pop-up" }
+        PartInfo { name: "project_name", kind: .Text, about: "a project in the sidebar" }
+        PartInfo { name: "title", kind: .Text, about: "the chat's name", hides: true }
+        PartInfo { name: "project", kind: .Text, about: "project, agent and branch beside the chat's name", hides: true }
+        PartInfo { name: "note", kind: .Text, about: "what the agent does, and errors" }
+        PartInfo { name: "context", kind: .Text, about: "how full the agent's memory is", hides: true }
+        PartInfo { name: "plan", kind: .Card, about: "the agent's to-do list", hides: true }
+        PartInfo { name: "question", kind: .Card, about: "a question from the agent" }
+        PartInfo { name: "usage_panel", kind: .Card, about: "the open usage panel" }
+        PartInfo { name: "popup", kind: .Card, about: "the pop-ups for models and chats" }
+        PartInfo { name: "your_message", kind: .Line, about: "lines you wrote" }
+        PartInfo { name: "agent_message", kind: .Line, about: "lines the agent wrote" }
+        PartInfo { name: "heading", kind: .Line, about: "headings in replies" }
+        PartInfo { name: "code", kind: .Line, about: "code blocks and tables" }
+    ]
+}
+
+/// Bars and columns, with what they hold unless a look says otherwise. Names that are no part only have a place.
+pub fn places() -> Vec<(str, Vec<str>)> {
+    [
+        ("window", ["sidebar", "main"])
+        ("sidebar", ["add", "search", "projects", "usage"])
+        ("main", ["header", "conversation", "unused", "status", "plan", "question", "composer"])
+        ("header", ["title", "project", "space", "changes", "settle", "rename", "delete"])
+        ("unused", ["space", "copy"])
+        ("status", ["note", "latest"])
+        ("composer", ["files", "draft", "tools"])
+        ("tools", ["attach", "attach_chat", "model", "space", "context", "stop", "send"])
+    ]
+}
+
+/// Without these Fleet could not be used, or an agent would wait forever for an answer nobody can give.
+const NEEDED: [str; 6] = ["main", "conversation", "composer", "draft", "question", "note"]
+
+/// The only place a piece can be in, or empty when any bar or column will do.
+priv fn home(name: str) -> str {
+    match name {
+        "sidebar" | "main" => "window"
+        "projects" | "usage" => "sidebar"
+        "header" | "conversation" | "plan" | "question" | "composer" => "main"
+        "files" | "draft" => "composer"
+        _ => ""
+    }
+}
+
+priv fn default_place(name: str) -> Option<Vec<str>> {
+    for (place, names) in places() { if place == name { return .Some(names.clone()) } }
+    .None
+}
+
+priv fn is_column(name: str) -> bool { name == "window" || name == "sidebar" || name == "main" || name == "composer" }
+
+/// Whether this is a bar: one of Fleet's own, or one a look adds.
+pub fn Theme.is_bar(t: Theme, name: str) -> bool {
+    !is_column(name) && (t.layout.contains(name) || default_place(name) is .Some(_))
+}
+
+/// What a bar or column holds, in order. A piece that a look places somewhere leaves its normal place.
+pub fn Theme.pieces(t: Theme, place: str) -> Vec<str> {
+    if t.layout.lookup(place) is .Some(own) { return own }
+    let names = default_place(place) ?? []
+    if t.layout.is_empty() { return names }
+    names.filter { n => n == "space" || !t.is_placed(n) }
+}
+
+priv fn Theme.is_placed(t: Theme, name: str) -> bool {
+    for place in t.layout.keys_view() { if (t.layout.lookup(place) ?? []).contains(name) { return true } }
+    false
+}
+
+/// Whether a look keeps this piece in its place and does not hide it.
+pub fn Theme.has(t: Theme, place: str, name: str) -> bool { t.pieces(place).contains(name) && !t.part(name).hidden }
+
+priv fn own_text(own: str, base: str) -> str { if own.is_empty() { base.clone() } else { own.clone() } }
+
+priv fn own_size(own: Option<f32>, base: Option<f32>) -> Option<f32> { if own is .Some(_) { own } else { base } }
+
+/// `own`, with everything it leaves out taken from `base`.
+pub fn Part.over(own: Part, base: Part) -> Part {
+    Part {
+        background: own_text(own.background, base.background)
+        hover: own_text(own.hover, base.hover)
+        selected: own_text(own.selected, base.selected)
+        color: own_text(own.color, base.color)
+        border: own_text(own.border, base.border)
+        border_width: own_size(own.border_width, base.border_width)
+        radius: own_size(own.radius, base.radius)
+        font: own_text(own.font, base.font)
+        font_size: own_size(own.font_size, base.font_size)
+        width: own_size(own.width, base.width)
+        height: own_size(own.height, base.height)
+        padding: own_size(own.padding, base.padding)
+        padding_y: own_size(own.padding_y, base.padding_y)
+        gap: own_size(own.gap, base.gap)
+        align: own_text(own.align, base.align)
+        label: own_text(own.label, base.label)
+        hidden: own.hidden || base.hidden
+    }
+}
+
+/// The changes a look makes to a part, with those for all buttons or all rows behind them.
+pub fn Theme.part(t: Theme, name: str) -> Part {
+    if t.parts.is_empty() { return Part {} }
+    let own = t.parts.lookup(name) ?? Part {}
+    let group = match name {
+        "chat_row" | "settled_row" | "choice_row" => "row"
+        "add" | "new" | "remove" | "usage" | "changes" | "settle" | "rename" | "delete" | "copy" | "latest" | "attach" | "attach_chat"
+            | "model" | "send" | "stop" | "file" | "save" | "cancel" | "yes" | "no" | "refresh" | "close" => "button"
+        _ => return own
+    }
+    own.over(t.parts.lookup(group) ?? Part {})
+}
+
+/// Height of a clickable part.
+pub fn Theme.height_of(t: Theme, name: str) -> f32 { t.part(name).height ?? t.sidebar_row_height }
+
+priv fn options(info: PartInfo) -> Vec<str> {
+    let out: Vec<str> = match info.kind {
+        .Button | .Row => ["background", "hover", "selected", "color", "border", "border_width", "radius", "font", "font_size", "width", "height", "padding", "align"]
+        .Text => ["color", "font", "font_size"]
+        .Bar => ["background", "border", "border_width", "radius", "height", "padding", "padding_y", "gap"]
+        .Column => ["background", "border", "border_width", "radius", "padding", "padding_y", "gap"]
+        .Card => ["background", "border", "border_width", "radius"]
+        .Line => ["background", "color"]
+    }
+    if info.name == "window" { out = ["background"] }
+    // The conversation is measured line by line, so headings only change color.
+    if info.name == "heading" { out = ["color"] }
+    if info.labels { out.push("label") }
+    if info.hides { out.push("hidden") }
+    out
+}
+
+/// The smallest and largest number an option or a shared size takes.
+priv fn limits(key: str) -> (f64, f64) {
+    match key {
+        "font_size" | "small_font_size" => (6.0, 48.0)
+        "line_height" | "sidebar_row_height" | "height" | "width" => (8.0, 600.0)
+        "sidebar_width" | "chat_width" => (120.0, 4000.0)
+        "border_width" => (0.0, 12.0)
+        _ => (0.0, 200.0)
+    }
+}
+
+/// The members of an object as (key, value).
+priv fn members(v: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if v is .Object { keys, values } { for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) } }
+    out
+}
+
+priv fn child(v: std.json.Value, key: str) -> Option<std.json.Value> { (try v.get(key)).ok() }
+
+/// `over` laid on `base` as JSON text: objects are joined key by key, anything else is replaced.
+priv fn joined(base: std.json.Value, over: std.json.Value) -> str {
+    if !(base is .Object { .. }) || !(over is .Object { .. }) { return std.json.encode(over) }
+    let rows: Vec<str> = []
+    for (key, value) in members(base) { rows.push("${std.json.encode(key)}:${if child(over, key) is .Some(new) { joined(value, new) } else { std.json.encode(value) }}") }
+    for (key, value) in members(over) { if child(base, key) is .None { rows.push("${std.json.encode(key)}:${std.json.encode(value)}") } }
+    "{${std.text.join(rows, ",")}}"
+}
+
+priv fn check_value(where: str, key: str, value: std.json.Value, mut out: Vec<str>) {
+    match value {
+        .Str { value: text } => match key {
+            "label" => ()
+            "font" => if !["regular", "medium", "semibold", "bold", "mono"].find_index({ x => x == text }).is_some() { out.push("${where}: font must be regular, medium, semibold, bold or mono, not \"${text}\"") }
+            "align" => if !["left", "center", "right"].find_index({ x => x == text }).is_some() { out.push("${where}: align must be left, center or right, not \"${text}\"") }
+            _ => if parse_color(text) is .None { out.push("${where}: ${key} must be a color such as \"#1a2b3c\" or \"#1a2b3c80\", not \"${text}\"") }
+        }
+        .Number { value: number } => {
+            let (low, high) = limits(key)
+            let n = std.num.parse_f64(number.text) ?? -1.0
+            if n < low || n > high { out.push("${where}: ${key} must be from ${low.to_i64()} to ${high.to_i64()}, not ${number.text}") }
+        }
+        _ => ()
+    }
+}
+
+/// Every problem with where the pieces go.
+priv fn check_layout(t: Theme) -> Vec<str> {
+    let out: Vec<str> = []
+    let known: Vec<str> = []
+    for (place, names) in places() {
+        if !known.contains(place) { known.push(place.clone()) }
+        for n in names { if !known.contains(n) { known.push(n.clone()) } }
+    }
+    for place in t.layout.keys_view() {
+        if known.contains(place) && default_place(place) is .None { out.push("layout: \"${place}\" is a piece and cannot hold others") }
+        if !known.contains(place) && parts().find_index({ p => p.name == place }) is .Some(_) { out.push("layout: \"${place}\" is the name of a part, so choose another for your bar") }
+    }
+    // Follows the places from the window down, so every piece found is really on screen.
+    let open: Vec<str> = ["window"]
+    let found: Vec<str> = []
+    let i: u64 = 0
+    while i < open.len() {
+        let place = open[i].clone()
+        i += 1
+        for n in t.pieces(place) {
+            if n == "space" { continue }
+            if found.contains(n) { out.push("layout: \"${n}\" is placed twice"); continue }
+            found.push(n.clone())
+            if !known.contains(n) && !t.layout.contains(n) { out.push("layout: ${place} holds \"${n}\", which is neither a piece nor a bar in this layout"); continue }
+            let own = home(n)
+            if !own.is_empty() && own != place { out.push("layout: \"${n}\" can only be in ${own}, not in ${place}") }
+            if own.is_empty() && place == "window" { out.push("layout: \"${n}\" cannot be directly in window") }
+            if t.is_bar(n) && !is_column(place) { out.push("layout: the bar \"${n}\" can be in sidebar, main or composer, not inside the bar ${place}") }
+            if is_column(n) || t.is_bar(n) { open.push(n.clone()) }
+        }
+    }
+    for place in t.layout.keys_view() { if !found.contains(place) && place != "window" { out.push("layout: \"${place}\" has a list but is in no place itself") } }
+    for n in NEEDED {
+        if !found.contains(n) { out.push("layout: \"${n}\" has to stay on screen") }
+    }
+    // A bar with a needed piece in it has to stay too.
+    for place in open { if t.part(place).hidden { for n in t.pieces(place) { if NEEDED.find_index({ x => x == n }) is .Some(_) { out.push("parts.${place}: cannot be hidden while it holds \"${n}\"") } } } }
+    out
+}
+
+/// The theme from the settings with the look in `text` on top, and what is wrong with it. Use it only without problems.
+pub fn with_look(base: Theme, text: str) -> (Theme, Vec<str>) {
+    let look = try { std.json.decode_value_bytes(if text.trim().is_empty() { "{}" } else { text }, 100)? } catch { e => return (base.clone(), ["It is not valid JSON: expected ${e.expected} at byte ${e.at}"]) }
+    if !(look is .Object { .. }) { return (base.clone(), ["It has to be one JSON object"]) }
+    let normal = std.json.decode_value_bytes(std.json.encode(base), 100) ?? .Null
+    let out: Vec<str> = []
+    for (key, _) in members(look) { if child(normal, key) is .None { out.push("\"${key}\" is not an option") } }
+    let all = std.json.decode_value_bytes(joined(normal, look), 100) ?? .Null
+    let known = parts()
+    for (key, value) in members(all) { check_value("theme", key, value, mut out) }
+    for (name, part) in members(child(all, "parts") ?? .Null) {
+        let options = if known.find_index({ p => p.name == name }) is .Some(i) { options(known[i]) }
+            // A bar the look adds.
+            else if child(child(all, "layout") ?? .Null, name) is .Some(_) { options(PartInfo { name: name.clone(), kind: .Bar, about: "", hides: true }) }
+            else { out.push("parts: there is no part \"${name}\""); continue }
+        for (key, value) in members(part) {
+            // Options left at their defaults come from the settings.
+            if value is .Null || (value is .Str { value: t } && t.is_empty()) || (value is .Bool { value: on } && !on) { continue }
+            if !options.contains(key) { out.push("parts.${name}: takes ${std.text.join(options, ", ")}, not \"${key}\""); continue }
+            check_value("parts.${name}", key, value, mut out)
+        }
+    }
+    let theme = try { std.json.decode<Theme>(std.json.encode(all))? } catch { e => {
+        out.push("${e.field ?? "A value"} should be ${e.expected}")
+        return (base.clone(), out)
+    } }
+    for p in check_layout(theme) { out.push(p.clone()) }
+    (theme, out)
+}
+
+pub fn look_path(dir: str) -> str { "${dir}/look/look.json" }
+
+pub fn guide_path(dir: str) -> str { "${dir}/look/GUIDE.md" }
+
+/// Makes the folder for looks with its guide, which follows this version of Fleet. The look itself is never overwritten.
+pub fn prepare_look(dir: str, exe: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${dir}/look/saved")?
+    let text = guide(dir, exe)
+    if (std.sys.Fs.read_text(guide_path(dir)) ?? "") != text { std.sys.Fs.write_atomic(guide_path(dir), text)? }
+    if !std.sys.Fs.exists(look_path(dir))? { std.sys.Fs.write_atomic(look_path(dir), "{}\n")? }
+}
+
+/// Everything an agent needs to change the look, written for it to read.
+pub fn guide(dir: str, exe: str) -> str {
+    let place_rows: Vec<str> = []
+    for (place, names) in places() { place_rows.push("- `${place}`: ${std.text.join(names, ", ")}") }
+    let part_rows: Vec<str> = []
+    for (kind, title) in [(PartKind.Button, "Buttons"), (PartKind.Row, "Rows"), (PartKind.Text, "Texts"), (PartKind.Bar, "Bars"), (PartKind.Column, "Columns"), (PartKind.Card, "Cards"), (PartKind.Line, "Lines of the conversation")] {
+        let shared = options(PartInfo { name: "", kind, about: "" })
+        part_rows.push("\n**${title}** take ${std.text.join(shared, ", ")}.\n")
+        for p in parts() {
+            if p.kind != kind { continue }
+            let own = options(p)
+            let extra = own.filter { o => !shared.contains(o) }
+            let only = if own.len() < shared.len() { " Takes only ${std.text.join(own, ", ")}." } else if extra.is_empty() { "" } else { " Also ${std.text.join(extra, ", ")}." }
+            part_rows.push("- `${p.name}`: ${p.about}.${only}")
+        }
+    }
+    let shared: Vec<str> = []
+    for (key, value) in members(std.json.decode_value_bytes(std.json.encode(Theme {}), 100) ?? .Null) {
+        if !(value is .Object { .. }) { shared.push("`${key}` ${std.json.encode(value).replace("\"", "")}") }
+    }
+    """
+# Changing how Fleet looks
+
+Fleet is the chat app you are running in. Its look is one file, and Fleet applies it to the open window about a second after you
+save it, without a restart:
+
+    ${dir.replace("/", "\\")}\\look\\look.json
+
+1. Read that file first. The user may have a look already, so change only what was asked and keep the rest.
+2. Edit it. It is a JSON object, and whatever it leaves out keeps its normal look. `{}` is Fleet as it comes.
+3. Call the `customize_fleet` tool again. It says whether the look was accepted, or what is wrong. Fleet keeps showing the last good
+   look while there is a problem.
+
+Looks to switch between are ordinary copies in the folder `saved` beside it, such as `saved\\midnight.json`. To save the current
+look, copy `look.json` there. To switch, copy one over `look.json`, but save the current one first if it is not there yet.
+
+## Example
+
+    {
+      "background": "#0b1020",
+      "primary": "#e6a3c9",
+      "parts": {
+        "button": { "radius": 14 },
+        "send": { "height": 44, "width": 110, "font_size": 16, "label": "Go" },
+        "rename": { "hidden": true }
+      },
+      "layout": {
+        "window": ["main", "sidebar"],
+        "header": ["title", "space", "model", "delete"],
+        "main": ["header", "conversation", "unused", "status", "plan", "question", "composer", "footer"],
+        "footer": ["space", "project", "space"]
+      }
+    }
+
+## Shared colors and sizes
+
+At the top level. Colors are `#rrggbb` or `#rrggbbaa`, sizes are in points. These are the defaults:
+${std.text.join(shared, ", ")}.
+
+They reach many parts at once. To change one thing, such as one button, use `parts`.
+
+## Parts
+
+`parts` changes one part. `font` is regular, medium, semibold, bold or mono. `align` is left, center or right. `padding` is left and
+right, `padding_y` above and below. `label` replaces the words. `hidden` takes it off the screen.
+${std.text.join(part_rows, "\n")}
+
+## Places
+
+`layout` says what each place holds, in order. Give the whole list of a place you change:
+
+- A piece left out of its list is hidden, unless another list has it. For only hiding something, prefer `hidden`.
+- A piece you put in another place leaves its normal one by itself.
+- `space` pushes what follows to the far side, and can be used more than once.
+- Any other name makes a new bar. Give it a list, and put it in sidebar, main or composer. It takes the options of a bar in `parts`.
+
+Normal places:
+${std.text.join(place_rows, "\n")}
+
+sidebar, main and composer go from top to bottom, the others from left to right.
+Fixed homes: sidebar and main in window; projects and usage in sidebar; header, conversation, plan, question and composer in main; files
+and draft in composer. Buttons, texts and bars can go anywhere else.
+These have to stay on screen: ${std.text.join(NEEDED.to_vec(), ", ")}.
+
+## When this is not enough
+
+Anything else, such as a new button, another typeface or a different behavior, is a change to Fleet's own source. Tell the user, and do it
+only if they agree, because it needs a build and a restart. The running program is `${exe}`. If the folder it is in has an
+`AGENTS.md`, that is the source: follow that file. Windows does not let a running program be overwritten, so rename the old
+`fleet.exe` before building, and ask the user to restart Fleet when no agent is working. If the option would be useful again, add it
+to `src/store/look.blood` instead of fixing one value in the drawing code.
+"""
+}

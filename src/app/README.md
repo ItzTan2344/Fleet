@@ -17,13 +17,15 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | How a tool is named in the chat | `describe`, `State.step` |
 | Timers, startup, command-line options | `main` |
 | Saving | `save_library`, `save_chat`, `save_replies` |
-| Sidebar, usage panel | `sidebar`, `usage_footer` (`draw.blood`) |
+| Sidebar, usage panel | `sidebar`, `projects`, `usage_footer` (`draw.blood`) |
 | Search saved chats | `search.blood` here and in `src/store` |
+| Any button or label that can be moved, hidden or restyled | `piece` and `bar` in `look.blood`; its options are in `src/store/look.blood` |
+| Applying a changed look | `refresh_look` in `look.blood` |
 | The conversation | `conversation`, `pieces_of` (fonts and colors), `text_line` (one line, selection, caret) |
-| Title, rename, delete | `header` |
+| Title, rename, delete | `piece` in `look.blood`; `header_asks` in `draw.blood` asks before deleting |
 | Message box and its buttons | `composer`, `draft_box`, `draft_key`, `context_meter` |
 | Agent, model and effort pop-up | `picker`, `effort_bar` |
-| Where the big parts sit | `draw`, and `AROUND_CHAT` when the height around the chat changes |
+| Where the big parts sit | `draw`, and `chat_view_height` in `look.blood` when the height around the chat changes |
 | Text editing in the message box | `draft.blood` |
 | File and folder pickers, pasted files, links, git copies | `jobs.blood`. Slow programs run as a `Job`, and `poll_jobs` collects them. |
 | Window placement and Windows notifications | `window.blood`, native messages in `drop.blood` |
@@ -32,5 +34,5 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | The view of all changes | `changes.blood`; `changes_button` in `draw.blood` opens it, and `conversation` draws it |
 | Script commands for headless runs | `follow` in `headless.blood`, listed at the top of `scripts/drive.ps1` |
 
-**A new button or key takes:** a `Msg` case, its arm in `update`, the control in `draw.blood`, and lines in `tests/headless`.
+**A new button or key takes:** a `Msg` case, its arm in `update`, a part in `src/store/look.blood` drawn by `piece`, and lines in `tests/headless`.
 If it opens something outside the app, also refuse it in `feed` in `headless.blood`.

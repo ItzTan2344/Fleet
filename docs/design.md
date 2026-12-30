@@ -19,7 +19,7 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Replies continue in the background.** Switching chats does not stop them.
 - **✓ marks a chat whose reply ended while another was open.** It is saved with the list, so it survives a restart, and opening
   the chat clears it.
-- **Every color and size lives in `settings.json`.** Nothing in the drawing code picks its own colors, except the
+- **Every color and size lives in `settings.json`, with the look over it.** Nothing in the drawing code picks its own colors, except the
   white text on the Send button. Defaults follow T3 Code's dark theme.
 
 ## Tool activity and stopping
@@ -51,6 +51,7 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Search opens in the sidebar** from Search chats or Ctrl+F. Enter searches chat titles and saved user and agent
   messages in visible projects, including settled chats. A background Fleet process reads one conversation at a time
   and returns up to 100 matches. Clicking a settled result brings the chat back and opens it.
+  The look can move, rename or hide the search button. Ctrl+F still opens search in a visible sidebar.
 
 - **Background notifications.** Windows shows a notification when an agent asks a question or finishes a reply
   while another window is in front. Only the event appears, keeping chat text off the desktop. Clicking brings
@@ -92,6 +93,22 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   copy again. Git refuses to remove one with uncommitted work, so that stays. Files git ignores go with the copy.
 - **Replies are saved every 2 seconds** while they arrive, so a crash loses at most the last moments. The chat then
   continues in the same Claude session.
+
+## The look
+
+- **One file, applied while Fleet runs.** `look\look.json` in the data folder holds only what differs from normal, over the
+  theme in `settings.json`. `{}` is Fleet as it comes. Agents edit it with the file tools they already have.
+- **Parts, not only colors.** Every button, label and area is a named part with its own size, colors, spacing and words, and
+  `layout` lists which parts sit in which place. A part left out of every place is hidden. A few cannot be hidden, because
+  Fleet is unusable without them: the conversation, the message box, an agent's question and the note about a mistake.
+- **A part looks up its own setting, then its group's, then the shared theme's.** So one button can be bigger, or all of them.
+- **A mistake never breaks the window.** Sizes have limits, unknown names are refused, and the whole file is refused with a
+  note that says what is wrong. The last good look stays.
+- **The guide is written from the same table that checks the file,** at every start, so it cannot fall behind the program.
+  `customize_fleet` returns it with the current look and its mistakes, because an agent in another project never sees
+  this repository's `AGENTS.md`. Agents working here are pointed at the same file.
+- **No timer of its own.** Fleet looks at the file at most once a second, when something already woke it. After an agent's
+  edit that is about a second; a hand edit while Fleet sits idle waits for the next click or key, or up to 30 seconds.
 
 ## More agents
 

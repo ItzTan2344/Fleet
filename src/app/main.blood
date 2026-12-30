@@ -85,6 +85,9 @@ enum Msg {
     Restore(str)
     /// Show all changes in the chat's folder, or the conversation again.
     ShowChanges(bool)
+    /// Open a pop-up beside the button that is here.
+    PickerAt(Anchor)
+    ChatPickerAt(Anchor)
 }
 
 /// A place in the conversation: a line, and how far across it. `draw` turns that into a character.
@@ -158,6 +161,14 @@ struct PendingResult {
 /// Whether the agent is replying, or left something running after its reply.
 fn OpenChat.is_working(c: OpenChat) -> bool { c.busy || c.chat.is_running() }
 
+/// Where a button is.
+@derive(Copy)
+struct Anchor {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    h: f32 = 0.0
+}
+
 struct State {
     notices: Vec<str> = []
     search: Search = Search {}
@@ -206,6 +217,12 @@ struct State {
     changes_open: bool = false
     /// Whether git has to be asked again.
     changes_due: bool = false
+    /// The settings and the look as last read, when that was, and the note about a mistake in them.
+    look_text: str = ""
+    look_sec: u64 = 0
+    look_note: str = ""
+    /// The button that opened the pop-up.
+    anchor: Anchor = Anchor {}
     /// Stands in for the system clipboard in a headless run, which must not touch what the user copied.
     own_clipboard: Option<str> = .None
 }
@@ -996,6 +1013,8 @@ fn rest(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process } {
 fn load(mut s: State) needs { std.sys.Fs } {
     try { s.settings = fleet.store.load_settings(s.dir)? } catch { e => s.note = "Using default settings: ${e}" }
     s.width = s.settings.window_width
+    try { fleet.store.prepare_look(s.dir, s.exe)? } catch { e => s.note = "Could not make the folder for looks: ${e}" }
+    refresh_look(mut s)
     let trouble = s.note.clone()
     try { s.lib = fleet.store.load_library(s.dir)? } catch { e => trouble = "Could not read the saved chats: ${e}" }
     let id = s.lib.open.clone()
@@ -1006,6 +1025,9 @@ fn load(mut s: State) needs { std.sys.Fs } {
 
 /// Applies one message. The window and the headless driver both go through here.
 fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, ui.WindowHost } {
+    // Every message is a moment to look, so an idle window needs no timer for it.
+    let sec = now_unix()
+    if sec != s.look_sec { s.look_sec = sec; refresh_look(mut s) }
     match move msg {
         .ShowSearch(on) => {
             if !on { s.search = Search {} }
@@ -1063,8 +1085,9 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             s.width = w
             s.height = h
             s.picked = .None
-            for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
-            s.changes.view.set_wrap(wrap_for(s.settings.theme, w))
+            s.picker = false
+            s.chat_picker = false
+            rewrap(mut s)
         }
         .Wheel { dy, most } => scroll(mut s, dy, most)
         .JumpBottom => s.up = 0.0
@@ -1101,6 +1124,8 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             let (_, kept) = restore(mut s, jobs, [id.clone()])
             if kept.is_empty() { open(mut s, id); cmds.focus(draft_id()) } else { s.note = kept[0].clone() }
         }
+        .PickerAt(at) => { s.anchor = at; s.picker = !s.is_busy(s.lib.open); s.chat_picker = false; s.sliding = false }
+        .ChatPickerAt(at) => { s.anchor = at; s.chat_picker = true; s.picker = false }
         .ShowChanges(on) => { show_changes(mut s, on); cmds.focus(draft_id()) }
     }
     if s.changes_due { read_changes(mut s, mut jobs) }

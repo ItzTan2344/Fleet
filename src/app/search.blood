@@ -39,8 +39,10 @@ fn search_read(mut s: State, query: str, ok: bool, said: str) {
 
 fn search_id() -> ui.Id { ui.key("window").child("root").child("sidebar").child("query") }
 
-fn search_sidebar(s: State, fits: u64, mut v: ui.View<Msg>) {
+fn search_sidebar(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
+    let size = t.part("chat_row").font_size ?? t.small_font_size
+    let fits = std.num.max<f32>((t.sidebar_width - pads(t, "sidebar").0 * 2.0 - t.padding * 2.0) / (size * CHAR_WIDTH), 6.0).to_u64()
     let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), radius: t.radius, font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     v.field("query", "Search query", s.search.query, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .SearchQuery(move text) }
@@ -61,7 +63,7 @@ fn search_sidebar(s: State, fits: u64, mut v: ui.View<Msg>) {
                 let label = if settled { "↩ ${hit.title}" } else { hit.title.clone() }
                 let project = fleet.store.short(hit.project, 12)
                 let title = fleet.store.short(label, std.num.max<u64>(6, fits - std.num.min(fits, project.len())))
-                item(mut v, hit.id, "${title} · ${project}", t, hit.id == s.lib.open, .Fill, t.padding,
+                row_item(mut v, if settled { "settled_row" } else { "chat_row" }, hit.id, "${title} · ${project}", t, hit.id == s.lib.open, t.padding,
                     if settled { .Restore(hit.id.clone()) } else { .Open(hit.id.clone()) })
             }
         }

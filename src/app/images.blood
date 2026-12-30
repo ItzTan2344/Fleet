@@ -114,24 +114,6 @@ fn visible_window(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, 
     (first, end, first_y, y, most)
 }
 
-/// Height of the conversation viewport for window height `vp_h`.
-fn chat_view_height(s: State, vp_h: f32) -> f32 {
-    let t = s.settings.theme
-    let files_h = if s.draft.files.is_empty() && s.draft.chats.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
-    let plan_h = if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
-        plan_height(s, s.lib.projects[p].chats[c], s.chats[at], vp_h)
-    } else { 0.0 }
-    let ask_h = if s.chat_at(s.lib.open) is .Some(at) { question_height(s, s.chats[at], vp_h) } else { 0.0 }
-    let h = std.num.max<f32>(
-        vp_h - AROUND_CHAT - files_h - (if plan_h > 0.0 { plan_h + 8.0 } else { 0.0 }) - (if ask_h > 0.0 { ask_h + 8.0 } else { 0.0 }) - s.draft.height(s.wrap()).to_f32() * t.line_height,
-        t.line_height
-    )
-    if s.chat_at(s.lib.open) is .Some(at) && s.chats[at].chat.messages.is_empty() {
-        return std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height)
-    }
-    h
-}
-
 /// Resolved paths of every `.Image` line currently visible in the open chat.
 fn visible_image_paths(s: State) -> Vec<str> {
     let out: Vec<str> = []

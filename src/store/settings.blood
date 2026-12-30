@@ -55,6 +55,9 @@ pub struct Theme {
     pub chat_width: f32 = 768.0
     pub padding: f32 = 10.0
     pub radius: f32 = 8.0
+    /// Changes to single parts, and what each bar or column holds. `look.blood` lists the names.
+    pub parts: Map<str, Part> = Map.new()
+    pub layout: Map<str, Vec<str>> = Map.new()
 }
 
 /// Reads a `#rrggbb` or `#rrggbbaa` color as (rgb, opacity).

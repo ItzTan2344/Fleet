@@ -51,3 +51,23 @@ wait
 expect No matching chats
 key Escape
 expect Search chats
+
+# The search button can move and take a custom label.
+look {"parts":{"search":{"label":"Find saved chats"}},"layout":{"sidebar":["search","add","projects","usage"]}}
+expect-order Find saved chats | Add project
+click Find saved chats
+type needle
+key Enter
+wait
+expect Archived topic ·
+key Escape
+expect-order Find saved chats | Add project
+look {"parts":{"search":{"hidden":true}}}
+expect-not Search chats
+key Ctrl+f
+type needle
+key Enter
+wait
+expect Archived topic ·
+key Escape
+expect Add project

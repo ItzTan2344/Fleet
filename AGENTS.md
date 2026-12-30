@@ -16,6 +16,15 @@ mistakes, `list` for all topics.
 
 If `blood` is not found, add `%LOCALAPPDATA%\Programs\Blood\bin` to `PATH`.
 
+## Changing how Fleet looks
+
+Sizes, colors, spacing, words on buttons, and where each part sits or whether it shows: **edit the look, not the source.**
+It is one file that Fleet applies while it runs, `%LOCALAPPDATA%\Fleet\look\look.json`. Read `GUIDE.md` in the same folder
+first: it lists every part and option. Agents working in other projects get the same guide from the `customize_fleet` tool.
+
+Change the source only when the guide has no option for it. A new option or part goes in `src/store/look.blood`, which
+also writes the guide, so the two cannot disagree.
+
 ## Finding things cheaply
 
 Reading whole files and Blood's library source is what fills a thread here. Go down this list and stop when you have the answer:
@@ -75,7 +84,8 @@ sample output lines for agents, never a real agent or the real disk.
   headless run tests the real app.
 - **Redraw only when something changed.** Timers run only while an agent replies or a folder is being picked, apart
   from the slow 30-second one and one a second while an agent is kept ready.
-- **Colors and sizes come from `settings.json`** through `src/store/settings.blood`, not from drawing code.
+- **Colors, sizes and positions come from the look** (`src/store/look.blood`, over `settings.json`), not from drawing code. A
+  new button is a part in `parts()` and `places()`, drawn by `piece` in `src/app/look.blood`, so the user can move and restyle it.
 - **Saved chats are the user's data.** Replace files whole, keep damaged ones under another name, and keep older
   saved files loading when a format changes.
 - **Agents are their makers' own programs.** Fleet never reads, stores or passes on a login.

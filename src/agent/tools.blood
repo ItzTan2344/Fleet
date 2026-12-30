@@ -1,7 +1,7 @@
 /// The tool server Fleet offers its agents, so they can read other chats and delegate tasks. Agents run it
 /// themselves, as `fleet.exe --tools --data DIR --chat ID`, and speak the Model Context Protocol over pipes.
 ///
-/// Read-only tools (`list_chats`, `read_chat`, `task_status`) read Fleet's JSON files directly.
+/// Read-only tools (`list_chats`, `read_chat`, `task_status`, `customize_fleet`) read Fleet's JSON files directly.
 /// Tools that change something (`delegate_task`, `task_cancel`, `settle_chats`, `restore_chats`, `delete_settled_chats`) exchange small JSON files in `<dir>/tasks/` with the running
 /// Fleet process. `start_chat` still works through the agent's own output stream.
 namespace fleet.tools
@@ -48,7 +48,7 @@ pub fn antigravity_server(program: str, dir: str, chat_id: str, allow_delegate: 
     "{\"name\":\"fleet\",\"command\":${fleet.agent.quote(program)},\"args\":${args_json(dir, chat_id, allow_delegate)},\"env\":[]}"
 }
 
-const READ_TOOLS: str = r##"{"name":"list_chats","description":"Lists chats in Fleet. Defaults to the current project; pass project=\"all\" to list across all projects.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Filter by project path or folder name, or \"all\" for every project."},"query":{"type":"string","description":"Filter chats whose title contains this text."},"limit":{"type":"integer","description":"Maximum number of chats to return (default 20, max 100)."},"settled":{"type":"boolean","description":"List the settled chats instead: finished ones that were put away. The one settled first comes first."}}}},{"name":"read_chat","description":"Reads the transcript of another chat in Fleet, settled or not, by its chat_id (from list_chats, delegate_task, or an attached chat reference).","inputSchema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The ID of the chat to read."},"tail":{"type":"integer","description":"Return the last N messages (default 20, max 200)."},"include_tools":{"type":"boolean","description":"Include detailed tool outputs (default false)."}},"required":["chat_id"]}}"##
+const READ_TOOLS: str = r##"{"name":"list_chats","description":"Lists chats in Fleet. Defaults to the current project; pass project=\"all\" to list across all projects.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Filter by project path or folder name, or \"all\" for every project."},"query":{"type":"string","description":"Filter chats whose title contains this text."},"limit":{"type":"integer","description":"Maximum number of chats to return (default 20, max 100)."},"settled":{"type":"boolean","description":"List the settled chats instead: finished ones that were put away. The one settled first comes first."}}}},{"name":"read_chat","description":"Reads the transcript of another chat in Fleet, settled or not, by its chat_id (from list_chats, delegate_task, or an attached chat reference).","inputSchema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The ID of the chat to read."},"tail":{"type":"integer","description":"Return the last N messages (default 20, max 200)."},"include_tools":{"type":"boolean","description":"Include detailed tool outputs (default false)."}},"required":["chat_id"]}},{"name":"customize_fleet","description":"Call this first when the user wants Fleet itself, the chat app this conversation is in, to look different: colors, themes, sizes, spacing, one button or part, labels, or moving, hiding and regrouping parts of its window. Returns the guide with every option, where the look file is, what is in it now, and any mistakes in it. Edit that file with your own file tools; the open window follows within about a second. Call it again after editing to see whether the look was accepted.","inputSchema":{"type":"object","properties":{}}}"##
 
 const DELEGATE_TOOLS: str = r##",{"name":"delegate_task","description":"Delegates a task to a child coding agent in Fleet and gets its result back. The child sees nothing of this conversation, so task must include all context it needs. In mode=\"async\" (default), returns immediately with taskId and Fleet delivers the result back to you when the child finishes. In mode=\"wait\", waits up to timeout_ms (default 30000, max 45000) and returns the result directly if finished in time.","inputSchema":{"type":"object","properties":{"task":{"type":"string","description":"Clear task description for the child agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Agent to run (defaults to this chat's agent)."},"model":{"type":"string","description":"Optional model name."},"effort":{"type":"string","description":"Optional effort level (low, medium, high, max)."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch from the last commit."},"mode":{"type":"string","enum":["async","wait"],"description":"\"async\" (default) returns taskId immediately; \"wait\" waits for completion up to timeout_ms."},"timeout_ms":{"type":"integer","description":"Wait timeout in milliseconds when mode is \"wait\" (default 30000, max 45000)."},"title":{"type":"string","description":"Optional short title for the child chat."}},"required":["task"]}},{"name":"task_status","description":"Checks the status and final summary of a delegated task by its task_id. Do not poll in a loop; Fleet delivers async results automatically.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"task_cancel","description":"Stops a running delegated task by its task_id.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"start_chat","description":"Starts a new top-level chat in Fleet for the user, with another coding agent working on the same project. Use it only when the user asks for a new chat. Its reply is for the user and does not come back here; use delegate_task when you want the result back.","inputSchema":{"type":"object","properties":{"message":{"type":"string","description":"The first message to the new agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Left out: the same agent as this one."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch, from the last commit, instead of the project folder."}},"required":["message"]}}"##
 
@@ -190,6 +190,18 @@ priv fn read_chat(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs } {
     said(out, false)
 }
 
+/// The guide to Fleet's look, with the current one and what is wrong with it. The agent edits the file itself.
+priv fn customize(ctx: Ctx) -> str needs { std.sys.Fs } {
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let guide = std.sys.Fs.read_text(fleet.store.guide_path(ctx.dir)) ?? ""
+    if guide.is_empty() { return said("The guide cannot be read. Restarting Fleet writes it again.", true) }
+    let look = std.sys.Fs.read_text(fleet.store.look_path(ctx.dir)) ?? "{}"
+    let settings = std.json.decode<fleet.store.Settings>(std.sys.Fs.read_text("${ctx.dir}/settings.json") ?? "{}") ?? fleet.store.Settings {}
+    let (_, wrong) = fleet.store.with_look(settings.theme, look)
+    let state = if wrong.is_empty() { "The look below is good, and it is what Fleet shows." } else { "The look below has mistakes, so Fleet still shows the last good one:\n- ${std.text.join(wrong, "\n- ")}" }
+    said("${state}\n\nlook.json now:\n${look.trim()}\n\n${guide}", false)
+}
+
 /// Extracts the final assistant reply from a chat's saved messages.
 pub fn last_reply(msgs: Vec<fleet.chat.Message>) -> str {
     let from: u64 = 0
@@ -305,6 +317,7 @@ priv fn call(ctx: Ctx, params: std.json.Value) -> str needs { std.sys.Fs, std.sy
     match fleet.agent.text_at(params, "name") {
         "list_chats" => list_chats(ctx, args)
         "read_chat" => read_chat(ctx, args)
+        "customize_fleet" => customize(ctx)
         "delegate_task" => delegate_task(ctx, args)
         "task_status" => task_status(ctx, args)
         "task_cancel" => task_cancel(ctx, args)

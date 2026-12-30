@@ -22,6 +22,8 @@ One command per line, # starts a comment:
   expect-file FOLDER | expect-missing FOLDER     whether a folder in the data folder holds anything
   make-png PATH W H | attach-in-data PATH        create a test PNG in the data folder, or attach a file from it
   fill COUNT              put sample messages in the open chat
+  look JSON               change the look, as an agent editing look\look.json would
+  expect-order A | B | C  each of these is right of or below the one before it
   show                    print everything on screen with its place
   shot FILE.png           a picture of the window
 Window size, colors and models come from settings.json in the data folder.
