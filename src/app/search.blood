@@ -1,0 +1,69 @@
+/// Sidebar search. The same executable runs the scan without opening a window.
+namespace fleet.app
+
+const SEARCH_FLAG: str = "--search-chats"
+
+struct Search {
+    open: bool = false
+    query: str = ""
+    waiting: bool = false
+    results: Option<fleet.store.SearchResults> = .None
+    error: bool = false
+}
+
+fn search_worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() != 3 { return 2 }
+    let results = fleet.store.search(args[1], args[2]) ?? return 1
+    if (try std.sys.Stdio.write_out(std.json.encode(results))).is_err() { return 1 }
+    0
+}
+
+fn start_search(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
+    let query = s.search.query.trim()
+    if query.is_empty() || jobs.find_index({ j => j.task is .Search(_) }) is .Some(_) { return }
+    save_replies(mut s)
+    let cmd = std.sys.command(s.exe)
+    for arg in [SEARCH_FLAG, s.dir.clone(), query.clone()] { std.sys.arg(mut cmd, arg) }
+    s.search.results = .None
+    s.search.waiting = start_job(mut s, mut jobs, .Search(query.clone()), cmd)
+    s.search.error = !s.search.waiting
+}
+
+fn search_read(mut s: State, query: str, ok: bool, said: str) {
+    if !s.search.waiting { return }
+    s.search.waiting = false
+    if s.search.query.trim() != query { return }
+    if ok { s.search.results = (try std.json.decode<fleet.store.SearchResults>(said)).ok() }
+    s.search.error = s.search.results.is_none()
+}
+
+fn search_id() -> ui.Id { ui.key("window").child("root").child("sidebar").child("query") }
+
+fn search_sidebar(s: State, fits: u64, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), radius: t.radius, font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    v.field("query", "Search query", s.search.query, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .SearchQuery(move text) }
+    v.on_key(.Enter, ui.Mods {}, .RunSearch)
+    v.on_key(.Escape, ui.Mods {}, .ShowSearch(false))
+    if s.search.waiting { v.text("status", "Searching chats...", muted) }
+    else {
+        item(mut v, "submit", "Search", t, true, .Fill, t.padding, .RunSearch)
+        if s.search.error { v.text("error", "Could not search chats", muted) }
+    }
+    if s.search.results is .Some(results) {
+        if results.incomplete { v.text("incomplete", "Some chats could not be read", muted) }
+        if results.hits.is_empty() { v.text("empty", "No matching chats", muted) }
+        if results.more { v.text("limit", "Showing first ${results.hits.len()} matches", muted) }
+        v.scroll("results", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+            for hit in results.hits {
+                let settled = s.lib.find(hit.id).is_none()
+                let label = if settled { "↩ ${hit.title}" } else { hit.title.clone() }
+                let project = fleet.store.short(hit.project, 12)
+                let title = fleet.store.short(label, std.num.max<u64>(6, fits - std.num.min(fits, project.len())))
+                item(mut v, hit.id, "${title} · ${project}", t, hit.id == s.lib.open, .Fill, t.padding,
+                    if settled { .Restore(hit.id.clone()) } else { .Open(hit.id.clone()) })
+            }
+        }
+    }
+}

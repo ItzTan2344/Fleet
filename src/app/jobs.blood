@@ -16,6 +16,7 @@ enum Task {
     Tidy(str)
     /// Asks git what changed in this chat's folder, with the changes themselves when `whole`.
     Changes { id: str, whole: bool }
+    Search(str)
     /// Shows what a link leads to.
     Link
     /// Reads an agent's account usage from its own CLI.
@@ -168,6 +169,7 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
             }
             .Tidy(copy) => if !ok { s.note = "The chat is settled, but its copy stays in ${copy}. ${said}" }
             .Changes { id, whole } => if s.lib.open == id { changes_read(mut s, whole, if ok { said } else { "" }) }
+            .Search(query) => search_read(mut s, query, ok, said)
             // Explorer reports a failure even when it worked.
             .Link => ()
             .Usage(kind) => {
