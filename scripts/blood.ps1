@@ -1,10 +1,16 @@
-# Helpers for the other scripts: finds Blood and runs several commands side by side.
+# Helpers for the other scripts: finds Blood and runs several commands, only a few at a time so a laptop stays usable.
 $bloodRoot = Split-Path $PSScriptRoot
 $bloodExe = (Get-Command blood -ErrorAction SilentlyContinue).Source
 if (-not $bloodExe) { $bloodExe = "$env:LOCALAPPDATA\Programs\Blood\bin\blood.exe" }
 if (-not (Test-Path $bloodExe)) { throw 'Blood is not installed. See the README.' }
+# As fast as using every core, with less memory and heat.
+if (-not $env:BLOOD_JOBS) { $env:BLOOD_JOBS = 4 }
 
-function Start-Quiet([string]$Name, [string]$Exe, [string[]]$Arguments) {
+$running = New-Object Collections.ArrayList
+
+# Waits until fewer than $AtOnce of the commands started here are still running, then starts this one.
+function Start-Quiet([string]$Name, [string]$Exe, [string[]]$Arguments, [int]$AtOnce = 6) {
+    while (@($running | Where-Object { -not $_.HasExited }).Count -ge $AtOnce) { Start-Sleep -Milliseconds 50 }
     $i = New-Object Diagnostics.ProcessStartInfo $Exe, (($Arguments | ForEach-Object { "`"$_`"" }) -join ' ')
     $i.WorkingDirectory = $bloodRoot
     $i.UseShellExecute = $false
@@ -12,11 +18,13 @@ function Start-Quiet([string]$Name, [string]$Exe, [string[]]$Arguments) {
     $i.RedirectStandardOutput = $true
     $i.RedirectStandardError = $true
     $p = [Diagnostics.Process]::Start($i)
+    [void]$running.Add($p)
     # Read while it runs, so a full pipe cannot block it.
     [pscustomobject]@{ Name = $Name; Process = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync(); Clock = [Diagnostics.Stopwatch]::StartNew() }
 }
 
-function Start-Blood([string]$Name, [string[]]$Arguments) { Start-Quiet $Name $bloodExe $Arguments }
+# One at a time: a single build can take 2 GB.
+function Start-Blood([string]$Name, [string[]]$Arguments) { Start-Quiet $Name $bloodExe $Arguments 1 }
 
 # One line for each that worked, the whole output of each that did not. Returns whether all worked.
 function Wait-Blood($Jobs) {

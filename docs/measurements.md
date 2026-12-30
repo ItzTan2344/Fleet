@@ -84,3 +84,16 @@ Scrolling and replying were not measured again.
 
 Measured over 10 seconds in the native window with synthetic chats and no agents running.
 The search regression script peaked at 85 MB for the headless app.
+
+## What agents and the check add, 2026-12-30
+
+| | Memory |
+|---|---|
+| Fleet itself, agents working | 136 MB |
+| One Claude or Codex chat with its tool servers | about 300-450 MB |
+| One Blood build from nothing | 1.8-2 GB |
+| Four headless scripts at once | 632 MB |
+| `check.ps1`, one build and six scripts at a time | 2 GB at most, 38% CPU |
+
+The check used to start four builds and tests together and then all 23 scripts, about 3.6 GB by the four-script figure.
+With 4 workers instead of 12, a build took 18 s either way and used 48 s of CPU instead of 68 s. One run each.
