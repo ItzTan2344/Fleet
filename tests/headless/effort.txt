@@ -3,7 +3,7 @@ project src
 say effort at first
 wait 10
 expect Effort is medium.
-click opus · medium ▾
+click Opus 5.6 · medium ▾
 expect-not Codex
 expect Smarter
 shot started.png
@@ -12,7 +12,7 @@ expect max
 drag 700 647 300 647
 key Escape
 expect-not Smarter
-expect opus · low ▾
+expect Opus 5.6 · low ▾
 say effort one
 wait 10
 expect Effort is low.

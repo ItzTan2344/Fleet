@@ -22,7 +22,11 @@ pub const EFFORT: str = "medium"
 pub fn Kind.efforts(k: Kind, model: str) -> Vec<str> {
     // shortcut: verified against Codex model/list and agy ACP in Dec 2026, query the agents if their catalogs change.
     match k {
-        .Claude => ["low", "medium", "high", "xhigh", "max"]
+        .Claude => match model {
+            "claude-haiku-4-5-20251001" => []
+            "claude-opus-4-6" => ["low", "medium", "high", "max"]
+            _ => ["low", "medium", "high", "xhigh", "max"]
+        }
         .Codex => match model {
             "gpt-6.3-astra" => ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
             "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-terra" | "gpt-6.1-sol" | "gpt-6-astra" | "gpt-6-sol" => ["low", "medium", "high", "xhigh", "max", "ultra"]

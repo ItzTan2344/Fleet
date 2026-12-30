@@ -4,10 +4,21 @@ namespace fleet.store
 @derive(Eq, Show, std.Json)
 pub struct Settings {
     /// Names passed to `claude --model`. New chats start with the first.
-    pub models: Vec<str> = ["opus", "sonnet", "haiku", "fable"]
-    /// The same for Codex and Antigravity. `agy models` lists more, without the effort at the end.
-    pub codex_models: Vec<str> = ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"]
-    pub antigravity_models: Vec<str> = ["gemini-4-neon", "gemini-helium", "gemini-4-carbon"]
+    pub models: Vec<str> = [
+        "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2",
+        "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1",
+        "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7",
+        "claude-opus-4-6", "claude-haiku-4-5-20251001"
+    ]
+    /// Model IDs reported by Codex `model/list` and Antigravity ACP.
+    pub codex_models: Vec<str> = [
+        "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.1-terra",
+        "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-luna"
+    ]
+    pub antigravity_models: Vec<str> = [
+        "gemini-4-neon", "gemini-helium", "gemini-4-carbon", "gemini-4-hydrogen",
+        "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "claude-opus-5-5", "claude-sonnet-5-5"
+    ]
     /// How long a chat's agent stays ready after its last reply. Starting again takes a few seconds.
     pub keep_ready_minutes: u64 = 5
     pub window_width: f32 = 1100.0
