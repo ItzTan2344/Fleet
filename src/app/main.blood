@@ -83,6 +83,11 @@ enum Msg {
     OlderSettled
     /// Bring this settled chat back and open it.
     Restore(str)
+    /// The window was asked to close.
+    AskClose
+    /// Close although agents are still working.
+    Close
+    StayOpen
     /// Show all changes in the chat's folder, or the conversation again.
     ShowChanges(bool)
     /// Open a pop-up beside the button that is here.
@@ -179,6 +184,12 @@ struct State {
     draft: Draft = Draft.new("")
     /// Unsent draft text, attached files, and attached chat IDs kept per chat while looking at another.
     drafts: Map<str, (str, Vec<str>, Vec<str>)> = Map.new()
+    /// What `drafts.json` holds.
+    drafts_saved: Vec<fleet.store.SavedDraft> = []
+    /// Whether the question about closing with work unfinished is on screen.
+    closing: bool = false
+    /// Whether Fleet should end.
+    quit: bool = false
     picked: Option<Picked> = .None
     header: Header = .Title
     /// Whether the pop-up with models and effort is open.
@@ -259,6 +270,13 @@ fn State.is_working(s: State, id: str) -> bool {
     if s.chat_at(id) is .Some(i) { s.chats[i].is_working() } else { false }
 }
 
+/// The chats whose agent is replying, waits for an answer or left something running.
+fn State.unfinished(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in s.chats { if c.is_working() { out.push(c.id.clone()) } }
+    out
+}
+
 fn State.any_unsaved(s: State) -> bool { s.chats.find_index({ c => c.unsaved }) is .Some(_) }
 
 /// Forgets the chats that nobody needs in memory, except `id`.
@@ -321,6 +339,39 @@ fn save_replies(mut s: State) needs { std.sys.Fs } {
     for i in 0..s.chats.len() { if s.chats[i].unsaved { save_chat(mut s, i) } }
 }
 
+/// Saves the messages not sent yet, if they changed since the last time.
+fn save_drafts(mut s: State) needs { std.sys.Fs } {
+    let all: Vec<fleet.store.SavedDraft> = []
+    for id in s.drafts.keys_view() {
+        if id != s.lib.open && s.drafts.lookup(id) is .Some((text, files, chats)) { all.push(fleet.store.SavedDraft { id: id.clone(), text, files, chats }) }
+    }
+    let text = s.draft.text()
+    if !s.lib.open.is_empty() && (!text.is_empty() || !s.draft.files.is_empty() || !s.draft.chats.is_empty()) {
+        all.push(fleet.store.SavedDraft { id: s.lib.open.clone(), text, files: s.draft.files.clone(), chats: s.draft.chats.clone() })
+    }
+    if all == s.drafts_saved { return }
+    try { fleet.store.save_drafts(s.dir, all)?; s.drafts_saved = all } catch { e => s.note = "Could not save the unsent messages: ${e}" }
+}
+
+/// Puts back the messages that were not sent when Fleet last closed.
+fn load_drafts(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
+    s.drafts_saved = fleet.store.load_drafts(s.dir)?
+    for d in s.drafts_saved.clone() { s.drafts.insert(d.id.clone(), (d.text.clone(), d.files.clone(), d.chats.clone())) }
+    // A message given at startup goes first.
+    if s.draft.doc.len() == 0 { take_draft(mut s) }
+}
+
+/// Moves what was written in the open chat into the message box.
+fn take_draft(mut s: State) {
+    s.draft = if s.drafts.remove(s.lib.open) is .Some((text, files, chats)) { Draft { files, chats, ..Draft.new(text) } } else { Draft.new("") }
+}
+
+/// Saves what is still open before Fleet ends. Replies cut off keep what has arrived so far.
+fn save_all(mut s: State) needs { std.sys.Fs } {
+    save_drafts(mut s)
+    for i in 0..s.chats.len() { if s.chats[i].is_working() || s.chats[i].unsaved { s.chats[i].chat.settle(); save_chat(mut s, i) } }
+}
+
 /// Reads a chat into memory unless it is there already. Returns whether it is there now.
 fn bring(mut s: State, id: str) -> bool needs { std.sys.Fs } {
     if s.chat_at(id) is .Some(_) { return true }
@@ -351,7 +402,8 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
         }
         s.lib.open = id.clone()
         if s.lib.find(id) is .Some((p, c)) { s.lib.projects[p].chats[c].unseen = false }
-        s.draft = if s.drafts.remove(id) is .Some((text, files, chats)) { Draft { files, chats, ..Draft.new(text) } } else { Draft.new("") }
+        take_draft(mut s)
+        save_drafts(mut s)
         s.chat_picker = false
         save_library(mut s)
     }
@@ -1065,6 +1117,7 @@ fn load(mut s: State) needs { std.sys.Fs } {
     try { s.lib = fleet.store.load_library(s.dir)? } catch { e => trouble = "Could not read the saved chats: ${e}" }
     let id = s.lib.open.clone()
     if s.lib.find(id) is .Some(_) { open(mut s, id) }
+    try { load_drafts(mut s)? } catch { e => if trouble.is_empty() { trouble = "Could not read the unsent messages: ${e}" } }
     refresh_settled(mut s)
     if !trouble.is_empty() { s.note = trouble }
 }
@@ -1120,13 +1173,13 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .PointTo(at) => s.draft.place(at, true)
         .PointEnd => s.draft.held = false
         .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
-        .Send => send(mut s, mut runs, mut jobs)
+        .Send => { send(mut s, mut runs, mut jobs); save_drafts(mut s) }
         .Stop => stop_reply(mut s, mut runs)
         .Choose(i) => { choose(mut s, mut runs, mut jobs, i); cmds.focus(draft_id()) }
         .Toggle { at, view_h } => toggle(mut s, at, view_h)
         .TogglePlan => if s.chat_at(s.lib.open) is .Some(at) { s.chats[at].plan_open = !s.chats[at].plan_open }
         .Tick => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); poll_jobs(mut s, mut runs, mut jobs) }
-        .Rest => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); rest(mut s, mut runs) }
+        .Rest => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); rest(mut s, mut runs); save_drafts(mut s) }
         .Resized(w, h) => {
             s.width = w
             s.height = h
@@ -1172,8 +1225,13 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         }
         .PickerAt(at) => { s.anchor = at; s.picker = !s.is_busy(s.lib.open); s.chat_picker = false; s.sliding = false }
         .ChatPickerAt(at) => { s.anchor = at; s.chat_picker = true; s.picker = false }
+        .AskClose => if s.unfinished().is_empty() { s.quit = true } else { s.closing = true; s.picker = false; s.chat_picker = false }
+        .Close => s.quit = true
+        .StayOpen => { s.closing = false; cmds.focus(draft_id()) }
         .ShowChanges(on) => { show_changes(mut s, on); cmds.focus(draft_id()) }
     }
+    // Once everything has finished there is nothing left to ask.
+    if s.closing && s.unfinished().is_empty() { s.closing = false }
     if s.changes_due { read_changes(mut s, mut jobs) }
     s.agents = runs.len_linear()
 }
@@ -1224,9 +1282,11 @@ pub fn main() -> u8 {
         let bounds: Option<fleet.store.Placement> = .None
         let tray: u64 = 0
         let painted = ""
+        let asking = false
         while r.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, window_title(s), s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w, info.h) })
+            sh.on_close(.AskClose)
             // No fast timer unless an agent is replying or a picker or git is running, so an idle window does no work.
             if s.any_busy() || s.jobs > 0 || !s.pending_results.is_empty() { sh.every("agents", std.time.millis(33), .Tick) }
             // An agent can go on by itself later, so one that is kept ready is asked once a second.
@@ -1236,6 +1296,7 @@ pub fn main() -> u8 {
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
             update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
         }) {
+            if s.quit { break }
             host = r.window_handle(ui.app.MAIN)
             provide { DropSys } {
                 let window = DropSys.window_of(host)
@@ -1252,6 +1313,11 @@ pub fn main() -> u8 {
                         for notice in s.notices { notify(window, notice); tray = window }
                     }
                     s.notices.clear()
+                    if asking != s.closing {
+                        asking = s.closing
+                        // The taskbar can close a minimized window, where nobody would see the question.
+                        if asking { if DropSys.minimized(window) != 0 { let _ = DropSys.show(window, 9) }; let _ = DropSys.activate(window) }
+                    }
                 }
                 let paths = dropped(host)
                 if !paths.is_empty() {
@@ -1268,8 +1334,7 @@ pub fn main() -> u8 {
             }
         }
         provide { DropSys } { if tray != 0 { remove_icon(tray) } }
-        // Closing mid-reply keeps what has arrived so far.
-        for i in 0..s.chats.len() { if s.chats[i].is_working() || s.chats[i].unsaved { s.chats[i].chat.settle(); save_chat(mut s, i) } }
+        save_all(mut s)
         if bounds is .Some(saved) { fleet.store.save_window(s.dir, saved) ?? return 1 }
         0
     }

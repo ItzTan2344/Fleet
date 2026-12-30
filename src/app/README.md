@@ -16,7 +16,8 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | What an agent's output does to a chat | `pump` reads it, `apply` handles each event, `finish` ends the reply |
 | How a tool is named in the chat | `describe`, `State.step` |
 | Timers, startup, command-line options | `main` |
-| Saving | `save_library`, `save_chat`, `save_replies` |
+| Saving | `save_library`, `save_chat`, `save_replies`, `save_drafts`; `save_all` when Fleet ends |
+| Closing the window | `AskClose` in `update`, `close_question` in `draw.blood` |
 | Sidebar, usage panel | `sidebar`, `projects`, `usage_footer` (`draw.blood`) |
 | Search saved chats | `search.blood` here and in `src/store` |
 | Any button or label that can be moved, hidden or restyled | `piece` and `bar` in `look.blood`; its options are in `src/store/look.blood` |

@@ -216,6 +216,15 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
     }
 }
 
+/// Ends Fleet as closing the window does, and starts it again with the same data.
+fn restart(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    save_all(mut a.s)
+    while a.runs.len_linear() > 0 { stop(mut a.s, mut a.runs, 0) }
+    loop { let j = a.jobs.pop_linear() ?? break; j.child.abort() }
+    a.s = State { dir: a.s.dir.clone(), own_clipboard: a.s.own_clipboard.clone(), exe: a.s.exe.clone() }
+    load(mut a.s)
+}
+
 /// Runs one line of a script.
 fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHost } fails { Stuck } {
     let cut = line.find(" ") ?? line.len()
@@ -262,6 +271,7 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
                 if one.x + one.w > two.x + 0.5 && one.y + one.h > two.y + 0.5 { fail stuck("${names[i]} is neither right of nor below ${names[i - 1]}") }
             }
         }
+        "close" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .AskClose, mut cmds); paint(mut a.s, mut g) }
         "type" => feed(mut a, mut g, .Commit { text: rest })
         "key" => { let (key, mods) = key_of(rest)?; feed(mut a, mut g, .Key { key, mods }) }
         "click" => {
@@ -359,7 +369,8 @@ pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
             std.sys.Stdio.eprintln("${args[2]}:${i + 1}: ${line}\n${e.why}\nOn screen:\n${screen(g)}")
             return 1
         } }
+        if a.s.quit { restart(mut a); paint(mut a.s, mut g) }
     }
-    for i in 0..a.s.chats.len() { if a.s.chats[i].is_working() || a.s.chats[i].unsaved { a.s.chats[i].chat.settle(); save_chat(mut a.s, i) } }
+    save_all(mut a.s)
     0
 }

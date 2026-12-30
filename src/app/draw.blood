@@ -872,6 +872,36 @@ fn chat_picker(s: State, mut v: ui.View<Msg>) {
     v.on_input { move e => if e.kind is .Down { .. } { .Send(.ChatPicker(false)) } else { .Pass } }
 }
 
+/// Asks before closing while agents still work.
+fn close_question(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let ids = s.unfinished()
+    if ids.is_empty() { return }
+    let what = "${ids.len()} chats are not finished."
+    if ids.len() == 1 && s.lib.find(ids[0]) is .Some((p, c)) {
+        let info = s.lib.projects[p].chats[c]
+        what = "${info.agent.name()} is not finished in \"${fleet.store.short(info.title, 30)}\"."
+    }
+    let over = v.style(ui.Style { overlay: true })
+    let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(16.0))
+    v.col("closing", ui.Box { h: .Fill, align: .Center, justify: .Center, style: over }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(PICKER_WIDTH), gap: 10.0, style: panel }) { mut v =>
+            v.text("ask", "Close Fleet?", ink(mut v, t.text, t.font_size, true))
+            v.text("what", what, ink(mut v, t.text, t.font_size, false))
+            v.text("then", "Closing stops the work. What has arrived is saved.", ink(mut v, t.muted, t.small_font_size, false))
+            v.row("answers", ui.Box { gap: 8.0 }) { mut v =>
+                v.space()
+                item_as(mut v, "yes", "yes", "Close anyway", t, false, fleet.store.Part { color: t.removed.clone(), font: "medium" }, .Hug, 0.0, .Close)
+                item(mut v, "no", "Keep open", t, true, .Hug, t.padding, .StayOpen)
+            }
+        }
+        // Only keys from inside the pop-up work while it is open.
+        v.key(.Escape, ui.Mods {}, .StayOpen)
+    }
+    // Nothing behind the question can be clicked.
+    v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+}
+
 /// How full the agent's memory of this chat is, shown in the composer toolbar.
 fn context_meter(info: fleet.store.ChatInfo, t: fleet.store.Theme, mut v: ui.View<Msg>) {
     if info.context_used == 0 { return }
@@ -1070,5 +1100,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v => arrange(s, "window", w, h, mut v) }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
+        if s.closing { close_question(s, mut v) }
     }
 }

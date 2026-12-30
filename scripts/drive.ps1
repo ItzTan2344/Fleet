@@ -17,6 +17,7 @@ One command per line, # starts a comment:
   click-at X Y | drag X Y X2 Y2 | wheel X Y DISTANCE     a negative distance scrolls up
   wait [SECONDS]          until no agent is replying, 60 at most unless given
   sleep SECONDS
+  close                   close the window. If that ends Fleet, it starts again with the same data
   expect TEXT | expect-not TEXT | expect-clipboard TEXT | expect-images N
   expect-notice TEXT      consume the next notification before the foreground check
   expect-file FOLDER | expect-missing FOLDER     whether a folder in the data folder holds anything
