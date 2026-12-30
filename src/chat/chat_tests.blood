@@ -250,3 +250,16 @@ test "a message sent mid-reply does not cut the paragraph being written" {
     c.say("Third.")
     assert c.messages[c.messages.len() - 1].text == "Third." && c.messages[4].text == "Second."
 }
+
+test "attached pictures and local markdown images become Image lines, while web and UNC paths do not" {
+    let c = fleet.chat.Chat.new([], 60)
+    c.ask("Look at this", ["C:\\shots\\ui.png", "C:\\docs\\notes.md"])
+    assert c.lines.find_index({ l => l.look is .Image && l.path == "C:\\shots\\ui.png" && l.text == "ui.png" }) is .Some(_)
+    assert c.lines.find_index({ l => l.look is .Image && l.path.contains("notes.md") }) is .None
+
+    c.say("Result:\n![Chart](out/chart.PNG)\n![](file:///D:/a/b.webp)\n`![Code](ignored.png)`\n![Web](https://example.com/a.png)\n![Share](\\\\server\\share\\x.png)")
+    let imgs = [l.path.clone() for l in c.lines if l.look is .Image]
+    assert imgs == ["C:\\shots\\ui.png", "out/chart.PNG", "file:///D:/a/b.webp"]
+    assert c.lines.find_index({ l => l.look is .Image && l.text == "Chart" }) is .Some(_)
+    assert c.lines.find_index({ l => l.look is .Image && l.text == "b.webp" }) is .Some(_)
+}

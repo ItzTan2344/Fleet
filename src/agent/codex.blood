@@ -42,6 +42,14 @@ pub fn parse(method: str, params: std.json.Value) -> Vec<fleet.agent.Event> {
         "thread/tokenUsage/updated" => token_usage(fleet.agent.at(params, "tokenUsage"))
         "thread/compacted" => [.Compacted { before: 0, after: 0 }]
         "account/rateLimits/updated" => rate_limits(fleet.agent.at(params, "rateLimits"))
+        "turn/plan/updated" => {
+            let steps: Vec<fleet.agent.Step> = []
+            for entry in fleet.agent.items(fleet.agent.at(params, "plan")) {
+                let text = fleet.agent.text_at(entry, "step")
+                if !text.is_empty() { steps.push(fleet.agent.Step { text, state: fleet.agent.step_state(fleet.agent.text_at(entry, "status")) }) }
+            }
+            [.Plan(steps)]
+        }
         "turn/completed" => {
             let turn = fleet.agent.at(params, "turn")
             match fleet.agent.text_at(turn, "status") {

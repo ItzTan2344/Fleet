@@ -116,6 +116,27 @@ priv fn question_lines(k: fleet.agent.Kind) -> str {
     }
 }
 
+/// Emits two to-do list updates in each agent's own format so the latest state replaces the first.
+priv fn plan_lines(k: fleet.agent.Kind) -> str {
+    match k {
+        .Claude => r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p1","name":"TodoWrite","input":{"todos":[{"content":"Inspect code","status":"in_progress"},{"content":"Write fix","status":"pending"},{"content":"Run tests","status":"pending"}]}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"tool_use_id":"p1","type":"tool_result","content":"ok"}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p2","name":"TodoWrite","input":{"todos":[{"content":"Inspect code","status":"completed"},{"content":"Write fix","status":"in_progress"},{"content":"Run tests","status":"pending"}]}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"tool_use_id":"p2","type":"tool_result","content":"ok"}]},"parent_tool_use_id":null}
+"##
+        .Codex => {
+            let out = note("turn/plan/updated", r##""turnId":"u","plan":[{"step":"Inspect code","status":"inProgress"},{"step":"Write fix","status":"pending"},{"step":"Run tests","status":"pending"}]"##)
+            out.push(note("turn/plan/updated", r##""turnId":"u","plan":[{"step":"Inspect code","status":"completed"},{"step":"Write fix","status":"inProgress"},{"step":"Run tests","status":"pending"}]"##))
+            out
+        }
+        .Antigravity => {
+            let out = note("session/update", r##""update":{"sessionUpdate":"plan","entries":[{"content":"Inspect code","status":"in_progress"},{"content":"Write fix","status":"pending"},{"content":"Run tests","status":"pending"}]}"##)
+            out.push(note("session/update", r##""update":{"sessionUpdate":"plan","entries":[{"content":"Inspect code","status":"completed"},{"content":"Write fix","status":"in_progress"},{"content":"Run tests","status":"pending"}]}"##))
+            out
+        }
+    }
+}
+
 /// Emits one Fleet MCP tool completion line in the agent's own format.
 priv fn mcp_done_line(k: fleet.agent.Kind, id: str, output: str) -> str {
     let q = fleet.agent.quote(output)
@@ -214,6 +235,14 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
     if text.contains("crash") { put(text_line(k, "About to crash"))?; return false }
     if text.contains("fail") { put(end_line(k, id, "failed"))?; return true }
     if text.contains("tools") { put(tool_lines(k))? }
+    if text.contains("plan") { put(plan_lines(k))? }
+    if text.starts_with("picture ") {
+        let rest = text["picture ".len()..text.len()].clone()
+        let p = rest.split("\n")[0].trim().clone()
+        put(text_line(k, "Here is the picture:\n\n![Screenshot](${p})\n"))?
+        put(end_line(k, id, "done"))?
+        return true
+    }
     if text.contains("table") {
         put(text_line(k, "Summary of *recent* changes (see https://example.com/docs):\n\n| File | Lines | Status |\n| --- | ---: | :---: |\n| `chat.blood` | 620 | **OK** |\n| `draw.blood` | 480 | [diff](https://example.com/diff) |\n\nAlso _italic_ and ***bold italic*** work, while foo_bar stays plain.\n\n"))?
     }
