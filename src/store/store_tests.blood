@@ -34,13 +34,28 @@ test "settings are written once and may be partial" {
         assert std.sys.Fs.exists("d/settings.json")?
         std.sys.Fs.write_atomic("d/settings.json", "{\"theme\":{\"primary\":\"#ff0000\"}}")?
         let s = fleet.store.load_settings("d")?
-        assert s.theme.primary == "#ff0000" && s.theme.font_size == 14.0 && s.models.len() == 4
+        assert s.theme.primary == "#ff0000" && s.theme.font_size == 14.0 && s.models == fleet.store.Settings {}.models
         assert s.models_of(.Codex) == s.codex_models
         std.sys.Fs.write_atomic("d/settings.json", "{\"codex_models\":[]}")?
         assert fleet.store.load_settings("d")?.models_of(.Codex) == s.codex_models
         // Chats saved before there was a choice of agent belong to Claude.
         std.sys.Fs.write_atomic("d/library.json", "{\"projects\":[{\"path\":\"p\",\"chats\":[{\"id\":\"a\",\"model\":\"opus\",\"started\":true}]}]}")?
         assert fleet.store.load_library("d")?.projects[0].chats[0].agent is .Claude
+    }
+}
+
+test "old stock model lists expand while a custom list stays as saved" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        let json = r##"{"models":["opus","sonnet","haiku","fable"],"codex_models":["custom-codex"],"antigravity_models":["gemini-4-neon","gemini-helium","gemini-4-carbon"]}"##
+        std.sys.Fs.write_atomic("d/settings.json", json)?
+        let s = fleet.store.load_settings("d")?
+        let defaults = fleet.store.Settings {}
+        assert s.models == defaults.models && s.antigravity_models == defaults.antigravity_models
+        assert s.codex_models == ["custom-codex"]
+        assert std.sys.Fs.read_text("d/settings.json")? == json
+        std.sys.Fs.write_atomic("d/settings.json", r##"{"codex_models":["gpt-6.2-sol","gpt-6.3-astra","gpt-6-luna"]}"##)?
+        assert fleet.store.load_settings("d")?.codex_models == defaults.codex_models
     }
 }
 

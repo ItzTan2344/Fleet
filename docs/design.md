@@ -119,6 +119,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   that for both. Each has its own small reader that turns its messages into the same events as Claude's.
 - **The agent is fixed once a chat has a message.** Agents cannot read each other's sessions, so switching would
   lose the conversation. The model can still change.
+- **Claude's built-in choices name exact model generations.** Chats using a Claude alias still follow the agent's
+  default for that family. Codex and Antigravity include the models reported by the installed clients. Fleet uses the
+  expanded defaults when a settings list still matches the old generated list, and respects customized lists.
 - **Effort is medium until the user drags it,** also in chats saved before Fleet had it, so what the bar shows is always what
   the agent is told. The levels belong to the agent, not to `settings.json`, because the agents fix them: low to max for Claude and Codex,
   low to high for Antigravity, where only some models take more. Changing it restarts the agent, as with the model. A level the

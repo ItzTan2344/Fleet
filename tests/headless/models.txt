@@ -1,0 +1,20 @@
+# Choose exact Claude generations and models beyond the old Codex and Antigravity lists.
+project src
+expect Opus 5.6 · medium ▾
+click ▾
+expect Sonnet 5.6
+click Opus 5.5
+expect Opus 5.5 · medium ▾
+click ▾
+click Codex
+wheel 620 500 700
+click gpt-5.6-luna
+expect gpt-5.6-luna · medium ▾
+click ▾
+click Antigravity
+click gemini-4-hydrogen
+expect gemini-4-hydrogen · medium ▾
+click ▾
+expect gemini-pro-orchestrator-neon
+expect Sonnet 5.5
+shot models.png

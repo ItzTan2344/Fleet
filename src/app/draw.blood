@@ -622,6 +622,25 @@ fn effort_bar(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>)
     v.key(.Right, ui.Mods {}, .Effort { at: at + 1, held: false })
 }
 
+/// Name a Claude model without changing the ID passed to the agent.
+fn model_label(model: str) -> str {
+    let parts = model.split("-")
+    let family = if parts.len() >= 3 && parts[0] == "claude" { parts[1].clone() } else { model.clone() }
+    let name = match family {
+        "opus" => "Opus"
+        "sonnet" => "Sonnet"
+        "haiku" => "Haiku"
+        "fable" => "Fable"
+        _ => return model.clone()
+    }
+    match parts.len() {
+        1 => "$name (auto)"
+        3 => "$name ${parts[2]}"
+        4 => "$name ${parts[2]}.${parts[3]}"
+        _ => model.clone()
+    }
+}
+
 /// The pop-up over the message box: agents on the left while the chat is unused, their models, and the effort.
 fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
     let t = s.settings.theme
@@ -634,6 +653,7 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let strong = ink(mut v, t.text, t.small_font_size, true)
     let models = s.settings.models_of(info.agent)
+    if !models.contains(info.model) { models.insert(0, info.model.clone()) ?? return }
     // A long list scrolls instead of growing out of the window.
     let list_h = std.num.min<f32>(models.len().to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
     v.row("picker", ui.Box { h: .Fill, style: over }) { mut v =>
@@ -649,7 +669,7 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
                         v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(std.num.max<f32>(list_h, 3.0 * t.height_of("choice_row"))), style: line })
                     }
                     v.scroll("models", ui.Box { h: .Fixed(list_h) }) { mut v =>
-                        for m in models { row_item(mut v, "choice_row", m, m, t, m == info.model, 0.0, .Model(m.clone())) }
+                        for m in models { row_item(mut v, "choice_row", m, model_label(m), t, m == info.model, 0.0, .Model(m.clone())) }
                     }
                 }
                 v.rect("line", ui.Box { h: .Fixed(1.0), style: line })

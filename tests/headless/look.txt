@@ -3,7 +3,7 @@ project src
 say tools
 wait 10
 expect-order Add project | tools | Message Claude
-expect-order + Attach | + Chat | opus | Send
+expect-order + Attach | + Chat | Opus 5.6 | Send
 
 # One button changes, and the others stay.
 look {"primary":"#e6a3c9","parts":{"send":{"height":60,"width":120,"label":"Go"},"rename":{"hidden":true}}}
@@ -14,10 +14,10 @@ shot button.png
 # Pieces move, a new bar appears, and pop-ups open beside the button that was moved.
 look {"layout":{"window":["main","sidebar"],"header":["title","space","model","delete"],"main":["header","conversation","unused","status","plan","question","composer","footer"],"footer":["space","project","space"]}}
 expect-order Message Claude | Add project
-expect-order opus | Delete | Add project
+expect-order Opus 5.6 | Delete | Add project
 expect-order Message Claude | src · Claude
 expect-not Settle
-click opus
+click Opus 5.6
 expect Smarter
 shot moved.png
 key Escape
@@ -49,5 +49,5 @@ expect Send
 
 # A narrow place for a lot: everything in the sidebar.
 look {"layout":{"sidebar":["add","title","project","model","settle","note","projects","usage"],"header":["space","delete"],"status":["latest"]}}
-expect-order Add project | opus | Settle | Usage
+expect-order Add project | Opus 5.6 | Settle | Usage
 shot sidebar.png
