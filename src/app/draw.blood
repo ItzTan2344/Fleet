@@ -8,6 +8,7 @@ const CHAR_WIDTH: f32 = 0.5
 const FILES_SHOWN: u64 = 4
 /// The pop-up with models and effort, and the knob on its bar.
 const PICKER_WIDTH: f32 = 380.0
+const PICKER_SOLO_WIDTH: f32 = 250.0
 const PICKER_PAD: f32 = 10.0
 const KNOB: f32 = 16.0
 /// Blood moves 24 points for one notch of the wheel, a browser about 100.
@@ -644,8 +645,8 @@ fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
         // A narrow window has room for the numbers only.
         icon(mut v, "icon", if s.changes_open { ICON_BACK } else { ICON_CHANGES }, t.muted, t.small_font_size + 2.0)
         if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 { v.text("label", "Changes", muted) }
-        v.text("added", "+${s.changes.added}", plus)
-        v.text("removed", "-${s.changes.removed}", minus)
+        if s.changes.added > 0 { v.text("added", "+${s.changes.added}", plus) }
+        if s.changes.removed > 0 { v.text("removed", "-${s.changes.removed}", minus) }
     }
 }
 
@@ -778,9 +779,10 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
     if !models.contains(info.model) { models.insert(0, info.model.clone()) ?? return }
     // A long list scrolls instead of growing out of the window.
     let list_h = std.num.min<f32>(models.len().to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
+    let width = if unused { PICKER_WIDTH } else { PICKER_SOLO_WIDTH }
     v.row("picker", ui.Box { h: .Fill, style: over }) { mut v =>
-        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(s.anchor.x, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
-        v.col("place", ui.Box { w: .Fixed(PICKER_WIDTH), h: .Fill }) { mut v =>
+        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(s.anchor.x, v.vp().w - width - 8.0), 0.0)), .Fill)
+        v.col("place", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
             if up { v.space() } else { v.spacer("above", .Fill, .Fixed(s.anchor.y + s.anchor.h + 8.0)) }
             v.col("panel", ui.Box { gap: 8.0, style: panel }) { mut v =>
                 v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
@@ -801,7 +803,7 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
                         v.text("effort", "Effort", muted)
                         v.text("level", effort, strong)
                     }
-                    effort_bar(s, info.agent.efforts(info.model), effort, PICKER_WIDTH - PICKER_PAD * 2.0 - 2.0, mut v)
+                    effort_bar(s, info.agent.efforts(info.model), effort, width - PICKER_PAD * 2.0 - 2.0, mut v)
                     v.row("ends", ui.Box {}) { mut v =>
                         v.text("low", "Faster", muted)
                         v.space()

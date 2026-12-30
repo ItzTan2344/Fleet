@@ -9,7 +9,7 @@ expect Smarter
 shot started.png
 drag 546 647 780 700
 expect max
-drag 700 647 300 647
+drag 590 647 300 647
 key Escape
 expect-not Smarter
 expect Opus 5.6 · low ▾
