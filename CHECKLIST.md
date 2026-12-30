@@ -26,7 +26,8 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
 - [x] **See all changes in one view** (M). Asked for by the user. As T3's "Changes vs origin/main": the number of added and
       removed lines, and on click every changed file with its lines. It comes from git, so it also covers what shell
       commands changed, and in a chat with an own copy it shows that copy.
-- [ ] **Search old chats** (M). Asked for by the user. Each chat is its own file, so search must not load them all into memory.
+- [x] **Search old chats** (M). Search chats or Ctrl+F finds titles and saved messages in active and settled chats.
+      A background process reads one conversation at a time.
 - [x] **Notifications** (M). Windows alerts you when a reply ends or an agent asks something while Fleet is in the background.
 - [x] **Remember the window's size and place** (S). Fleet reopens where you left it, including when maximized.
 
