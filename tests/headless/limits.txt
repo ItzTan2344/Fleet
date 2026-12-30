@@ -17,7 +17,7 @@ expect 85% left
 click New chat in
 click Opus 5.6 · medium ▾
 click Codex
-click gpt-6.2-sol
+click GPT-6.2 Sol
 say compact
 wait
 expect Shortened memory of the chat
@@ -29,7 +29,7 @@ expect 96% left
 click New chat in
 click Opus 5.6 · medium ▾
 click Antigravity
-click gemini-4-neon
+click Gemini Neon
 say compact
 wait
 expect Shortened memory of the chat (42k → 15k)
