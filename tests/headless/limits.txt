@@ -11,7 +11,12 @@ say /usage
 wait
 expect 38% left
 expect 41% left
-expect 85% left
+expect Gemini · 5h
+expect 86% left
+expect Gemini · 7d
+expect 81% left
+expect Claude and GPT · 5h
+expect 100% left
 
 # Codex also reports compaction, context fullness and usage.
 click New chat in

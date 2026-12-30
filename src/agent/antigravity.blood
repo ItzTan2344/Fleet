@@ -132,6 +132,35 @@ pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
 /// Reads the JSON output of `agy usage --json`.
 pub fn parse_usage(text: str) -> Vec<fleet.agent.Limit> {
     let v = std.json.decode_value_bytes(text, 100) ?? return []
+    let groups = fleet.agent.items(fleet.agent.at(fleet.agent.at(fleet.agent.at(v, "command"), "data"), "groups"))
+    if !groups.is_empty() {
+        let out: Vec<fleet.agent.Limit> = []
+        let multi = groups.len() > 1
+        for g in groups {
+            let group = short_group(fleet.agent.text_at(g, "name"))
+            let buckets = fleet.agent.items(fleet.agent.at(g, "buckets"))
+            // Show 5h before weekly, matching Claude and Codex.
+            for pass in 0..2 {
+                for b in buckets {
+                    let w = fleet.agent.text_at(b, "window")
+                    if (pass == 0) != (w == "5h") { continue }
+                    let win = match w {
+                        "weekly" => "7d"
+                        "" => fleet.agent.text_at(b, "name")
+                        _ => w
+                    }
+                    let label = if multi && !group.is_empty() {
+                        if win.is_empty() { group.clone() } else { "${group} · ${win}" }
+                    } else if !win.is_empty() { win } else { group.clone() }
+                    if label.is_empty() { continue }
+                    if bucket_used(b) is .Some(used_pct) {
+                        out.push(fleet.agent.Limit { label, used_pct, resets_at: reset_time(b) })
+                    }
+                }
+            }
+        }
+        return out
+    }
     let rows = fleet.agent.items(v)
     if rows.is_empty() {
         for key in ["quotas", "models", "windows", "buckets", "items"] {
@@ -145,17 +174,37 @@ pub fn parse_usage(text: str) -> Vec<fleet.agent.Limit> {
         if label.is_empty() { label = fleet.agent.text_at(row, "name") }
         if label.is_empty() { label = fleet.agent.text_at(row, "model") }
         if label.is_empty() { continue }
-        let used: Option<u64> = if !fleet.agent.number_at(row, "usedPercent").is_empty() { .Some(std.num.min<u64>(fleet.agent.u64_at(row, "usedPercent"), 100)) }
-            else if !fleet.agent.number_at(row, "remainingPercent").is_empty() { .Some(100 - std.num.min<u64>(fleet.agent.u64_at(row, "remainingPercent"), 100)) }
-            else if fleet.agent.frac_pct_at(row, "usedFraction") is .Some(p) { .Some(p) }
-            else if fleet.agent.frac_pct_at(row, "utilization") is .Some(p) { .Some(p) }
-            else if fleet.agent.frac_pct_at(row, "remainingFraction") is .Some(p) { .Some(100 - p) }
-            else { .None }
-        if used is .Some(used_pct) {
-            out.push(fleet.agent.Limit { label, used_pct, resets_at: fleet.agent.u64_at(row, "resetsAt") })
+        if bucket_used(row) is .Some(used_pct) {
+            out.push(fleet.agent.Limit { label, used_pct, resets_at: reset_time(row) })
         }
     }
     out
+}
+
+priv fn short_group(name: str) -> str {
+    let s = name.trim()
+    if s.ends_with(" Models") { return s[0..s.len() - 7].trim().clone() }
+    if s.ends_with(" models") { return s[0..s.len() - 7].trim().clone() }
+    s.clone()
+}
+
+priv fn bucket_used(row: std.json.Value) -> Option<u64> {
+    if fleet.agent.frac_pct_at(row, "remaining_fraction") is .Some(p) { .Some(100 - p) }
+    else if fleet.agent.frac_pct_at(row, "used_fraction") is .Some(p) { .Some(p) }
+    else if !fleet.agent.number_at(row, "usedPercent").is_empty() { .Some(std.num.min<u64>(fleet.agent.u64_at(row, "usedPercent"), 100)) }
+    else if !fleet.agent.number_at(row, "remainingPercent").is_empty() { .Some(100 - std.num.min<u64>(fleet.agent.u64_at(row, "remainingPercent"), 100)) }
+    else if fleet.agent.frac_pct_at(row, "usedFraction") is .Some(p) { .Some(p) }
+    else if fleet.agent.frac_pct_at(row, "utilization") is .Some(p) { .Some(p) }
+    else if fleet.agent.frac_pct_at(row, "remainingFraction") is .Some(p) { .Some(100 - p) }
+    else { .None }
+}
+
+priv fn reset_time(row: std.json.Value) -> u64 {
+    let s = fleet.agent.text_at(row, "reset_time")
+    if !s.is_empty() {
+        if (try std.time.parse_rfc3339(s)) is .Ok(t) && t.ns > 0 { return (t.ns / 1000000000).to_u64() }
+    }
+    fleet.agent.u64_at(row, "resetsAt")
 }
 
 /// Reads the response that ends a reply.
