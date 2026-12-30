@@ -8,19 +8,24 @@ expect Opus 5.5 · medium ▾
 click ▾
 click Codex
 wheel 620 500 700
-click gpt-5.6-luna
-expect gpt-5.6-luna · medium ▾
+click GPT-5.6 Luna
+expect GPT-5.6 Luna · medium ▾
 click ▾
 click Antigravity
-click gemini-4-hydrogen
-expect gemini-4-hydrogen · medium ▾
+click Gemini Hydrogen
+expect Gemini Hydrogen · medium ▾
 click ▾
-expect gemini-pro-orchestrator-neon
-expect Sonnet 5.5
+expect Orchestrator (Neon)
+expect Orchestrator (Carbon)
+expect Claude Sonnet 5.5
 shot models.png
+click Orchestrator (Neon)
+expect Orchestrator (Neon) ▾
+click ▾
+expect-not Smarter
 key Escape
 
-# Claude's Haiku 4.5 has no effort setting.
+# Claude's Haiku 4.5 has no effort setting, and switching agents resets the scrolled list.
 project docs
 click ▾
 wheel 620 500 1200
@@ -28,3 +33,7 @@ click Haiku 4.5
 expect Haiku 4.5 ▾
 click ▾
 expect-not Smarter
+wheel 620 500 1200
+click Antigravity
+expect Gemini Neon
+key Escape

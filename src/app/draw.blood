@@ -7,7 +7,7 @@ const CHAR_WIDTH: f32 = 0.5
 /// Attached files shown by name above the message. Removing one makes room for the next.
 const FILES_SHOWN: u64 = 4
 /// The pop-up with models and effort, and the knob on its bar.
-const PICKER_WIDTH: f32 = 340.0
+const PICKER_WIDTH: f32 = 380.0
 const PICKER_PAD: f32 = 10.0
 const KNOB: f32 = 16.0
 /// Blood moves 24 points for one notch of the wheel, a browser about 100.
@@ -711,10 +711,41 @@ fn effort_bar(s: State, levels: Vec<str>, effort: str, w: f32, mut v: ui.View<Ms
     if at + 1 < levels.len() { v.key(.Right, ui.Mods {}, .Effort { at: at + 1, held: false }) }
 }
 
-/// Name a Claude model without changing the ID passed to the agent.
-fn model_label(model: str) -> str {
-    if model == "claude-haiku-4-5-20251001" { return "Haiku 4.5" }
+/// Capitalizes the first letter of an ASCII word.
+fn title_word(word: str) -> str {
+    if word.is_empty() { return "" }
+    let b = word.byte(0)
+    if b >= 'a' && b <= 'z' {
+        let head = std.text.ascii_upper_str(word[0..1].clone())
+        "${head}${word[1..word.len()]}"
+    } else { word.clone() }
+}
+
+/// Name a model for display without changing the ID passed to the agent.
+fn model_label(agent: fleet.agent.Kind, model: str) -> str {
+    match model {
+        "claude-haiku-4-5-20251001" => return if agent is .Claude { "Haiku 4.5" } else { "Claude Haiku 4.5" }
+        "gemini-pro-orchestrator" => return "Orchestrator (Carbon)"
+        "gemini-pro-orchestrator-neon" => return "Orchestrator (Neon)"
+        _ => ()
+    }
     let parts = model.split("-")
+    if parts.is_empty() { return model.clone() }
+    if parts[0] == "gpt" && parts.len() >= 2 {
+        let out = "GPT-${parts[1]}"
+        for i in 2..parts.len() { out.push(" ${title_word(parts[i])}") }
+        return out
+    }
+    if parts[0] == "gemini" && parts.len() >= 2 {
+        if parts.len() >= 4 && parts[1] == "pro" && parts[2] == "orchestrator" {
+            let rest = [title_word(parts[i]) for i in 3..parts.len()]
+            return "Orchestrator (${std.text.join(rest, " ")})"
+        }
+        let start: u64 = if parts.len() == 3 && parts[1] == "4" { 2 } else { 1 }
+        let out = "Gemini"
+        for i in start..parts.len() { out.push(" ${title_word(parts[i])}") }
+        return out
+    }
     let family = if parts.len() >= 3 && parts[0] == "claude" { parts[1].clone() } else { model.clone() }
     let name = match family {
         "opus" => "Opus"
@@ -723,10 +754,11 @@ fn model_label(model: str) -> str {
         "fable" => "Fable"
         _ => return model.clone()
     }
+    let prefix = if agent is .Claude { "" } else { "Claude " }
     match parts.len() {
-        1 => "$name (auto)"
-        3 => "$name ${parts[2]}"
-        4 => "$name ${parts[2]}.${parts[3]}"
+        1 => "${prefix}${name} (auto)"
+        3 => "${prefix}${name} ${parts[2]}"
+        4 => "${prefix}${name} ${parts[2]}.${parts[3]}"
         _ => model.clone()
     }
 }
@@ -758,8 +790,8 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
                         }
                         v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(std.num.max<f32>(list_h, 3.0 * t.height_of("choice_row"))), style: line })
                     }
-                    v.scroll("models", ui.Box { h: .Fixed(list_h) }) { mut v =>
-                        for m in models { row_item(mut v, "choice_row", m, model_label(m), t, m == info.model, 0.0, .Model(m.clone())) }
+                    v.scroll("models-${info.agent.name()}", ui.Box { h: .Fixed(list_h) }) { mut v =>
+                        for m in models { row_item(mut v, "choice_row", m, model_label(info.agent, m), t, m == info.model, 0.0, .Model(m.clone())) }
                     }
                 }
                 let effort = info.agent.effort_for(info.model, info.effort)
