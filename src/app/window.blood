@@ -18,6 +18,21 @@ fn restore_window(window: u64, p: fleet.store.Placement) needs { DropSys } {
     let _ = DropSys.restore(window, data)
 }
 
+/// A color as Windows wants it, with blue first.
+priv fn bgr(hex: str) -> u32 {
+    let (rgb, _) = fleet.store.parse_color(hex) ?? (0u32, 1.0)
+    ((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16)
+}
+
+/// Gives the title bar the color of the frame. Windows 10 only takes the dark mode of it.
+fn paint_title(window: u64, t: fleet.store.Theme) needs { DropSys } {
+    let back = frame_color(t)
+    let (rgb, _) = fleet.store.parse_color(back) ?? (0u32, 1.0)
+    let dark = (rgb >> 16) + ((rgb >> 8) & 0xff) + (rgb & 0xff) < 384
+    // DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_CAPTION_COLOR and DWMWA_TEXT_COLOR.
+    for (what, value) in [(20u32, if dark { 1u32 } else { 0u32 }), (35u32, bgr(back)), (36u32, bgr(t.muted))] { let _ = DropSys.paint(window, what, [value], 4) }
+}
+
 const TRAY_CLICK: u32 = 0x8002
 
 /// NOTIFYICONDATAW through dwInfoFlags (version 2 on Win64).

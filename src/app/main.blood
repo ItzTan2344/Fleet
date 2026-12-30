@@ -195,6 +195,9 @@ struct State {
     sliding: bool = false
     /// Distance scrolled up from the newest line, so new text stays in view at zero.
     up: f32 = 0.0
+    /// Goes up when `up` changes only to keep the lines on screen where they are, so that is not animated.
+    jumps: u64 = 0
+    pace: Pace = Pace {}
     note: str = ""
     width: f32 = 0.0
     height: f32 = 0.0
@@ -260,6 +263,46 @@ fn State.any_unsaved(s: State) -> bool { s.chats.find_index({ c => c.unsaved }) 
 
 /// Forgets the chats that nobody needs in memory, except `id`.
 fn State.tidy(mut s: State, id: str) { s.chats.retain({ c => c.is_working() || c.unsaved || !c.asks.is_empty() || c.id == id }) }
+
+/// When the frames of the glide are shown, so it moves evenly. All in nanoseconds.
+@derive(Copy)
+struct Pace {
+    /// The moment the last frame was drawn for, and the clock when it was drawn.
+    shown: u64 = 0
+    drawn: u64 = 0
+    /// The clock at the newest frame, which may not be drawn yet.
+    clock: u64 = 0
+    /// Between two frames, 0 until known.
+    gap: u64 = 0
+}
+
+/// The moment to draw for when the clock says `now`. The wheel, a moving mouse and a reply draw frames between two
+/// others, but the screen still shows them one `gap` after the last.
+fn Pace.moment(p: Pace, now: u64) -> u64 {
+    let q = p
+    q.reach(now)
+    q.due()
+}
+
+/// Moves on to the frame of `now`, and so notes the one before it as drawn. More draws at one time are one frame.
+fn Pace.reach(mut p: Pace, now: u64) {
+    if now <= p.clock { return }
+    let moment = p.due()
+    // Two frames in turn tell how far apart the screen shows them.
+    let took = p.clock - p.drawn
+    if moment == p.clock && p.shown == p.drawn && took <= PAUSE && took >= 4000000 { p.gap = if p.gap == 0 { took } else { (p.gap * 7 + took) / 8 } }
+    p.shown = moment
+    p.drawn = p.clock
+    p.clock = now
+}
+
+priv fn Pace.due(p: Pace) -> u64 {
+    if p.gap == 0 || p.clock > p.drawn + PAUSE || p.clock >= p.shown + p.gap * 3 / 4 { return std.num.max<u64>(p.clock, p.shown) }
+    std.num.min<u64>(p.shown + p.gap, p.clock + p.gap * 2)
+}
+
+/// Frames further apart than this are not of one movement.
+const PAUSE: u64 = 40000000
 
 fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(std.num.min<f32>(s.up, most) - dy, 0.0, most) }
 
@@ -717,15 +760,14 @@ fn describe(name: str, input: str, folder: str) -> str {
 fn toggle(mut s: State, message: u64, view_h: f32) {
     let at = s.chat_at(s.lib.open) ?? return
     s.picked = .None
-    let before = if s.changes_open { s.changes.view.lines.len() } else { s.chats[at].chat.lines.len() }.to_f32()
-    if s.changes_open { s.changes.view.toggle(message) } else { s.chats[at].chat.toggle(message) }
-    let after = if s.changes_open { s.changes.view.lines.len() } else { s.chats[at].chat.lines.len() }.to_f32()
     let t = s.settings.theme
-    let row = t.line_height
     let folder = if s.lib.find(s.lib.open) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
     let w = chat_width(t, if s.width > 0.0 { s.width } else { s.settings.window_width })
+    let before = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
+    if s.changes_open { s.changes.view.toggle(message) } else { s.chats[at].chat.toggle(message) }
     let total = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
-    s.up = std.num.clamp<f32>(s.up + (after - before) * row, 0.0, std.num.max<f32>(total - view_h, 0.0))
+    s.jumps += 1
+    s.up = std.num.clamp<f32>(s.up + total - before, 0.0, std.num.max<f32>(total - view_h, 0.0))
 }
 
 /// `describe` for a step in chat `id`.
@@ -1175,11 +1217,13 @@ pub fn main() -> u8 {
         defer r.close()
         r.font(FACE_ITALIC, ITALIC_FONT)
         r.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT)
+        r.font(FACE_ICON, icon_font())
         // The native window, for the clipboard.
         let host: u64 = 0
         let dropping = false
         let bounds: Option<fleet.store.Placement> = .None
         let tray: u64 = 0
+        let painted = ""
         while r.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, window_title(s), s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w, info.h) })
@@ -1200,6 +1244,7 @@ pub fn main() -> u8 {
                     if (fleet.store.load_window(s.dir) ?? .None) is .Some(saved) { restore_window(window, saved) }
                 }
                 if window != 0 {
+                    if painted != frame_color(s.settings.theme) { painted = frame_color(s.settings.theme); paint_title(window, s.settings.theme) }
                     if placement(window) is .Some(current) { bounds = .Some(current) }
                     if DropSys.front() == window {
                         if tray != 0 { remove_icon(tray); tray = 0 }
@@ -1215,7 +1260,8 @@ pub fn main() -> u8 {
             }
             if r.find_slot(ui.app.MAIN) is .Some(ix) {
                 if r.take_slot(ix) is .Some(lw) {
-                    let changed = sync_images(mut s, mut lw.sh)
+                    if lw.session.scene.wants_frame() { s.pace.reach(lw.session.scene.now_ns) } else { s.pace.gap = 0 }
+                    let changed = sync_images(mut s, mut lw.sh, lw.session.scene.wants_frame())
                     r.restore_slot(ix, move lw)
                     if changed { r.invalidate(ui.app.MAIN) }
                 }

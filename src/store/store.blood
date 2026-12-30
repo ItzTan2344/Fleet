@@ -273,13 +273,7 @@ pub fn delete_chat(dir: str, id: str) needs { std.sys.Fs } fails { std.sys.IoErr
 /// Reads the settings, writing the defaults first when there are none, so there is a file to edit.
 pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } fails { std.sys.IoError } {
     let fresh = Settings {}
-    if read<Settings>("${dir}/settings.json")? is .Some(found) {
-        // Fleet wrote these lists verbatim on first launch. Other lists are user choices.
-        if found.models == ["opus", "sonnet", "haiku", "fable"] { found.models = fresh.models.clone() }
-        if found.codex_models == ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"] { found.codex_models = fresh.codex_models.clone() }
-        if found.antigravity_models == ["gemini-4-neon", "gemini-helium", "gemini-4-carbon"] { found.antigravity_models = fresh.antigravity_models.clone() }
-        return found
-    }
+    if read<Settings>("${dir}/settings.json")? is .Some(found) { return found.renewed() }
     std.sys.Fs.write_atomic("${dir}/settings.json", std.json.encode_pretty(fresh))?
     fresh
 }

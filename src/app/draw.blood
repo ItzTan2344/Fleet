@@ -10,6 +10,10 @@ const FILES_SHOWN: u64 = 4
 const PICKER_WIDTH: f32 = 340.0
 const PICKER_PAD: f32 = 10.0
 const KNOB: f32 = 16.0
+/// Blood moves 24 points for one notch of the wheel, a browser about 100.
+const NOTCH: f32 = 4.0
+/// How the chat follows the wheel: quick enough to feel direct, and turning on keeps its speed.
+const WHEEL: motion.Token = motion.Token { enter: motion.Spring { duration: 0.2, bounce: 0.0 }, exit: motion.Spring { duration: 0.2, bounce: 0.0 } }
 /// Custom font slots for italic and bold-italic text, registered on startup.
 const FACE_ITALIC: u8 = ui.FACE_USER
 const FACE_BOLD_ITALIC: u8 = ui.FACE_USER + 1u8
@@ -52,6 +56,8 @@ struct Piece {
     style: ui.StyleId
     /// Where a click on it leads.
     link: str = ""
+    /// What is behind it, such as the shade of inline code.
+    back: Option<ui.StyleId> = .None
 }
 
 /// How far across a line its byte `to` sits.
@@ -102,7 +108,7 @@ fn text_line(mut v: ui.View<Msg>, pieces: Vec<Piece>, row: f32, mark: Option<(f3
             }
         }
         v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            for i in 0..pieces.len() { v.row_ix(i, ui.Box { w: .Hug, align: .Center }) { mut v =>
+            for i in 0..pieces.len() { v.row_ix(i, if pieces[i].back is .Some(back) { ui.Box { w: .Hug, align: .Center, style: back } } else { ui.Box { w: .Hug, align: .Center } }) { mut v =>
                 if !pieces[i].link.is_empty() { v.on_click(.OpenLink(pieces[i].link.clone())) }
                 v.text("t", pieces[i].text, pieces[i].style)
             } }
@@ -129,8 +135,39 @@ fn item_in(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, sele
 
 /// A clickable text row that looks as `part` says, and as `base` where a look leaves it out. `indent` is added on the left.
 fn item_as(mut v: ui.View<Msg>, part: str, key: str, label: str, t: fleet.store.Theme, selected: bool, base: fleet.store.Part, w: ui.Sizing, indent: f32, move msg: Msg) {
+    clickable(mut v, part, key, Sign {}, label, true, t, selected, base, w, indent, move msg)
+}
+
+/// A muted button with an icon. Without `words` only the icon shows, and the words are for screen readers and the hint.
+fn button(mut v: ui.View<Msg>, part: str, sign: Sign, label: str, words: bool, t: fleet.store.Theme, selected: bool, w: ui.Sizing, move msg: Msg) {
+    button_as(mut v, part, part, sign, label, words, t, selected, fleet.store.Part { color: if selected { t.text.clone() } else { t.muted.clone() } }, w, move msg)
+}
+
+fn button_as(mut v: ui.View<Msg>, part: str, key: str, sign: Sign, label: str, words: bool, t: fleet.store.Theme, selected: bool, base: fleet.store.Part, w: ui.Sizing, move msg: Msg) {
+    clickable(mut v, part, key, sign, label, words, t, selected, base, w, 0.0, move msg)
+}
+
+/// Takes the marks off a label, as (icon before, words, icon after). The label keeps them for screen readers and headless runs.
+fn unmarked(label: str) -> (str, str, str) {
+    let words = label.clone()
+    let lead = ""
+    let tail = ""
+    for (mark, glyph) in [("✓ ", ICON_CHECK), ("? ", ICON_ASKS), ("• ", "•"), ("↓ ", ICON_LATEST), ("↩ ", ICON_RESTORE), ("▾ ", ICON_DOWN), ("▸ ", ICON_RIGHT)] {
+        if words.starts_with(mark) { lead = glyph.clone(); words = words[mark.len()..words.len()].clone(); break }
+    }
+    for (mark, glyph) in [("▾", ICON_DOWN), ("▴", ICON_UP), ("×", ICON_CLOSE)] {
+        if words.ends_with(mark) { tail = glyph.clone(); words = words[0..words.len() - mark.len()].trim().clone(); break }
+    }
+    (lead, words, tail)
+}
+
+fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str, words: bool, t: fleet.store.Theme, selected: bool, base: fleet.store.Part, w: ui.Sizing, indent: f32, move msg: Msg) {
     let p = t.part(part).over(base)
-    let pad = p.padding ?? t.padding
+    // Words from a look take the place of an icon.
+    let own = !p.label.is_empty()
+    let bare = !words && !own
+    let high = p.height ?? t.sidebar_row_height
+    let pad = p.padding ?? if bare { 0.0 } else { t.padding }
     let back = if selected { if p.selected.is_empty() { t.selected } else { p.selected } } else { p.background }
     let box = v.style(ui.Style {
         bg: if back.is_empty() { .None } else { .Some(color(back)) }
@@ -139,12 +176,54 @@ fn item_as(mut v: ui.View<Msg>, part: str, key: str, label: str, t: fleet.store.
         border_w: if p.border.is_empty() { 0.0 } else { p.border_width ?? 1.0 }
         pad: ui.Insets { left: pad + indent, right: pad, top: 0.0, bottom: 0.0 }
     })
-    let text = v.style(ui.Style { color: .Some(color(if p.color.is_empty() { t.muted } else { p.color })), font: ui.Font.sized(p.font_size ?? t.small_font_size + 1.0, face(p.font)) })
-    let justify: ui.Justify = match p.align { "left" => .Start, "center" => .Center, "right" => .End, _ => if p.width is .Some(_) { .Center } else { .Start } }
-    v.row(key, ui.Box { w: if p.width is .Some(own) { .Fixed(own) } else { w }, h: .Fixed(p.height ?? t.sidebar_row_height), align: .Center, justify, style: box }) { mut v =>
+    let hex = if p.color.is_empty() { t.muted.clone() } else { p.color.clone() }
+    let size = p.font_size ?? t.small_font_size + 1.0
+    let text = v.style(ui.Style { color: .Some(color(hex)), font: ui.Font.sized(size, face(p.font)) })
+    let justify: ui.Justify = match p.align { "left" => .Start, "center" => .Center, "right" => .End, _ => if bare || p.width is .Some(_) { .Center } else { .Start } }
+    let width: ui.Sizing = if p.width is .Some(set) { .Fixed(set) } else if bare { .Fixed(high) } else { w }
+    let (lead, shown, tail) = if own { ("", p.label.clone(), "") } else { unmarked(label) }
+    let signed = !sign_of.glyph.is_empty() || !sign_of.hex.is_empty()
+    v.row(key, ui.Box { w: width, h: .Fixed(high), gap: 8.0, align: .Center, justify, style: box }) { mut v =>
         v.on_click(move msg)
-        v.text("label", if p.label.is_empty() { label } else { p.label }, text)
+        // Before the children, or it would name the last of them.
+        v.describe_label(if own { p.label } else { label })
+        if bare { let id = v.scope_id(); lone_icon(mut v, sign_of, hex, size, label, high, HINT_ABOVE.find_index({ n => n == part }) is .Some(_), v.is_hovered(id), t); return }
+        if words { sign(mut v, sign_of, hex, size + 1.0) }
+        if !signed { state_mark(mut v, lead, hex, size, t) }
+        if !shown.is_empty() { v.text("label", shown, text) }
+        if signed && !lead.is_empty() {
+            if w is .Fill { v.space() }
+            state_mark(mut v, lead, hex, size, t)
+        }
+        if !tail.is_empty() { icon(mut v, "tail", tail, hex, size - 4.0) }
     }
+}
+
+/// Buttons at the bottom of the window, where a hint below would fall off.
+const HINT_ABOVE: [str; 4] = ["attach", "attach_chat", "send", "stop"]
+
+/// The inside of a button that is only an icon, with its words as a hint under the pointer.
+fn lone_icon(mut v: ui.View<Msg>, s: Sign, hex: str, size: f32, hint: str, high: f32, above: bool, hovered: bool, t: fleet.store.Theme) {
+    v.stack("face", ui.Box { w: .Fixed(high), h: .Fixed(high) }) { mut v =>
+        v.row("icon", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => sign(mut v, s, hex, size + 1.0) }
+        if hovered {
+            let chip = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(t.selected)), border: .Some(color(t.input_border)), border_w: 1.0, radius: t.radius * 0.75, pad: ui.Insets.xy(8.0, 0.0) })
+            let words = ink(mut v, t.text, t.small_font_size, false)
+            // It is larger than the button, so it hangs out on both sides.
+            v.col("hint", ui.Box { h: .Fill, align: .Center, justify: if above { .End } else { .Start } }) { mut v =>
+                if !above { v.spacer("gap", .Fill, .Fixed(high + 4.0)) }
+                v.row("chip", ui.Box { w: .Fixed(v.measure_text(hint, ui.Font.sized(t.small_font_size, ui.FACE_REGULAR)) + 18.0), h: .Fixed(24.0), align: .Center, style: chip }) { mut v => v.decorative(); v.text("t", hint, words) }
+                if above { v.spacer("gap", .Fill, .Fixed(high + 4.0)) }
+            }
+        }
+    }
+}
+
+/// The icon for what a chat or button is up to. What waits for the user has a color of its own.
+fn state_mark(mut v: ui.View<Msg>, glyph: str, hex: str, size: f32, t: fleet.store.Theme) {
+    if glyph.is_empty() { return }
+    if glyph == "•" { dot(mut v, "state", t.primary, 7.0); return }
+    icon(mut v, "state", glyph, if glyph == ICON_CHECK { t.added } else if glyph == ICON_ASKS { t.attention } else { hex }, if glyph == ICON_DOWN || glyph == ICON_RIGHT { size - 4.0 } else { size - 1.0 })
 }
 
 /// Time remaining until a usage window resets, or empty when unknown or passed.
@@ -159,26 +238,25 @@ fn reset_text(resets_at: u64, now_sec: u64) -> str {
 /// T3-style collapsible usage panel at the bottom of the sidebar, showing what each agent reported.
 fn usage_footer(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let line = v.style(ui.Style { bg: .Some(color(t.input_border)) })
-    let panel = card_style(mut v, t, "usage_panel", t.input_border, t.radius, ui.Insets.all(8.0))
+    let panel = card_style(mut v, t, "usage_panel", t.input_border, t.radius * 1.25, ui.Insets.all(10.0))
     let head = ink(mut v, t.text, t.small_font_size, true)
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let low = ink(mut v, t.removed, t.small_font_size, false)
     let track = v.style(ui.Style { bg: .Some(color(t.input_border)), radius: 2.0 })
     let ok_bar = v.style(ui.Style { bg: .Some(color(t.primary)), radius: 2.0 })
     let low_bar = v.style(ui.Style { bg: .Some(color(t.removed)), radius: 2.0 })
-    let bar_w = std.num.max<f32>(t.sidebar_width - pads(t, "sidebar").0 * 2.0 - 18.0, 40.0)
+    let bar_w = std.num.max<f32>(t.sidebar_width - pads(t, "sidebar").0 * 2.0 - 22.0, 40.0)
     if s.usage_open {
-        v.col("usage_panel", ui.Box { gap: 6.0, style: panel }) { mut v =>
+        v.col("usage_panel", ui.Box { gap: 10.0, style: panel }) { mut v =>
             v.row("usage_head", ui.Box { align: .Center }) { mut v =>
                 v.text("title", "Usage", head)
                 v.space()
-                item(mut v, "refresh", "Refresh", t, false, .Hug, 6.0, .RefreshUsage)
-                item(mut v, "close", "×", t, false, .Hug, 6.0, .Usage(false))
+                button(mut v, "refresh", Sign { glyph: ICON_REFRESH }, "Refresh", false, t, false, .Hug, .RefreshUsage)
+                button(mut v, "close", Sign { glyph: ICON_CLOSE }, "Close usage", false, t, false, .Hug, .Usage(false))
             }
             for k in fleet.agent.KINDS {
-                v.col(k.name(), ui.Box { gap: 3.0 }) { mut v =>
-                    v.text("agent", k.name(), head)
+                v.col(k.name(), ui.Box { gap: 5.0 }) { mut v =>
+                    v.row("agent", ui.Box { gap: 7.0, align: .Center }) { mut v => dot(mut v, "dot", agent_color(k, t), 7.0); v.text("agent", k.name(), head) }
                     if s.lib.usage_of(k) is .Some(u) && !u.limits.is_empty() {
                         for i in 0..u.limits.len() {
                             let lim = u.limits[i]
@@ -203,7 +281,6 @@ fn usage_footer(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
-    v.rect("usage_rule", ui.Box { h: .Fixed(1.0), style: line })
     let summary = "Usage"
     if !s.usage_open && s.lib.find(s.lib.open) is .Some((p, c)) {
         if s.lib.usage_of(s.lib.projects[p].chats[c].agent) is .Some(u) && !u.limits.is_empty() {
@@ -212,7 +289,7 @@ fn usage_footer(s: State, mut v: ui.View<Msg>) {
         }
     }
     let arrow = if s.usage_open { " ▾" } else { " ▴" }
-    item(mut v, "usage", "${summary}${arrow}", t, s.usage_open, .Fill, t.padding, .Usage(!s.usage_open))
+    button(mut v, "usage", Sign { glyph: ICON_USAGE }, "${summary}${arrow}", true, t, s.usage_open, .Fill, .Usage(!s.usage_open))
 }
 
 /// The line below a project's chats that opens its settled ones, and those.
@@ -237,7 +314,7 @@ fn row_item(mut v: ui.View<Msg>, part: str, key: str, label: str, t: fleet.store
 fn sidebar(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "sidebar")
-    let bg = box_style(mut v, t.part("sidebar"), fleet.store.Part { background: t.sidebar.clone() }, ui.Insets.xy(x, y), true)
+    let bg = box_style(mut v, t.part("sidebar"), fleet.store.Part {}, ui.Insets.xy(x, y), true, false)
     v.col("sidebar", ui.Box { w: .Fixed(t.sidebar_width), h: .Fill, gap: gap_of(t, "sidebar"), style: bg }) { mut v =>
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .ShowSearch(true))
         if s.search.open {
@@ -252,7 +329,7 @@ fn sidebar(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
 /// The projects with their chats.
 fn projects(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let head = text_ink(mut v, t, "project_name", t.text, t.small_font_size + 1.0, "medium")
+    let head = text_ink(mut v, t, "project_name", t.muted, t.small_font_size, "semibold")
     // Room for the row's own padding and, on project rows, the "+" and "×" beside the name.
     let size = std.num.max<f32>(t.part("chat_row").font_size ?? 0.0, std.num.max<f32>(t.part("project_name").font_size ?? 0.0, t.small_font_size + 1.0))
     let fits = std.num.max<f32>((t.sidebar_width - 74.0 - pads(t, "sidebar").0 * 2.0) / (size * CHAR_WIDTH), 6.0).to_u64()
@@ -260,10 +337,11 @@ fn projects(s: State, mut v: ui.View<Msg>) {
         for p in 0..s.lib.projects.len() {
             let project = s.lib.projects[p]
             if project.hidden { continue }
-            v.row_at("project", p, ui.Box { h: .Fixed(std.num.max<f32>(std.num.max<f32>(t.height_of("new"), t.height_of("remove")), t.sidebar_row_height) + 6.0), align: .Center, pad: ui.Insets { left: t.padding, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
-                v.col("name", ui.Box {}) { mut v => v.text("t", fleet.store.short(project.name(), fits), head) }
-                if !t.part("new").hidden { item(mut v, "new", "+", t, false, .Fixed(30.0), t.padding, .NewChat(p)) }
-                if !t.part("remove").hidden { item(mut v, "remove", "×", t, false, .Fixed(30.0), t.padding, .RemoveProject(p)) }
+            v.row_at("project", p, ui.Box { h: .Fixed(std.num.max<f32>(std.num.max<f32>(t.height_of("new"), t.height_of("remove")), t.sidebar_row_height) + 10.0), align: .Center, pad: ui.Insets { left: t.padding - 2.0, right: 0.0, top: 10.0, bottom: 0.0 } }) { mut v =>
+                icon(mut v, "folder", ICON_FOLDER, t.muted, t.small_font_size + 1.0)
+                v.col("name", ui.Box { pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => v.text("t", fleet.store.short(project.name(), fits), head) }
+                if !t.part("new").hidden { button(mut v, "new", Sign { glyph: ICON_ADD }, "New chat in ${project.name()}", false, t, false, .Hug, .NewChat(p)) }
+                if !t.part("remove").hidden { button(mut v, "remove", Sign { glyph: ICON_CLOSE }, "Remove ${project.name()} from the list", false, t, false, .Hug, .RemoveProject(p)) }
             }
             for c in 0..project.chats.len() {
                 let chat = project.chats[c]
@@ -273,7 +351,7 @@ fn projects(s: State, mut v: ui.View<Msg>) {
                 let unseen = chat.unseen && !s.is_busy(chat.id)
                 let mark = if asks { "? " } else if unseen { "✓ " } else if s.is_working(chat.id) { "• " } else { "" }
                 let on = chat.id == s.lib.open
-                item_as(mut v, "chat_row", chat.id, "${mark}${fleet.store.short(name, fits)}", t, on, fleet.store.Part { color: if on || unseen || asks { t.text.clone() } else { t.muted.clone() } }, .Fill, t.padding, .Open(chat.id.clone()))
+                button_as(mut v, "chat_row", chat.id, Sign { hex: agent_color(chat.agent, t) }, "${mark}${fleet.store.short(name, fits)}", true, t, on, fleet.store.Part { color: if on || unseen || asks { t.text.clone() } else { t.muted.clone() } }, .Fill, .Open(chat.id.clone()))
             }
             settled_list(s, project.path, fits, mut v)
         }
@@ -320,9 +398,9 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
                 .Muted => regular
             }
         }
-        let bg: Option<ui.Color> = if s.ink is .Code { .Some(color(t.selected)) } else { .None }
+        let back: Option<ui.StyleId> = if s.ink is .Code && !in_table { .Some(v.style(ui.Style { bg: .Some(color(t.selected)), radius: 4.0 })) } else { .None }
         let own = if s.ink is .Link { color(t.link) } else if s.ink is .Muted { color(t.muted) } else { ink }
-        out.push(Piece { text: line.text[from..s.to].clone(), font: face, style: v.style(ui.Style { color: .Some(own), font: face, bg }), link: s.link.clone() })
+        out.push(Piece { text: line.text[from..s.to].clone(), font: face, style: v.style(ui.Style { color: .Some(own), font: face }), link: s.link.clone(), back })
         from = s.to
     }
     out
@@ -356,11 +434,9 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let your_bg = t.part("your_message").background
     let agent_bg = t.part("agent_message").background
     let code_bg = t.part("code").background
-    let you = v.style(ui.Style { bg: .Some(color(if your_bg.is_empty() { t.your_message } else { your_bg })), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
+    let tool = v.style(ui.Style { hover_bg: .Some(color(t.hover)), radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
     let agent = v.style(ui.Style { bg: if agent_bg.is_empty() { .None } else { .Some(color(agent_bg)) }, pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
-    let block = v.style(ui.Style { bg: .Some(color(if code_bg.is_empty() { t.input } else { code_bg })), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
-    let table_head = v.style(ui.Style { bg: .Some(color(t.selected)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
-    let img_frame = v.style(ui.Style { radius: t.radius, border_w: 1.0, border: .Some(color(t.input_border)), clip_children: true })
+        let img_frame = v.style(ui.Style { radius: t.radius, border_w: 1.0, border: .Some(color(t.input_border)), clip_children: true })
     let muted = ink(mut v, t.muted, t.font_size, false)
     let notice_ink = ink(mut v, t.muted, t.small_font_size, false)
     let notice_rule = v.style(ui.Style { bg: .Some(color(t.input_border)) })
@@ -370,7 +446,13 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     // Leaves room for the sign and the line counts.
     let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 20.0, 10.0).to_u64()
     let count = chat.lines.len()
-    let (first, end, first_y, y, most) = visible_window(s, chat, folder, w, h, t)
+    let total = chat_total_height(s, chat, folder, w, t)
+    let most = std.num.max<f32>(total - h, 0.0)
+    // Another chat, or a tool opened in this one, is another number, so it starts in place and does not glide there.
+    let place = v.scope_id().child("up ${s.lib.open} ${s.changes_open} ${s.jumps}")
+    let up = v.springs.at(place, std.num.min<f32>(s.up, most), WHEEL, s.pace.moment(v.now_ns))
+    let y = most - std.num.clamp<f32>(up, 0.0, most)
+    let (first, end, first_y) = visible_window(s, chat, folder, w, h, total, y, t)
     let range: Option<(u64, u64, u64, u64)> = if s.picked is .Some(p) { picked_range(mut v, chat, p, t) } else { .None }
     let held = if s.picked is .Some(p) { p.held } else { false }
     let max_img_w = std.num.max<f32>(w - t.padding * 2.0, 60.0)
@@ -378,7 +460,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let bounds: Vec<(u64, f32, f32)> = []
     let cursor_y = first_y - y
     for i in first..end {
-        let rh = row_height(s, chat.lines[i], folder, w, t)
+        let rh = row_height(s, chat, i, folder, w, t)
         bounds.push((i, cursor_y, cursor_y + rh))
         cursor_y += rh
     }
@@ -386,25 +468,32 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
-            let rh = row_height(s, line, folder, w, t)
-            let row_style = match line.look {
-                .You => you
-                .Code | .Table | .TableRule => block
-                .TableHead => table_head
-                .Image => if chat.messages[line.at].who is .You { you } else { agent }
-                _ => agent
-            }
+            let rh = row_height(s, chat, i, folder, w, t)
+            let card = card_of(chat, i)
+            let row_style = if card > 0 {
+                // The lines of a card share one background, with round corners at its ends.
+                let (first, last) = card_ends(chat, i)
+                let (top, low) = (if first { t.radius * 1.25 } else { 0.0 }, if last { t.radius * 1.25 } else { 0.0 })
+                let back = if card == 1 { if your_bg.is_empty() { t.your_message } else { your_bg } } else if card == 4 || code_bg.is_empty() { t.input } else { code_bg }
+                v.style(ui.Style {
+                    bg: .Some(color(back)), radii: .Some(ui.CornerRadii { tl: top, tr: top, br: low, bl: low })
+                    pad: ui.Insets { left: t.padding, right: t.padding, top: if first { CARD_PAD } else { 0.0 }, bottom: if last { CARD_PAD } else { 0.0 } }
+                })
+            } else if line.look is .Tool { tool } else { agent }
             v.row_ix(i, ui.Box { h: .Fixed(rh), gap: 8.0, align: .Center, style: row_style }) { mut v =>
                 match line.look {
                     .Tool => {
                         let m = chat.messages[line.at]
                         v.on_click(.Toggle { at: line.at, view_h: h })
                         if line.indent > 0 { v.spacer("indent", .Fixed(indent_of(line, t)), .Fill) }
-                        let sign = if m.progress is .Running { "•" } else if m.detail.is_empty() { " " } else if m.open { "▾" } else { "▸" }
-                        v.text("sign", sign, muted)
+                        let hex = if m.progress is .Failed { t.removed } else { t.muted }
+                        v.row("icon", ui.Box { w: .Fixed(t.font_size + 2.0), align: .Center, justify: .Center }) { mut v =>
+                            if m.progress is .Running { dot(mut v, "running", t.primary, 7.0) } else { icon(mut v, "tool", if s.changes_open { ICON_FILE } else { tool_icon(line.text) }, hex, t.font_size) }
+                        }
                         v.text("t", fleet.store.short(line.text, fits), if m.progress is .Failed { failed } else { muted })
                         if m.added > 0 { v.text("added", "+${m.added}", plus) }
                         if m.removed > 0 { v.text("removed", "-${m.removed}", minus) }
+                        if !m.detail.is_empty() { icon(mut v, "more", if m.open { ICON_DOWN } else { ICON_RIGHT }, t.muted, t.small_font_size - 3.0) }
                     }
                     .Notice => {
                         v.rect("left", ui.Box { h: .Fixed(1.0), style: notice_rule })
@@ -452,7 +541,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
         }
         let spot = Spot { line, x: e.x - t.padding }
         match e.kind {
-            .Wheel { dy, .. } => .Send(.Wheel { dy, most })
+            .Wheel { dy, .. } => .Send(.Wheel { dy: dy * NOTCH, most })
             .Down { button, clicks } => if button is .Left && count > 0 && !(chat.lines[line].look is .Tool | .Image) { .Send(.Pick(spot, clicks == 2)) } else { .Pass }
             .Move => if held { .Send(.PickTo { to: spot, push: if e.y < 0.0 { 0.0 - row } else if e.y > h { row } else { 0.0 }, most }) } else { .Pass }
             .Up { .. } => if held { .Send(.PickEnd) } else { .Pass }
@@ -553,6 +642,7 @@ fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
     v.row("changes", ui.Box { w: if p.width is .Some(own) { .Fixed(own) } else { .Hug }, h: .Fixed(t.height_of("changes")), gap: 6.0, align: .Center, justify, style: box }) { mut v =>
         v.on_click(.ShowChanges(!s.changes_open))
         // A narrow window has room for the numbers only.
+        icon(mut v, "icon", if s.changes_open { ICON_BACK } else { ICON_CHANGES }, t.muted, t.small_font_size + 2.0)
         if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 { v.text("label", "Changes", muted) }
         v.text("added", "+${s.changes.added}", plus)
         v.text("removed", "-${s.changes.removed}", minus)
@@ -575,7 +665,7 @@ fn header_asks(s: State, mut v: ui.View<Msg>) {
         .Deleting => {
             v.text("ask", "Delete this chat for good?", ink(mut v, t.text, t.font_size, true))
             v.space()
-            item(mut v, "yes", "Delete", t, true, .Hug, t.padding, .Delete)
+            item_as(mut v, "yes", "yes", "Delete", t, false, fleet.store.Part { background: t.selected.clone(), color: t.removed.clone(), font: "medium" }, .Hug, 0.0, .Delete)
             item(mut v, "no", "Keep", t, false, .Hug, t.padding, .Cancel)
             v.key(.Escape, ui.Mods {}, .Cancel)
         }
@@ -663,8 +753,8 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
             v.col("panel", ui.Box { gap: 8.0, style: panel }) { mut v =>
                 v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
                     if unused {
-                        v.col("agents", ui.Box { w: .Fixed(100.0) }) { mut v =>
-                            for k in fleet.agent.KINDS { row_item(mut v, "choice_row", k.name(), k.name(), t, k == info.agent, 0.0, .Agent(k)) }
+                        v.col("agents", ui.Box { w: .Fixed(116.0), gap: 2.0 }) { mut v =>
+                            for k in fleet.agent.KINDS { button_as(mut v, "choice_row", k.name(), Sign { hex: agent_color(k, t) }, k.name(), true, t, k == info.agent, fleet.store.Part { color: if k == info.agent { t.text.clone() } else { t.muted.clone() } }, .Fill, .Agent(k)) }
                         }
                         v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(std.num.max<f32>(list_h, 3.0 * t.height_of("choice_row"))), style: line })
                     }
@@ -782,7 +872,7 @@ fn question_height(s: State, chat: OpenChat, window_h: f32) -> f32 {
     let q = chat.question() ?? return 0.0
     let t = s.settings.theme
     let h = t.line_height + 16.0
-    for rows in question_rows(q, s.wrap()) { h += rows.len().to_f32() * t.line_height + 6.0 }
+    for rows in question_rows(q, s.wrap()) { h += rows.len().to_f32() * t.line_height + 12.0 + 6.0 }
     std.num.min<f32>(h, window_h * 0.45)
 }
 
@@ -790,9 +880,9 @@ fn question_height(s: State, chat: OpenChat, window_h: f32) -> f32 {
 fn question_card(s: State, chat: OpenChat, agent: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let q = chat.question() ?? return
     let t = s.settings.theme
-    let card = card_style(mut v, t, "question", t.primary, t.radius * 1.5, ui.Insets.all(8.0))
-    let plain = v.style(ui.Style { border_w: 1.0, border: .Some(color(t.input_border)), hover_bg: .Some(color(t.hover)), radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
-    let taken = v.style(ui.Style { border_w: 1.0, border: .Some(color(t.primary)), bg: .Some(color(t.selected)), radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
+    let card = card_style(mut v, t, "question", t.attention, t.radius * 1.5, ui.Insets.all(8.0))
+    let plain = v.style(ui.Style { border_w: 1.0, border: .Some(color(t.input_border)), hover_bg: .Some(color(t.hover)), radius: t.radius, pad: ui.Insets.xy(t.padding, 6.0) })
+    let taken = v.style(ui.Style { border_w: 1.0, border: .Some(color(t.primary)), bg: .Some(color(t.selected)), radius: t.radius, pad: ui.Insets.xy(t.padding, 6.0) })
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let strong = ink(mut v, t.text, t.font_size, true)
     let text = ink(mut v, t.text, t.font_size, false)
@@ -800,7 +890,7 @@ fn question_card(s: State, chat: OpenChat, agent: str, w: f32, h: f32, mut v: ui
     let part = if many > 1 { " · ${chat.answers.len() + 1} of ${many}" } else { "" }
     let how = if q.several { " · choose any that fit, then press Send" } else { "" }
     let rows = question_rows(q, s.wrap())
-    v.scroll("question", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 4.0, style: card }) { mut v =>
+    v.scroll("question", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, style: card }) { mut v =>
         v.row("who", ui.Box { h: .Fixed(t.line_height), align: .Center }) { mut v => v.text("who", "${agent} asks${part}${how}", muted) }
         for i in 0..rows.len() {
             let on = i > 0 && chat.picks.contains(q.choices[i - 1].label)
@@ -841,7 +931,7 @@ fn files_row(s: State, mut v: ui.View<Msg>) {
 fn composer(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "composer")
-    let frame = box_style(mut v, t.part("composer"), fleet.store.Part { background: t.input.clone(), border: t.input_border.clone(), radius: .Some(t.radius * 1.5) }, ui.Insets.xy(x, y), false)
+    let frame = box_style(mut v, t.part("composer"), fleet.store.Part { background: t.input.clone(), border: t.input_border.clone(), radius: .Some(t.radius * 2.0) }, ui.Insets.xy(x, y), false, false)
     v.col("composer", ui.Box { w: .Fixed(w), gap: gap_of(t, "composer"), style: frame }) { mut v => arrange(s, "composer", w, h, mut v) }
 }
 
@@ -850,7 +940,7 @@ fn plan_height(s: State, info: fleet.store.ChatInfo, chat: OpenChat, window_h: f
     if info.plan.is_empty() { return 0.0 }
     let t = s.settings.theme
     if !chat.plan_open { return t.line_height + 12.0 }
-    let h = t.line_height + 16.0 + info.plan.len().to_f32() * t.line_height
+    let h = t.line_height + 14.0 + info.plan.len().to_f32() * (t.line_height + 2.0)
     std.num.min<f32>(h, window_h * 0.28)
 }
 
@@ -858,14 +948,12 @@ fn plan_height(s: State, info: fleet.store.ChatInfo, chat: OpenChat, window_h: f
 fn plan_card(s: State, info: fleet.store.ChatInfo, chat: OpenChat, w: f32, h: f32, mut v: ui.View<Msg>) {
     if info.plan.is_empty() || h <= 0.0 { return }
     let t = s.settings.theme
-    let card = card_style(mut v, t, "plan", t.input_border, t.radius, ui.Insets.xy(10.0, 6.0))
+    let card = card_style(mut v, t, "plan", t.input_border, t.radius * 1.25, ui.Insets.xy(12.0, 6.0))
     let head_ink = ink(mut v, t.muted, t.small_font_size, true)
     let text_ink = ink(mut v, t.text, t.small_font_size, false)
     let active_ink = ink(mut v, t.text, t.small_font_size, true)
     let muted_ink = ink(mut v, t.muted, t.small_font_size, false)
-    let done_mark = ink(mut v, t.added, t.small_font_size, true)
-    let active_mark = ink(mut v, t.primary, t.small_font_size, true)
-    let failed_mark = ink(mut v, t.removed, t.small_font_size, true)
+    let failed_ink = ink(mut v, t.removed, t.small_font_size, false)
     let done: u64 = 0
     let active_text = ""
     for step in info.plan {
@@ -877,22 +965,25 @@ fn plan_card(s: State, info: fleet.store.ChatInfo, chat: OpenChat, w: f32, h: f3
         else { "${arrow} Tasks · ${done}/${info.plan.len()}" }
     let fits = std.num.max<f32>(w / (t.small_font_size * CHAR_WIDTH) - 8.0, 12.0).to_u64()
     v.scroll("plan", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 2.0, style: card }) { mut v =>
-        v.row("plan_head", ui.Box { h: .Fixed(t.line_height), align: .Center }) { mut v =>
+        v.row("plan_head", ui.Box { h: .Fixed(t.line_height), gap: 8.0, align: .Center }) { mut v =>
             v.on_click(.TogglePlan)
-            v.text("label", fleet.store.short(summary, fits), head_ink)
+            v.describe_label(summary)
+            let (arrow_icon, words, _) = unmarked(summary)
+            icon(mut v, "arrow", arrow_icon, t.muted, t.small_font_size - 3.0)
+            v.text("label", fleet.store.short(words, fits), head_ink)
         }
         if chat.plan_open {
             for i in 0..info.plan.len() {
                 let step = info.plan[i]
-                let (mark, mstyle, tstyle) = match step.state {
-                    .Done => ("✓", done_mark, muted_ink)
-                    .Active => ("•", active_mark, active_ink)
-                    .Skipped => ("–", muted_ink, muted_ink)
-                    .Failed => ("✕", failed_mark, failed_mark)
-                    .Pending => ("○", muted_ink, text_ink)
+                let (mark, hex, tstyle) = match step.state {
+                    .Done => (ICON_CHECK, t.added.clone(), muted_ink)
+                    .Active => ("", t.primary.clone(), active_ink)
+                    .Skipped => (ICON_RIGHT, t.muted.clone(), muted_ink)
+                    .Failed => (ICON_CLOSE, t.removed.clone(), failed_ink)
+                    .Pending => ("", t.input_border.clone(), text_ink)
                 }
                 v.row_ix(i, ui.Box { h: .Fixed(t.line_height), gap: 6.0, align: .Center }) { mut v =>
-                    v.text("m", mark, mstyle)
+                    v.row("mark", ui.Box { w: .Fixed(t.small_font_size + 2.0), align: .Center, justify: .Center }) { mut v => sign(mut v, Sign { glyph: mark, hex: hex.clone() }, "", t.small_font_size - 1.0) }
                     v.text("t", fleet.store.short(step.text, fits), tstyle)
                 }
             }
@@ -900,11 +991,20 @@ fn plan_card(s: State, info: fleet.store.ChatInfo, chat: OpenChat, w: f32, h: f3
     }
 }
 
+/// A chat before its first message.
+fn welcome(project: str, info: fleet.store.ChatInfo, w: f32, h: f32, t: fleet.store.Theme, mut v: ui.View<Msg>) {
+    v.col("conversation", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+        dot(mut v, "agent", agent_color(info.agent, t), 14.0)
+        v.text("ask", "What should ${info.agent.name()} do in ${fleet.store.short(project, 24)}?", v.style(ui.Style { color: .Some(color(t.text)), font: ui.Font.sized(t.font_size * 1.6, ui.FACE_SEMIBOLD) }))
+        v.text("how", "Drop files anywhere to attach them. Ctrl+N starts another chat, Ctrl+F searches all of them.", ink(mut v, t.muted, t.small_font_size + 1.0, false))
+    }
+}
+
 /// The open chat, or what to do when there is none.
 fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "main")
-    let style = box_style(mut v, t.part("main"), fleet.store.Part {}, ui.Insets.xy(x, y), false)
+    let style = box_style(mut v, t.part("main"), fleet.store.Part { background: t.background.clone(), border: t.input_border.clone(), radius: .Some(t.radius * 1.25) }, ui.Insets.xy(x, y), true, false)
     v.col("main", ui.Box { h: .Fill, gap: gap_of(t, "main"), align: .Center, style }) { mut v =>
         if s.open_chat() is .Some((p, _, at)) {
             arrange(s, "main", w, h, mut v)
@@ -914,8 +1014,13 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
             else if s.header is .Title && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
             else if s.header is .Title && s.changes_open { v.key(.Escape, ui.Mods {}, .ShowChanges(false)) }
         } else {
-            v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, ink(mut v, t.text, t.font_size, true))
-            v.text("note", s.note, ink(mut v, t.muted, t.small_font_size, false))
+            let bare = s.lib.projects.find_index({ p => !p.hidden }) is .None
+            v.col("empty", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+                icon(mut v, "icon", if bare { ICON_FOLDER } else { ICON_CHAT }, t.muted, 28.0)
+                v.text("empty", if bare { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, v.style(ui.Style { color: .Some(color(t.text)), font: ui.Font.sized(t.font_size * 1.3, ui.FACE_SEMIBOLD) }))
+                if bare { button_as(mut v, "add", "first", Sign { glyph: ICON_ADD }, "Add project", true, t, false, fleet.store.Part { background: t.primary.clone(), hover: t.primary.clone(), color: "#ffffff", font: "medium" }, .Hug, .AddProject) }
+                v.text("note", s.note, ink(mut v, t.muted, t.small_font_size, false))
+            }
             if s.lib.projects.find_index({ p => !p.hidden }) is .Some(p) { v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p)) }
         }
     }
@@ -923,12 +1028,12 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
 
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let back = t.part("window").background
-    let root = v.style(ui.Style { bg: .Some(color(if back.is_empty() { t.background } else { back })) })
+    let (x, y) = pads(t, "window")
+    let root = v.style(ui.Style { bg: .Some(color(frame_color(t))), pad: ui.Insets.xy(x, y) })
     let w = chat_width(t, v.vp().w)
     let h = v.vp().h
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
-        v.row("root", ui.Box { h: .Fill, style: root }) { mut v => arrange(s, "window", w, h, mut v) }
+        v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v => arrange(s, "window", w, h, mut v) }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
     }

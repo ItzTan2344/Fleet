@@ -25,7 +25,7 @@ expect You said: commit
 expect-not +work in progress
 
 # A chat with an own copy shows that copy.
-click +
+click New chat in
 click Own copy
 wait
 say where

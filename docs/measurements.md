@@ -155,3 +155,24 @@ Compiler memory for the same steps on the same code. One run each, except the 0.
 
 The first builds after the update took up to three times as long, while Blood compiled its own libraries again.
 Starting from a copied store still works: 557 MB for the tests in a new checkout.
+
+## The new look, 2026-12-30
+
+| | Before | After |
+|---|---|---|
+| Fleet, idle, 1,000 messages loaded | 95 MB, 0% | 95 MB, 0.2% |
+| Fleet, idle, empty chat | 96 MB | 92 MB |
+| 200 wheel steps through 5,000 messages, no window (three times) | 2.1-2.2 s of CPU, 82-83 MB | 2.5-2.8 s of CPU, 85-86 MB |
+
+One run of 10 seconds each for the idle rows. The time per wheel step grows with the length of the chat, before and after,
+because every frame adds up the height of every line. With 100 messages the 200 steps take 0.6 s.
+
+With the gliding wheel, real window, 1,000 messages, 12 notches a second, one run: 5.5% CPU while scrolling against 4.1% in
+the version before the new look, and 0% at rest for both. The glide moves four times as far per notch.
+
+Evenness of the glide on a 144 Hz screen, where Blood shows a picture every 14 ms. Counted are steps more than a third off that.
+
+| | By the clock | With `Pace` |
+|---|---|---|
+| 16 notches a second | 173 of 515 | 36 of 515 |
+| About 30 notches a second | 285 of 451 | 55 of 451 |

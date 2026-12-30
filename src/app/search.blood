@@ -43,14 +43,14 @@ fn search_sidebar(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let size = t.part("chat_row").font_size ?? t.small_font_size
     let fits = std.num.max<f32>((t.sidebar_width - pads(t, "sidebar").0 * 2.0 - t.padding * 2.0) / (size * CHAR_WIDTH), 6.0).to_u64()
-    let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), radius: t.radius, font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
+    let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), border: .Some(color(t.input_border)), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0), font: ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR) })
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     v.field("query", "Search query", s.search.query, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .SearchQuery(move text) }
     v.on_key(.Enter, ui.Mods {}, .RunSearch)
     v.on_key(.Escape, ui.Mods {}, .ShowSearch(false))
     if s.search.waiting { v.text("status", "Searching chats...", muted) }
     else {
-        item(mut v, "submit", "Search", t, true, .Fill, t.padding, .RunSearch)
+        button_as(mut v, "submit", "submit", Sign { glyph: ICON_SEARCH }, "Search", true, t, false, fleet.store.Part { color: t.link.clone() }, .Fill, .RunSearch)
         if s.search.error { v.text("error", "Could not search chats", muted) }
     }
     if s.search.results is .Some(results) {

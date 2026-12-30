@@ -76,9 +76,44 @@ fn image_box(w: u32, h: u32, max_w: f32) -> (f32, f32) {
     (std.num.max<f32>(nw * scale, 1.0), std.num.max<f32>(nh * scale, 1.0))
 }
 
-/// Height in points of one conversation line.
-fn row_height(s: State, line: fleet.chat.Line, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
-    if !(line.look is .Image) { return t.line_height }
+/// Which card a conversation line is part of, 0 for none: your message, code, a table, or what a tool did.
+fn card_of(chat: fleet.chat.Chat, i: u64) -> u64 {
+    match chat.lines[i].look {
+        .You => 1
+        .Image => if chat.messages[chat.lines[i].at].who is .You { 1 } else { 0 }
+        .Code => 2
+        .TableHead | .TableRule | .Table => 3
+        .Detail | .Added | .Removed => 4
+        _ => 0
+    }
+}
+
+/// Whether line `i` is the first and the last of its card.
+fn card_ends(chat: fleet.chat.Chat, i: u64) -> (bool, bool) {
+    if card_of(chat, i) == 0 { return (false, false) }
+    (i == 0 || !same_card(chat, i, i - 1), i + 1 == chat.lines.len() || !same_card(chat, i, i + 1))
+}
+
+priv fn same_card(chat: fleet.chat.Chat, a: u64, b: u64) -> bool { chat.lines[a].at == chat.lines[b].at && card_of(chat, a) == card_of(chat, b) }
+
+/// Room inside a card above its first line and below its last.
+const CARD_PAD: f32 = 8.0
+
+/// Height in points of conversation line `i`.
+fn row_height(s: State, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    let (first, last) = card_ends(chat, i)
+    let ends = (if first { CARD_PAD } else { 0.0 }) + if last { CARD_PAD } else { 0.0 }
+    ends + match chat.lines[i].look {
+        .Image => image_height(s, chat.lines[i], folder, w, t)
+        // Between two messages.
+        .Blank => t.line_height * 0.7
+        .Tool => t.line_height + 4.0
+        .Heading => t.line_height * 1.35
+        _ => t.line_height
+    }
+}
+
+priv fn image_height(s: State, line: fleet.chat.Line, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
     let path = resolve_image_path(line.path, folder) ?? return t.line_height
     if s.images.get_view(path) is .Some(entry) && entry.w > 0 && entry.h > 0 {
         let (_, dh) = image_box(entry.w, entry.h, std.num.max<f32>(w - t.padding * 2.0, 60.0))
@@ -90,28 +125,25 @@ fn row_height(s: State, line: fleet.chat.Line, folder: str, w: f32, t: fleet.sto
 /// Total pixel height of all lines in `chat`.
 fn chat_total_height(s: State, chat: fleet.chat.Chat, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
     let total: f32 = 0.0
-    for i in 0..chat.lines.len() { total += row_height(s, chat.lines[i], folder, w, t) }
+    for i in 0..chat.lines.len() { total += row_height(s, chat, i, folder, w, t) }
     total
 }
 
-/// Computes the visible line slice `(first, end, first_y, y, most)` for `chat` inside viewport height `h`.
-fn visible_window(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, t: fleet.store.Theme) -> (u64, u64, f32, f32, f32) {
+/// The visible line slice `(first, end, first_y)` for `chat`, `total` high, in a view `h` high that starts at `y`.
+/// Walks up from the newest line, so it is quick near the end of a long chat.
+fn visible_window(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, total: f32, y: f32, t: fleet.store.Theme) -> (u64, u64, f32) {
     let count = chat.lines.len()
-    let total = chat_total_height(s, chat, folder, w, t)
-    let most = std.num.max<f32>(total - h, 0.0)
-    let y = most - std.num.min<f32>(s.up, most)
-    let acc: f32 = 0.0
-    let first = count
-    let first_y: f32 = 0.0
+    let top = total
     let end = count
-    for i in 0..count {
-        let rh = row_height(s, chat.lines[i], folder, w, t)
-        if first == count && acc + rh > y { first = i; first_y = acc }
-        acc += rh
-        if first != count && acc >= y + h { end = std.num.min<u64>(i + 2, count); break }
+    let i = count
+    while i > 0 {
+        i -= 1
+        // One line more than fits, so the edge is never bare.
+        if top >= y + h { end = std.num.min<u64>(i + 2, count) }
+        top -= row_height(s, chat, i, folder, w, t)
+        if top <= y { return (i, end, top) }
     }
-    if first == count { return (count, count, 0.0, y, most) }
-    (first, end, first_y, y, most)
+    (0, end, 0.0)
 }
 
 /// Resolved paths of every `.Image` line currently visible in the open chat.
@@ -128,7 +160,9 @@ fn visible_image_paths(s: State) -> Vec<str> {
     let h = chat_view_height(s, vp_h)
     let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
     let chat = s.chats[at].chat
-    let (first, end, _, _, _) = visible_window(s, chat, folder, w, h, t)
+    let total = chat_total_height(s, chat, folder, w, t)
+    let most = std.num.max<f32>(total - h, 0.0)
+    let (first, end, _) = visible_window(s, chat, folder, w, h, total, most - std.num.min<f32>(s.up, most), t)
     for i in first..end {
         if chat.lines[i].look is .Image {
             if resolve_image_path(chat.lines[i].path, folder) is .Some(path) {
@@ -140,14 +174,15 @@ fn visible_image_paths(s: State) -> Vec<str> {
 }
 
 /// Loads textures for images on screen and releases textures for images that scrolled away.
+/// Keeps them while the chat is `gliding`, since they may still be passing by.
 /// Returns whether any texture or dimension changed (so the caller should redraw).
-fn sync_images(mut s: State, mut sh: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { std.sys.Fs, ui.WindowHost } {
     let want = visible_image_paths(s)
     let changed = false
     // Release any uploaded texture that is no longer on screen.
     let release_keys: Vec<str> = []
     for k in s.images.keys_view() {
-        if !want.contains(k) {
+        if !gliding && !want.contains(k) {
             if s.images.get_view(k) is .Some(entry) && !entry.id.is_none() { release_keys.push(k.clone()) }
         }
     }

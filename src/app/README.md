@@ -20,6 +20,10 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | Sidebar, usage panel | `sidebar`, `projects`, `usage_footer` (`draw.blood`) |
 | Search saved chats | `search.blood` here and in `src/store` |
 | Any button or label that can be moved, hidden or restyled | `piece` and `bar` in `look.blood`; its options are in `src/store/look.blood` |
+| Icons, agent colors, a tool's icon | `icons.blood` |
+| What a button looks like inside, its hint | `clickable`, `lone_icon`, `unmarked` in `draw.blood` |
+| Height of a chat line, cards in the chat | `row_height`, `card_of`, `card_ends` in `images.blood` |
+| Title bar color | `paint_title` in `window.blood` |
 | Applying a changed look | `refresh_look` in `look.blood` |
 | The conversation | `conversation`, `pieces_of` (fonts and colors), `text_line` (one line, selection, caret) |
 | Title, rename, delete | `piece` in `look.blood`; `header_asks` in `draw.blood` asks before deleting |

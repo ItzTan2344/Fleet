@@ -51,8 +51,8 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "tools", kind: .Bar, about: "bar of buttons in the message box", hides: true }
         PartInfo { name: "add", kind: .Button, about: "Add project", hides: true, labels: true }
         PartInfo { name: "search", kind: .Button, about: "opens or closes chat search", hides: true, labels: true }
-        PartInfo { name: "new", kind: .Button, about: "+ beside a project", hides: true, labels: true }
-        PartInfo { name: "remove", kind: .Button, about: "× beside a project", hides: true, labels: true }
+        PartInfo { name: "new", kind: .Button, about: "new chat, beside a project", hides: true, labels: true }
+        PartInfo { name: "remove", kind: .Button, about: "takes a project off the list", hides: true, labels: true }
         PartInfo { name: "usage", kind: .Button, about: "opens the usage panel", hides: true }
         PartInfo { name: "changes", kind: .Button, about: "changed lines, opens the view of all changes", hides: true }
         PartInfo { name: "settle", kind: .Button, about: "puts the chat away", hides: true, labels: true }

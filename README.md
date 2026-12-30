@@ -5,7 +5,7 @@ A light native Windows app for talking to coding agents, written entirely in
 Claude, Codex or Antigravity and a model choice per chat. It shows each tool the agent uses and the lines it
 changes, and can stop it.
 
-The button beside "+ Attach" picks the agent, the model and how hard it thinks (drag the bar; it starts at medium). The agent is fixed after the first message; model and effort can change between replies. A ✓ marks a chat with a reply you have not seen. Enter sends, Shift+Enter starts a new line. Drag over a chat and press Ctrl+C to copy.
+The button with the model's name picks the agent, the model and how hard it thinks (drag the bar; it starts at medium). The agent is fixed after the first message; model and effort can change between replies. A ✓ marks a chat with a reply you have not seen. Enter sends, Shift+Enter starts a new line. Drag over a chat and press Ctrl+C to copy.
 
 Attach files with the button, Ctrl+V or by dropping them on the window, pictures from the clipboard too. "Own copy", offered before the first message,
 gives a chat its own git worktree and branch, so chats can change the same project at once. Ask an agent to start

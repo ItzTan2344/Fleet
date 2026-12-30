@@ -129,3 +129,15 @@ test "window placement keeps negative monitor coordinates and sets damaged data 
         assert std.sys.Fs.read_text("d/window.json.damaged")? == "{"
     }
 }
+
+test "settings nobody changed since an early Fleet wrote them follow the new defaults, and a changed theme stays whole" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        let old = "\"background\":\"#000000\",\"sidebar\":\"#111111\",\"text\":\"#f5f5f5\",\"muted\":\"#a3a3a3\",\"hover\":\"#1a1a1a\",\"selected\":\"#262626\",\"input\":\"#141414\",\"input_border\":\"#2e2e2e\",\"your_message\":\"#1a1a1a\",\"added\":\"#4ade80\",\"removed\":\"#f87171\",\"font_size\":14.0"
+        std.sys.Fs.write_atomic("d/settings.json", "{\"models\":[\"opus\",\"sonnet\",\"haiku\",\"fable\"],\"theme\":{${old},\"primary\":\"#3f6ae8\"}}")?
+        assert fleet.store.load_settings("d")? == fleet.store.Settings {}
+        std.sys.Fs.write_atomic("d/settings.json", "{\"theme\":{${old},\"primary\":\"#ff0000\"}}")?
+        let own = fleet.store.load_settings("d")?.theme
+        assert own.primary == "#ff0000" && own.background == "#000000"
+    }
+}

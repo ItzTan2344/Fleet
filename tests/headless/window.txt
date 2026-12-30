@@ -43,11 +43,11 @@ wheel 600 300 99999
 expect Answer 199
 
 # Copying takes what is selected, without the marks. Deleting is final.
-click +
+click New chat in
 expect New chat
 say copy me
 wait 10
-drag 304 100 700 110
+drag 304 118 700 122
 key Ctrl+c
 expect-clipboard You said: copy me
 click Delete

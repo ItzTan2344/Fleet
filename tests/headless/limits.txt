@@ -14,7 +14,7 @@ expect 41% left
 expect 85% left
 
 # Codex also reports compaction, context fullness and usage.
-click +
+click New chat in
 click Opus 5.6 · medium ▾
 click Codex
 click gpt-6.2-sol
@@ -26,7 +26,7 @@ expect 76% left
 expect 96% left
 
 # Antigravity detects shortened memory from a sharp drop in usage_update.
-click +
+click New chat in
 click Opus 5.6 · medium ▾
 click Antigravity
 click gemini-4-neon
