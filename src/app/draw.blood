@@ -227,7 +227,14 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
     // Room for the row's own padding and, on project rows, the "+" and "×" beside the name.
     let fits = std.num.max<f32>((t.sidebar_width - 90.0) / ((t.small_font_size + 1.0) * CHAR_WIDTH), 6.0).to_u64()
     v.col("sidebar", ui.Box { w: .Fixed(t.sidebar_width), h: .Fill, gap: 4.0, style: bg }) { mut v =>
+        v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .ShowSearch(true))
+        if s.search.open {
+            item(mut v, "search", "Close search", t, false, .Fill, t.padding, .ShowSearch(false))
+            search_sidebar(s, fits, mut v)
+            return
+        }
         item(mut v, "add", "+  Add project", t, false, .Fill, t.padding, .AddProject)
+        item(mut v, "search", "Search chats", t, false, .Fill, t.padding, .ShowSearch(true))
         v.scroll("projects", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
             for p in 0..s.lib.projects.len() {
                 let project = s.lib.projects[p]

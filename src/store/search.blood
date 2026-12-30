@@ -1,0 +1,80 @@
+/// Searches saved chats without changing the library or keeping conversations in memory.
+namespace fleet.store
+
+const SEARCH_LIMIT: u64 = 100
+
+@derive(std.Json)
+pub struct SearchHit {
+    pub id: str
+    pub title: str
+    pub project: str
+}
+
+@derive(std.Json)
+pub struct SearchResults {
+    pub hits: Vec<SearchHit> = []
+    pub more: bool = false
+    pub incomplete: bool = false
+}
+
+priv fn matches_chat(messages: Vec<fleet.chat.Message>, query: str) -> bool {
+    for m in messages {
+        if (m.who is .You || m.who is .Agent) && std.text.lower(m.text).contains(query) { return true }
+    }
+    false
+}
+
+priv fn SearchResults.add(mut results: SearchResults, id: str, title: str, project: str) -> bool {
+    if results.hits.len() == SEARCH_LIMIT { results.more = true; return false }
+    results.hits.push(SearchHit { id: id.clone(), title: short(title, 100), project: short(name_of(project), 100) })
+    true
+}
+
+/// Titles and saved messages in visible projects, with active chats first.
+pub fn search(dir: str, query: str) -> SearchResults needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let results = SearchResults {}
+    let needle = std.text.lower(query.trim())
+    if needle.is_empty() { return results }
+    let path = "${dir}/library.json"
+    if !std.sys.Fs.exists(path)? { return results }
+    let lib = std.json.decode<Library>(std.sys.Fs.read_text(path)?)?
+    let visible: Set<str> = Set.new()
+    let active: Set<str> = Set.new()
+    for p in lib.projects {
+        if !p.hidden { let _ = visible.insert(p.path.clone()) }
+        for c in p.chats {
+            let _ = active.insert(c.id.clone())
+            if p.hidden || c.title.is_empty() { continue }
+            if !std.text.lower(c.title).contains(needle) {
+                let path = chat_path(dir, c.id)
+                let messages = (try { std.json.decode<Vec<fleet.chat.Message>>(std.sys.Fs.read_text(path)?)? }).ok() ?? {
+                    results.incomplete = true
+                    continue
+                }
+                if !matches_chat(messages, needle) { continue }
+            }
+            if !results.add(c.id, c.title, p.path) { return results }
+        }
+    }
+    if visible.len() == 0 || !std.sys.Fs.exists(db_path(dir))? { return results }
+    let scanned = try {
+        let db = opened(dir, false)?
+        defer bsqlite.Database.close(move db)
+        let rows = db.query("SELECT id, project, title FROM settled ORDER BY seq DESC")?
+        for r in 0..rows.len() {
+            let id = text_in(rows, r, 0)
+            let project = text_in(rows, r, 1)
+            if !visible.contains(project) || active.contains(id) { continue }
+            let title = text_in(rows, r, 2)
+            if !std.text.lower(title).contains(needle) {
+                let found = (try read_settled(dir, id)).ok() ?? { results.incomplete = true; continue }
+                let (_, said) = found ?? { results.incomplete = true; continue }
+                let messages = std.json.decode<Vec<fleet.chat.Message>>(said) ?? { results.incomplete = true; continue }
+                if !matches_chat(messages, needle) { continue }
+            }
+            if !results.add(id, title, project) { break }
+        }
+    }
+    if scanned.is_err() { results.incomplete = true }
+    results
+}

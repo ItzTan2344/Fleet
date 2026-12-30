@@ -75,3 +75,12 @@ The reply came from the stand-in agent, at about 30 words a second for 5 seconds
 
 Over 12 seconds each, with the stand-in agent. The second row has the new timer that asks once a second for late work.
 Scrolling and replying were not measured again.
+
+## After chat search, 2026-12-30
+
+| | Memory | CPU |
+|---|---|---|
+| Fleet, idle after searching 1,000 settled chats and reopening a match | 94 MB | 0.0% |
+
+Measured over 10 seconds in the native window with synthetic chats and no agents running.
+The search regression script peaked at 85 MB for the headless app.
