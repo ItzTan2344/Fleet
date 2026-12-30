@@ -1,0 +1,45 @@
+# Messages not sent yet are still there after closing, each in its own chat.
+project src
+say hello
+wait
+type half a thought
+attach README.md
+click New chat in src
+type another idea
+close
+expect another idea
+click hello
+expect half a thought
+expect README.md
+expect-not another idea
+
+# A sent one does not come back.
+key Enter
+wait
+expect-not Message Claude: half a thought
+close
+expect-not Message Claude: half a thought
+
+# Closing asks first while an agent works, and the reply goes on.
+say slow one
+close
+expect Close Fleet?
+expect Claude is not finished in "hello".
+shot closing.png
+key Escape
+expect-not Close Fleet?
+expect Claude is working...
+close
+click Keep open
+expect Claude is working...
+close
+click Close anyway
+expect-not Claude is working...
+expect slow one
+
+# The question goes away by itself once the work is done.
+say stream one
+close
+expect Close Fleet?
+wait 30
+expect-not Close Fleet?

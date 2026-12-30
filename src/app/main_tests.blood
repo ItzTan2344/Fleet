@@ -540,3 +540,29 @@ test "marks in a label become icons, and the words stay" {
     assert unmarked("Plain") == ("", "Plain", "")
     assert tool_icon("Run git status") == ICON_RUN && tool_icon("mcp__x__y a") == ICON_TOOL
 }
+
+test "unsent messages come back after closing, and a damaged file of them is set aside" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.draft.put("in a")
+        s.draft.files.push("C:\\x.png")
+        // Switching saves already, in case Fleet crashes.
+        open(mut s, "b")
+        assert fleet.store.load_drafts("d")?.len() == 1
+        s.draft.put("in b")
+        save_all(mut s)
+        let again = State { dir: "d", lib: fleet.store.load_library("d")? }
+        load_drafts(mut again)?
+        assert again.draft.text() == "in b"
+        open(mut again, "a")
+        assert again.draft.text() == "in a" && again.draft.files == ["C:\\x.png"]
+        // Emptied, it is gone for good.
+        again.draft = Draft.new("")
+        save_drafts(mut again)
+        assert fleet.store.load_drafts("d")?.len() == 1
+        std.sys.Fs.write_atomic("d/drafts.json", "{broken")?
+        assert (try load_drafts(mut again)).is_err()
+        assert std.sys.Fs.read_text("d/drafts.json.damaged")? == "{broken"
+    }
+}

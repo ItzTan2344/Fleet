@@ -94,6 +94,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   copy again. Git refuses to remove one with uncommitted work, so that stays. Files git ignores go with the copy.
 - **Replies are saved every 2 seconds** while they arrive, so a crash loses at most the last moments. The chat then
   continues in the same Claude session.
+- **Messages not sent yet are kept in `drafts.json`,** with their attachments. It is written when you switch chats, send or close, and
+  every 30 seconds if something changed, so typing itself never touches the disk.
+- **Closing asks only while an agent has not finished,** in any chat, also one that waits for an answer. The question goes away by itself
+  once the work is done. A minimized window comes back to show it.
 
 ## The look
 

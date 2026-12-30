@@ -86,3 +86,30 @@ Almost or never used, so not worth the weight:
 - Linked pull requests: 5 chats
 - Reading replies aloud: switched off
 - Math: 32 replies, diagrams: 1
+
+## Suggestions from a look around the app
+
+Found on 2026-12-30 by reading the code and driving the app with stand-in agents. Most useful first in each group.
+
+**Do these first**
+
+- [ ] **Bring an own copy's work back** (M). Fleet only names the branch and leaves merging to the user or an agent, and 173 chats in
+      T3 used an own copy. A "Bring back" button in the Changes view could ask the chat's agent to commit, merge and report
+      conflicts, so Fleet needs no merge code.
+- [x] **Keep unsent messages after closing** (S). They come back in their own chat, with what was attached.
+- [x] **Warn before closing while agents work** (S). Fleet asks first, and closes at once when nothing is running.
+- [ ] **Jump to the match from search** (M). A result opens its chat at the newest line. There is also no search within the open chat.
+
+**Small comforts**
+
+- [ ] **Copy button on code blocks and replies** (S). Now it takes dragging over the text and Ctrl+C.
+- [ ] **Try again after a failure** (S). A failed or crashed reply leaves only a line that says so.
+- [ ] **Show how long a reply has been running** (S). "Claude is working..." looks the same after 5 seconds and 20 minutes. Updating it
+      every 10 seconds or so keeps Fleet nearly idle.
+- [ ] **Open the chat's folder, editor or terminal** (S). Most useful for own copies, which sit deep in Fleet's data folder.
+
+**Worth considering**
+
+- [ ] **Type `@` to mention a project file** (M). Quicker than the file picker.
+- [ ] **Better chat titles** (M). A title is the first line of the first message, so similar chats are hard to tell apart.
+- [ ] **Open pages made by agents in the browser** (S). The small version of the first item in section 5, which still needs a yes or no.
