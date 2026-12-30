@@ -417,18 +417,20 @@ fn edit_draft(mut s: State, mut jobs: Vec<Job>, host: u64, key: ui.KeyIn, mods: 
 /// Hands the open chat to another agent, which only works before the first message.
 fn choose_agent(mut s: State, agent: fleet.agent.Kind) needs { std.sys.Fs } {
     let at = s.chat_at(s.lib.open) ?? return
-    if s.chats[at].chat.messages.len() > 0 { return }
+    if !s.chats[at].chat.messages.is_empty() || s.is_busy(s.lib.open) { return }
     if s.lib.find(s.lib.open) is .Some((p, c)) {
+        let model = s.settings.models_of(agent)[0].clone()
         s.lib.projects[p].chats[c].agent = agent
-        s.lib.projects[p].chats[c].model = s.settings.models_of(agent)[0].clone()
-        if !agent.efforts().contains(s.lib.projects[p].chats[c].effort) { s.lib.projects[p].chats[c].effort = fleet.agent.EFFORT.clone() }
-        save_library(mut s)
+        choose_model(mut s, model)
     }
 }
 
 fn choose_model(mut s: State, model: str) needs { std.sys.Fs } {
     if s.is_busy(s.lib.open) { return }
     if s.lib.find(s.lib.open) is .Some((p, c)) {
+        let info = s.lib.projects[p].chats[c]
+        let effort = info.agent.effort_for(model, info.effort)
+        s.lib.projects[p].chats[c].effort = effort
         s.lib.projects[p].chats[c].model = model.clone()
         save_library(mut s)
     }
@@ -438,7 +440,8 @@ fn choose_effort(mut s: State, at: u64, held: bool) needs { std.sys.Fs } {
     s.sliding = held
     if s.is_busy(s.lib.open) { return }
     if s.lib.find(s.lib.open) is .Some((p, c)) {
-        let levels = s.lib.projects[p].chats[c].agent.efforts()
+        let info = s.lib.projects[p].chats[c]
+        let levels = info.agent.efforts(info.model)
         if at >= levels.len() || levels[at] == s.lib.projects[p].chats[c].effort { return }
         s.lib.projects[p].chats[c].effort = levels[at].clone()
         save_library(mut s)
@@ -486,13 +489,14 @@ fn with_files(text: str, files: Vec<str>, chats: Vec<str>) -> str {
 fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let info = s.lib.projects[p].chats[c].clone()
+    let effort = info.agent.effort_for(info.model, info.effort)
     // Model and effort are fixed when an agent starts, so another choice needs a fresh start.
-    if run_at(runs, id) is .Some(r) && (runs[r].link.model != info.model || runs[r].link.effort != info.effort) { stop(mut s, mut runs, r) }
+    if run_at(runs, id) is .Some(r) && (runs[r].link.model != info.model || runs[r].link.effort != effort) { stop(mut s, mut runs, r) }
     let fresh = false
     if run_at(runs, id) is .None {
         let session = if info.agent is .Claude { info.id } else { info.session }
         let link = fleet.agent.Link.new(info.agent, folder_of(s.lib.projects[p], info), info.model, session, info.started)
-        link.effort = info.effort.clone()
+        link.effort = effort
         // Every chat can list and read other chats; only top-level chats can delegate or start more.
         if !s.exe.is_empty() {
             link.tools = s.exe.clone()
