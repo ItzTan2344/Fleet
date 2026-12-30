@@ -36,7 +36,7 @@ expect Better name
 # A long chat scrolls and comes back.
 fill 200
 expect Answer 199
-wheel 600 300 -2000
+wheel 600 300 -8000
 expect-not Answer 199
 shot window.png
 wheel 600 300 99999

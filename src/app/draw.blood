@@ -12,8 +12,6 @@ const PICKER_SOLO_WIDTH: f32 = 250.0
 const OPENER_WIDTH: f32 = 170.0
 const PICKER_PAD: f32 = 10.0
 const KNOB: f32 = 16.0
-/// Blood moves 24 points for one notch of the wheel, a browser about 100.
-const NOTCH: f32 = 4.0
 /// How the chat follows the wheel: quick enough to feel direct, and turning on keeps its speed.
 const WHEEL: motion.Token = motion.Token { enter: motion.Spring { duration: 0.2, bounce: 0.0 }, exit: motion.Spring { duration: 0.2, bounce: 0.0 } }
 /// Custom font slots for italic and bold-italic text, registered on startup.
@@ -570,7 +568,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
         }
         let spot = Spot { line, x: e.x - t.padding }
         match e.kind {
-            .Wheel { dy, .. } => .Send(.Wheel { dy: dy * NOTCH, most })
+            .Wheel { dy, .. } => .Send(.Wheel { dy, most })
             .Down { button, clicks } => if button is .Left && count > 0 && !(chat.lines[line].look is .Tool | .Image) { .Send(.Pick(spot, clicks == 2)) } else { .Pass }
             .Move => if held { .Send(.PickTo { to: spot, push: if e.y < 0.0 { 0.0 - row } else if e.y > h { row } else { 0.0 }, most }) } else { .Pass }
             .Up { .. } => if held { .Send(.PickEnd) } else { .Pass }

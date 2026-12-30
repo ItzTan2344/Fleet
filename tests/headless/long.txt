@@ -3,7 +3,7 @@ project src
 fill 1000
 say stream
 sleep 3
-wheel 600 300 -3000
+wheel 600 300 -12000
 sleep 1
 wheel 600 300 99999
 wait 20

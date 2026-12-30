@@ -40,7 +40,7 @@ expect there is no part "sned"
 expect-not Settle
 say call customize_fleet {}
 wait 10
-wheel 600 300 -20000
+wheel 600 300 -80000
 expect has mistakes
 look {}
 expect-not The look was not changed
