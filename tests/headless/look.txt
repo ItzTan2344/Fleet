@@ -1,0 +1,53 @@
+# An agent can recolor, resize, move and hide parts of the open window, and mistakes change nothing.
+project src
+say tools
+wait 10
+expect-order Add project | tools | Message Claude
+expect-order + Attach | + Chat | opus | Send
+
+# One button changes, and the others stay.
+look {"primary":"#e6a3c9","parts":{"send":{"height":60,"width":120,"label":"Go"},"rename":{"hidden":true}}}
+expect Go
+expect-not Rename
+shot button.png
+
+# Pieces move, a new bar appears, and pop-ups open beside the button that was moved.
+look {"layout":{"window":["main","sidebar"],"header":["title","space","model","delete"],"main":["header","conversation","unused","status","plan","question","composer","footer"],"footer":["space","project","space"]}}
+expect-order Message Claude | Add project
+expect-order opus | Delete | Add project
+expect-order Message Claude | src · Claude
+expect-not Settle
+click opus
+expect Smarter
+shot moved.png
+key Escape
+expect-not Smarter
+click + Chat
+expect Attach a chat
+key Escape
+
+# The header comes back while it is needed.
+look {"parts":{"header":{"hidden":true}}}
+expect-not Settle
+key F2
+expect Save
+key Escape
+expect-not Save
+
+# A mistake keeps the last good look and says so, and the note goes away with it.
+look {"parts":{"sned":{"height":60}}}
+expect there is no part "sned"
+expect-not Settle
+say call customize_fleet {}
+wait 10
+wheel 600 300 -20000
+expect has mistakes
+look {}
+expect-not The look was not changed
+expect Settle
+expect Send
+
+# A narrow place for a lot: everything in the sidebar.
+look {"layout":{"sidebar":["add","title","project","model","settle","note","projects","usage"],"header":["space","delete"],"status":["latest"]}}
+expect-order Add project | opus | Settle | Usage
+shot sidebar.png

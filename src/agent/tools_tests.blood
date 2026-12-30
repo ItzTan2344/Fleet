@@ -7,7 +7,7 @@ test "the tool server introduces itself, lists its tools and skips notifications
         assert fleet.tools.answer(r##"{"jsonrpc":"2.0","method":"notifications/initialized"}"##, ctx) == ""
         let list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"##, ctx)
         assert (std.json.decode_value_bytes(list, 100) ?? .Null) != .Null && list.lines().len() == 1
-        for name in ["list_chats", "read_chat", "delegate_task", "task_status", "task_cancel", "start_chat", "settle_chats", "restore_chats", "delete_settled_chats"] {
+        for name in ["list_chats", "read_chat", "delegate_task", "task_status", "task_cancel", "start_chat", "settle_chats", "restore_chats", "delete_settled_chats", "customize_fleet"] {
             assert list.contains("\"${name}\"")
         }
         let child_list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"b","method":"tools/list"}"##, fleet.tools.Ctx { allow_delegate: false })
@@ -25,9 +25,23 @@ test "the tool server refuses requests Fleet would not act on" {
         let no_del = fleet.tools.Ctx { dir: "d", chat_id: "c1", allow_delegate: false }
         assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delegate_task","arguments":{"task":"hi"}}}"##, no_del).contains("\"isError\":true")
         assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"task_cancel","arguments":{"task_id":"c2"}}}"##, no_del).contains("\"isError\":true")
-        for name in ["settle_chats", "restore_chats", "delete_settled_chats"] {
+        for name in ["settle_chats", "restore_chats", "delete_settled_chats", "customize_fleet"] {
             let ask = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"${name}\",\"arguments\":{\"chat_ids\":[\"c2\"]}}}"
             assert fleet.tools.answer(ask, no_del).contains("\"isError\":true")
+        }
+    }
+}
+
+test "customize_fleet gives the guide and says whether the look is good" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            let ctx = fleet.tools.Ctx { dir: "d" }
+            let call = r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"customize_fleet","arguments":{}}}"##
+            fleet.store.prepare_look("d", "fleet.exe")?
+            let good = fleet.tools.answer(call, ctx)
+            assert good.contains("\"isError\":false") && good.contains("The look below is good") && good.contains("Changing how Fleet looks")
+            std.sys.Fs.write_atomic(fleet.store.look_path("d"), "{\"parts\":{\"sned\":{}}}")?
+            assert fleet.tools.answer(call, ctx).contains("there is no part")
         }
     }
 }

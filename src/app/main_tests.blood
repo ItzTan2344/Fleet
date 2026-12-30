@@ -409,3 +409,47 @@ test "image paths resolve safely and scale down without enlarging" {
     let (w3, h3) = image_box(400u32, 1000u32, 600.0)
     assert h3 == IMAGE_MAX_H && w3 < 200.0
 }
+
+test "a look applies when its file changes, and a mistake in it keeps the last good one" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].chat.say("word ")
+        for _ in 0..40 { s.chats[0].chat.say("and more words ") }
+        let before = s.chats[0].chat.lines.len()
+        std.sys.Fs.write_atomic("d/settings.json", "{\"theme\":{\"radius\":2}}")?
+        std.sys.Fs.make_dir_all("d/look")?
+        std.sys.Fs.write_atomic("d/look/look.json", "{\"font_size\":28}")?
+        refresh_look(mut s)
+        assert s.settings.theme.font_size == 28.0 && s.settings.theme.radius == 2.0
+        assert s.chats[0].chat.lines.len() > before
+        std.sys.Fs.write_atomic("d/look/look.json", "{\"font_size\":")?
+        refresh_look(mut s)
+        assert s.settings.theme.font_size == 28.0 && s.note.contains("was not changed")
+        // A half-written settings file is not a damaged one: the user may be typing in it.
+        std.sys.Fs.write_atomic("d/settings.json", "{\"theme\":")?
+        refresh_look(mut s)
+        assert s.settings.theme.font_size == 28.0 && s.note.contains("settings.json") && std.sys.Fs.exists("d/settings.json")?
+        std.sys.Fs.write_atomic("d/settings.json", "{}")?
+        std.sys.Fs.write_atomic("d/look/look.json", "{}")?
+        refresh_look(mut s)
+        assert s.settings.theme == fleet.store.Theme {} && s.note.is_empty()
+    }
+}
+
+test "the conversation takes exactly the room that is left, whatever the look" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].chat.say("hello")
+        // One message line, the header, the status bar and the message box, as before there were looks.
+        assert chat_view_height(s, 760.0) == 760.0 - 160.0 - s.settings.theme.line_height
+        let (tall, wrong) = fleet.store.with_look(fleet.store.Theme {}, "{\"parts\":{\"send\":{\"height\":60},\"header\":{\"hidden\":true}}}")
+        assert wrong.is_empty()
+        s.settings.theme = tall
+        assert chat_view_height(s, 760.0) == 760.0 - 160.0 - s.settings.theme.line_height - 30.0 + 38.0
+        // Renaming happens in the header, so a hidden one comes back.
+        s.header = .Renaming("x")
+        assert is_shown(s, "header")
+    }
+}

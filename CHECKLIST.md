@@ -59,8 +59,8 @@ Used, but large or against what Fleet is for. Each needs a yes or no before any 
 - [ ] **Pages and charts made by agents.** Used in 26 chats. Fleet cannot draw web pages. Opening them in the normal browser is
       the small version (S).
 - [ ] **Agents using a browser.** Used in 11 chats. MAP.md says no built-in browser. Agents can bring their own browser tool.
-- [ ] **Themes.** Agents changed the theme in 9 chats, and 9 are saved. Fleet has one, with every color in `settings.json`.
-      Reloading that file without a restart may be enough (S).
+- [x] **Themes.** Agents changed the theme in 9 chats, and 9 are saved. Fleet has one, with every color in `settings.json`.
+      Now agents change the look live: sizes, colors, words, positions and what shows. See "The look" in `docs/design.md`.
 
 ## Low priority
 

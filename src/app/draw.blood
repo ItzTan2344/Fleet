@@ -4,8 +4,6 @@ namespace fleet.app
 /// shortcut: average character width as a share of the font size, a little wide so lines never
 /// overflow. Measure the text when exact line ends matter.
 const CHAR_WIDTH: f32 = 0.5
-/// Height of everything in the chat column except the conversation and the message lines.
-const AROUND_CHAT: f32 = 160.0
 /// Attached files shown by name above the message. Removing one makes room for the next.
 const FILES_SHOWN: u64 = 4
 /// The pop-up with models and effort, and the knob on its bar.
@@ -29,12 +27,12 @@ fn color(text: str) -> ui.Color {
 }
 
 fn chat_width(t: fleet.store.Theme, window_w: f32) -> f32 {
-    std.num.clamp<f32>(window_w - t.sidebar_width - 48.0, 160.0, std.num.max<f32>(t.chat_width, 160.0))
+    std.num.clamp<f32>(window_w - side_width(t) - pads(t, "main").0 * 2.0 - 16.0, 160.0, std.num.max<f32>(t.chat_width, 160.0))
 }
 
 /// Characters that fit on one conversation line.
 fn wrap_for(t: fleet.store.Theme, window_w: f32) -> u64 {
-    std.num.max<f32>((chat_width(t, window_w) - t.padding * 2.0) / (t.font_size * CHAR_WIDTH), 10.0).to_u64()
+    std.num.max<f32>((chat_width(t, window_w) - std.num.max<f32>(t.padding, pads(t, "composer").0) * 2.0) / (t.font_size * CHAR_WIDTH), 10.0).to_u64()
 }
 
 /// Text style in the regular or the heavier face.
@@ -126,15 +124,26 @@ fn item(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selecte
 
 /// `item` with its text in the color `hex`.
 fn item_in(mut v: ui.View<Msg>, key: str, label: str, t: fleet.store.Theme, selected: bool, hex: str, w: ui.Sizing, left: f32, move msg: Msg) {
+    item_as(mut v, key, key, label, t, selected, fleet.store.Part { color: hex.clone() }, w, left - t.padding, move msg)
+}
+
+/// A clickable text row that looks as `part` says, and as `base` where a look leaves it out. `indent` is added on the left.
+fn item_as(mut v: ui.View<Msg>, part: str, key: str, label: str, t: fleet.store.Theme, selected: bool, base: fleet.store.Part, w: ui.Sizing, indent: f32, move msg: Msg) {
+    let p = t.part(part).over(base)
+    let pad = p.padding ?? t.padding
+    let back = if selected { if p.selected.is_empty() { t.selected } else { p.selected } } else { p.background }
     let box = v.style(ui.Style {
-        bg: if selected { .Some(color(t.selected)) } else { .None }
-        hover_bg: .Some(color(t.hover)), radius: t.radius
-        pad: ui.Insets { left, right: t.padding, top: 0.0, bottom: 0.0 }
+        bg: if back.is_empty() { .None } else { .Some(color(back)) }
+        hover_bg: .Some(color(if p.hover.is_empty() { t.hover } else { p.hover })), radius: p.radius ?? t.radius
+        border: if p.border.is_empty() { .None } else { .Some(color(p.border)) }
+        border_w: if p.border.is_empty() { 0.0 } else { p.border_width ?? 1.0 }
+        pad: ui.Insets { left: pad + indent, right: pad, top: 0.0, bottom: 0.0 }
     })
-    let text = ink(mut v, hex, t.small_font_size + 1.0, false)
-    v.row(key, ui.Box { w, h: .Fixed(t.sidebar_row_height), align: .Center, style: box }) { mut v =>
+    let text = v.style(ui.Style { color: .Some(color(if p.color.is_empty() { t.muted } else { p.color })), font: ui.Font.sized(p.font_size ?? t.small_font_size + 1.0, face(p.font)) })
+    let justify: ui.Justify = match p.align { "left" => .Start, "center" => .Center, "right" => .End, _ => if p.width is .Some(_) { .Center } else { .Start } }
+    v.row(key, ui.Box { w: if p.width is .Some(own) { .Fixed(own) } else { w }, h: .Fixed(p.height ?? t.sidebar_row_height), align: .Center, justify, style: box }) { mut v =>
         v.on_click(move msg)
-        v.text("label", label, text)
+        v.text("label", if p.label.is_empty() { label } else { p.label }, text)
     }
 }
 
@@ -151,14 +160,14 @@ fn reset_text(resets_at: u64, now_sec: u64) -> str {
 fn usage_footer(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let line = v.style(ui.Style { bg: .Some(color(t.input_border)) })
-    let panel = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius, pad: ui.Insets.all(8.0) })
+    let panel = card_style(mut v, t, "usage_panel", t.input_border, t.radius, ui.Insets.all(8.0))
     let head = ink(mut v, t.text, t.small_font_size, true)
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let low = ink(mut v, t.removed, t.small_font_size, false)
     let track = v.style(ui.Style { bg: .Some(color(t.input_border)), radius: 2.0 })
     let ok_bar = v.style(ui.Style { bg: .Some(color(t.primary)), radius: 2.0 })
     let low_bar = v.style(ui.Style { bg: .Some(color(t.removed)), radius: 2.0 })
-    let bar_w = std.num.max<f32>(t.sidebar_width - 34.0, 40.0)
+    let bar_w = std.num.max<f32>(t.sidebar_width - pads(t, "sidebar").0 * 2.0 - 18.0, 40.0)
     if s.usage_open {
         v.col("usage_panel", ui.Box { gap: 6.0, style: panel }) { mut v =>
             v.row("usage_head", ui.Box { align: .Center }) { mut v =>
@@ -212,45 +221,54 @@ fn settled_list(s: State, project: str, fits: u64, mut v: ui.View<Msg>) {
     let i = s.settled.find_index({ x => x.0 == project }) ?? return
     let count = s.settled[i].1
     let on = s.settled_open == project
-    item(mut v, "settled ${project}", "${if on { "▾" } else { "▸" }} Settled (${count})", t, false, .Fill, t.padding * 2.0, .ShowSettled(project.clone()))
+    row_item(mut v, "settled_row", "settled ${project}", "${if on { "▾" } else { "▸" }} Settled (${count})", t, false, t.padding, .ShowSettled(project.clone()))
     if !on { return }
     for x in s.settled_rows {
-        item(mut v, "settled ${x.info.id}", "↩ ${fleet.store.short(x.info.title, fits)}", t, false, .Fill, t.padding * 3.0, .Restore(x.info.id.clone()))
+        row_item(mut v, "settled_row", "settled ${x.info.id}", "↩ ${fleet.store.short(x.info.title, fits)}", t, false, t.padding * 2.0, .Restore(x.info.id.clone()))
     }
-    if count > s.settled_rows.len() { item(mut v, "older", "${count - s.settled_rows.len()} older...", t, false, .Fill, t.padding * 3.0, .OlderSettled) }
+    if count > s.settled_rows.len() { row_item(mut v, "settled_row", "older", "${count - s.settled_rows.len()} older...", t, false, t.padding * 2.0, .OlderSettled) }
 }
 
-fn sidebar(s: State, mut v: ui.View<Msg>) {
+/// A row of a list. `indent` is added on the left.
+fn row_item(mut v: ui.View<Msg>, part: str, key: str, label: str, t: fleet.store.Theme, selected: bool, indent: f32, move msg: Msg) {
+    item_as(mut v, part, key, label, t, selected, fleet.store.Part { color: if selected { t.text.clone() } else { t.muted.clone() } }, .Fill, indent, move msg)
+}
+
+fn sidebar(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let bg = v.style(ui.Style { bg: .Some(color(t.sidebar)), pad: ui.Insets.all(8.0), clip_children: true })
-    let head = ink(mut v, t.text, t.small_font_size + 1.0, true)
+    let (x, y) = pads(t, "sidebar")
+    let bg = box_style(mut v, t.part("sidebar"), fleet.store.Part { background: t.sidebar.clone() }, ui.Insets.xy(x, y), true)
+    v.col("sidebar", ui.Box { w: .Fixed(t.sidebar_width), h: .Fill, gap: gap_of(t, "sidebar"), style: bg }) { mut v => arrange(s, "sidebar", w, h, mut v) }
+}
+
+/// The projects with their chats.
+fn projects(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let head = text_ink(mut v, t, "project_name", t.text, t.small_font_size + 1.0, "medium")
     // Room for the row's own padding and, on project rows, the "+" and "×" beside the name.
-    let fits = std.num.max<f32>((t.sidebar_width - 90.0) / ((t.small_font_size + 1.0) * CHAR_WIDTH), 6.0).to_u64()
-    v.col("sidebar", ui.Box { w: .Fixed(t.sidebar_width), h: .Fill, gap: 4.0, style: bg }) { mut v =>
-        item(mut v, "add", "+  Add project", t, false, .Fill, t.padding, .AddProject)
-        v.scroll("projects", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-            for p in 0..s.lib.projects.len() {
-                let project = s.lib.projects[p]
-                if project.hidden { continue }
-                v.row_at("project", p, ui.Box { h: .Fixed(t.sidebar_row_height + 6.0), align: .Center, pad: ui.Insets { left: t.padding, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
-                    v.col("name", ui.Box {}) { mut v => v.text("t", fleet.store.short(project.name(), fits), head) }
-                    item(mut v, "new", "+", t, false, .Fixed(30.0), t.padding, .NewChat(p))
-                    item(mut v, "remove", "×", t, false, .Fixed(30.0), t.padding, .RemoveProject(p))
-                }
-                for c in 0..project.chats.len() {
-                    let chat = project.chats[c]
-                    let name = if chat.title.is_empty() { "New chat" } else { chat.title }
-                    // A reply to read matters more than work the agent left running after it.
-                    let asks = if s.chat_at(chat.id) is .Some(at) { !s.chats[at].asks.is_empty() } else { false }
-                    let unseen = chat.unseen && !s.is_busy(chat.id)
-                    let mark = if asks { "? " } else if unseen { "✓ " } else if s.is_working(chat.id) { "• " } else { "" }
-                    let on = chat.id == s.lib.open
-                    item_in(mut v, chat.id, "${mark}${fleet.store.short(name, fits)}", t, on, if on || unseen || asks { t.text } else { t.muted }, .Fill, t.padding * 2.0, .Open(chat.id.clone()))
-                }
-                settled_list(s, project.path, fits, mut v)
+    let size = std.num.max<f32>(t.part("chat_row").font_size ?? 0.0, std.num.max<f32>(t.part("project_name").font_size ?? 0.0, t.small_font_size + 1.0))
+    let fits = std.num.max<f32>((t.sidebar_width - 74.0 - pads(t, "sidebar").0 * 2.0) / (size * CHAR_WIDTH), 6.0).to_u64()
+    v.scroll("projects", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        for p in 0..s.lib.projects.len() {
+            let project = s.lib.projects[p]
+            if project.hidden { continue }
+            v.row_at("project", p, ui.Box { h: .Fixed(std.num.max<f32>(std.num.max<f32>(t.height_of("new"), t.height_of("remove")), t.sidebar_row_height) + 6.0), align: .Center, pad: ui.Insets { left: t.padding, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
+                v.col("name", ui.Box {}) { mut v => v.text("t", fleet.store.short(project.name(), fits), head) }
+                if !t.part("new").hidden { item(mut v, "new", "+", t, false, .Fixed(30.0), t.padding, .NewChat(p)) }
+                if !t.part("remove").hidden { item(mut v, "remove", "×", t, false, .Fixed(30.0), t.padding, .RemoveProject(p)) }
             }
+            for c in 0..project.chats.len() {
+                let chat = project.chats[c]
+                let name = if chat.title.is_empty() { "New chat" } else { chat.title }
+                // A reply to read matters more than work the agent left running after it.
+                let asks = if s.chat_at(chat.id) is .Some(at) { !s.chats[at].asks.is_empty() } else { false }
+                let unseen = chat.unseen && !s.is_busy(chat.id)
+                let mark = if asks { "? " } else if unseen { "✓ " } else if s.is_working(chat.id) { "• " } else { "" }
+                let on = chat.id == s.lib.open
+                item_as(mut v, "chat_row", chat.id, "${mark}${fleet.store.short(name, fits)}", t, on, fleet.store.Part { color: if on || unseen || asks { t.text.clone() } else { t.muted.clone() } }, .Fill, t.padding, .Open(chat.id.clone()))
+            }
+            settled_list(s, project.path, fits, mut v)
         }
-        usage_footer(s, mut v)
     }
 }
 
@@ -270,7 +288,14 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
         .Notice => (t.muted.clone(), ui.Font.sized(t.small_font_size, ui.FACE_REGULAR))
         _ => (t.text.clone(), regular)
     }
-    let ink = color(hex)
+    let own = t.part(match line.look {
+        .You => "your_message"
+        .Code | .TableHead | .TableRule | .Table => "code"
+        .Heading => "heading"
+        .Detail | .Added | .Removed | .Notice => ""
+        _ => "agent_message"
+    }).color
+    let ink = color(if own.is_empty() { hex } else { own })
     if line.spans.is_empty() { return [Piece { text: line.text.clone(), font, style: v.style(ui.Style { color: .Some(ink), font }) }] }
     let in_table = line.look is .TableHead | .Table
     let out: Vec<Piece> = []
@@ -320,9 +345,12 @@ fn indent_of(line: fleet.chat.Line, t: fleet.store.Theme) -> f32 { line.indent.t
 fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let row = t.line_height
-    let you = v.style(ui.Style { bg: .Some(color(t.your_message)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
-    let agent = v.style(ui.Style { pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
-    let block = v.style(ui.Style { bg: .Some(color(t.input)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
+    let your_bg = t.part("your_message").background
+    let agent_bg = t.part("agent_message").background
+    let code_bg = t.part("code").background
+    let you = v.style(ui.Style { bg: .Some(color(if your_bg.is_empty() { t.your_message } else { your_bg })), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
+    let agent = v.style(ui.Style { bg: if agent_bg.is_empty() { .None } else { .Some(color(agent_bg)) }, pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
+    let block = v.style(ui.Style { bg: .Some(color(if code_bg.is_empty() { t.input } else { code_bg })), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let table_head = v.style(ui.Style { bg: .Some(color(t.selected)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let img_frame = v.style(ui.Style { radius: t.radius, border_w: 1.0, border: .Some(color(t.input_border)), clip_children: true })
     let muted = ink(mut v, t.muted, t.font_size, false)
@@ -501,14 +529,20 @@ fn draft_key(d: Draft, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
 /// The number of changed lines, which opens the view of all changes and closes it again.
 fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
+    let p = t.part("changes")
+    let pad = p.padding ?? t.padding
+    let back = if s.changes_open { if p.selected.is_empty() { t.selected } else { p.selected } } else { p.background }
     let box = v.style(ui.Style {
-        bg: if s.changes_open { .Some(color(t.selected)) } else { .None }
-        hover_bg: .Some(color(t.hover)), radius: t.radius, pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 }
+        bg: if back.is_empty() { .None } else { .Some(color(back)) }
+        border: if p.border.is_empty() { .None } else { .Some(color(p.border)) }
+        border_w: if p.border.is_empty() { 0.0 } else { p.border_width ?? 1.0 }
+        hover_bg: .Some(color(if p.hover.is_empty() { t.hover } else { p.hover })), radius: p.radius ?? t.radius, pad: ui.Insets.xy(pad, 0.0)
     })
-    let muted = ink(mut v, t.muted, t.small_font_size + 1.0, false)
+    let muted = text_ink(mut v, t, "changes", t.muted, t.small_font_size + 1.0, "regular")
     let plus = mono(mut v, t.added, t)
     let minus = mono(mut v, t.removed, t)
-    v.row("changes", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), gap: 6.0, align: .Center, style: box }) { mut v =>
+    let justify: ui.Justify = match p.align { "center" => .Center, "right" => .End, _ => .Start }
+    v.row("changes", ui.Box { w: if p.width is .Some(own) { .Fixed(own) } else { .Hug }, h: .Fixed(t.height_of("changes")), gap: 6.0, align: .Center, justify, style: box }) { mut v =>
         v.on_click(.ShowChanges(!s.changes_open))
         // A narrow window has room for the numbers only.
         if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 { v.text("label", "Changes", muted) }
@@ -517,41 +551,25 @@ fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
     }
 }
 
-/// The open chat's name with its actions, the rename box, or the question before deleting.
-fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
+/// What the header holds instead of its pieces: the rename box, or the question before deleting.
+fn header_asks(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let title = ink(mut v, t.text, t.font_size, true)
-    let muted = ink(mut v, t.muted, t.small_font_size, false)
-    let place = if info.own_copy { " · ${fleet.store.branch_of(info.id)}" } else { "" }
-    // Leaves room for the project name, the branch and the buttons.
-    let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 70.0 - place.len().to_f32(), 10.0).to_u64()
-    v.row("header", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 10.0, align: .Center }) { mut v =>
-        match s.header {
-            .Title => {
-                v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, fits) }, title)
-                v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", muted)
-                v.space()
-                if s.changes_open || s.changes.files > 0 { changes_button(s, w, mut v) }
-                if !info.title.is_empty() { item(mut v, "settle", "Settle", t, false, .Hug, t.padding, .Settle) }
-                item(mut v, "rename", "Rename", t, false, .Hug, t.padding, .AskRename)
-                item(mut v, "delete", "Delete", t, false, .Hug, t.padding, .AskDelete)
-                v.key(.F { n: 2u8 }, ui.Mods {}, .AskRename)
-            }
-            .Renaming(name) => {
-                let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), radius: t.radius, font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
-                v.field("name", "Chat name", name, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .Naming(move text) }
-                v.on_key(.Enter, ui.Mods {}, .Rename)
-                v.on_key(.Escape, ui.Mods {}, .Cancel)
-                item(mut v, "save", "Save", t, true, .Hug, t.padding, .Rename)
-                item(mut v, "cancel", "Cancel", t, false, .Hug, t.padding, .Cancel)
-            }
-            .Deleting => {
-                v.text("ask", "Delete this chat for good?", title)
-                v.space()
-                item(mut v, "yes", "Delete", t, true, .Hug, t.padding, .Delete)
-                item(mut v, "no", "Keep", t, false, .Hug, t.padding, .Cancel)
-                v.key(.Escape, ui.Mods {}, .Cancel)
-            }
+    match s.header {
+        .Title => ()
+        .Renaming(name) => {
+            let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), radius: t.radius, font: ui.Font.sized(t.font_size, ui.FACE_REGULAR) })
+            v.field("name", "Chat name", name, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .Naming(move text) }
+            v.on_key(.Enter, ui.Mods {}, .Rename)
+            v.on_key(.Escape, ui.Mods {}, .Cancel)
+            item(mut v, "save", "Save", t, true, .Hug, t.padding, .Rename)
+            item(mut v, "cancel", "Cancel", t, false, .Hug, t.padding, .Cancel)
+        }
+        .Deleting => {
+            v.text("ask", "Delete this chat for good?", ink(mut v, t.text, t.font_size, true))
+            v.space()
+            item(mut v, "yes", "Delete", t, true, .Hug, t.padding, .Delete)
+            item(mut v, "no", "Keep", t, false, .Hug, t.padding, .Cancel)
+            v.key(.Escape, ui.Mods {}, .Cancel)
         }
     }
 }
@@ -597,34 +615,33 @@ fn effort_bar(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>)
 }
 
 /// The pop-up over the message box: agents on the left while the chat is unused, their models, and the effort.
-/// `w` is the width of the message box.
-fn picker(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
+fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let unused = if s.chat_at(info.id) is .Some(at) { s.chats[at].chat.messages.is_empty() } else { false }
     let over = v.style(ui.Style { overlay: true })
-    let panel = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius * 1.5, pad: ui.Insets.all(PICKER_PAD), clip_children: true })
+    // Opens towards the side with more room, beside the button that was pressed.
+    let up = s.anchor.y > v.vp().h / 2.0
+    let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(PICKER_PAD))
     let line = v.style(ui.Style { bg: .Some(color(t.input_border)) })
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let strong = ink(mut v, t.text, t.small_font_size, true)
     let models = s.settings.models_of(info.agent)
     // A long list scrolls instead of growing out of the window.
-    let list_h = std.num.min<f32>(models.len().to_f32() * t.sidebar_row_height, 8.0 * t.sidebar_row_height)
-    // Lines up with the button that opens it.
-    let left = t.sidebar_width + (v.vp().w - t.sidebar_width - w) / 2.0 + v.measure_text("+ Attach", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + v.measure_text("+ Chat", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + t.padding * 4.0 + 17.0
+    let list_h = std.num.min<f32>(models.len().to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
     v.row("picker", ui.Box { h: .Fill, style: over }) { mut v =>
-        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(left, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
+        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(s.anchor.x, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
         v.col("place", ui.Box { w: .Fixed(PICKER_WIDTH), h: .Fill }) { mut v =>
-            v.space()
+            if up { v.space() } else { v.spacer("above", .Fill, .Fixed(s.anchor.y + s.anchor.h + 8.0)) }
             v.col("panel", ui.Box { gap: 8.0, style: panel }) { mut v =>
                 v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
                     if unused {
                         v.col("agents", ui.Box { w: .Fixed(100.0) }) { mut v =>
-                            for k in fleet.agent.KINDS { item(mut v, k.name(), k.name(), t, k == info.agent, .Fill, t.padding, .Agent(k)) }
+                            for k in fleet.agent.KINDS { row_item(mut v, "choice_row", k.name(), k.name(), t, k == info.agent, 0.0, .Agent(k)) }
                         }
-                        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(std.num.max<f32>(list_h, 3.0 * t.sidebar_row_height)), style: line })
+                        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(std.num.max<f32>(list_h, 3.0 * t.height_of("choice_row"))), style: line })
                     }
                     v.scroll("models", ui.Box { h: .Fixed(list_h) }) { mut v =>
-                        for m in models { item(mut v, m, m, t, m == info.model, .Fill, t.padding, .Model(m.clone())) }
+                        for m in models { row_item(mut v, "choice_row", m, m, t, m == info.model, 0.0, .Model(m.clone())) }
                     }
                 }
                 v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
@@ -641,7 +658,7 @@ fn picker(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
             }
             // A click between the choices keeps it open, one beside it closes it.
             v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
-            v.spacer("below", .Fill, .Fixed(t.sidebar_row_height + 28.0))
+            if up { v.spacer("below", .Fill, .Fixed(std.num.max<f32>(v.vp().h - s.anchor.y + 8.0, 0.0))) }
             // Only keys from inside the pop-up work while it is open.
             v.key(.Escape, ui.Mods {}, .Picker(false))
         }
@@ -650,10 +667,12 @@ fn picker(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
 }
 
 /// The pop-up over the message box for attaching another chat to the message.
-fn chat_picker(s: State, w: f32, mut v: ui.View<Msg>) {
+fn chat_picker(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let over = v.style(ui.Style { overlay: true })
-    let panel = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius * 1.5, pad: ui.Insets.all(PICKER_PAD), clip_children: true })
+    // Opens towards the side with more room, beside the button that was pressed.
+    let up = s.anchor.y > v.vp().h / 2.0
+    let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(PICKER_PAD))
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let cur_p = if s.lib.find(s.lib.open) is .Some((p, _)) { p } else { s.lib.projects.len() }
     let choices: Vec<(str, str)> = []
@@ -672,12 +691,11 @@ fn chat_picker(s: State, w: f32, mut v: ui.View<Msg>) {
         }
     }
     let rows = std.num.max<u64>(choices.len(), 1)
-    let list_h = std.num.min<f32>(rows.to_f32() * t.sidebar_row_height, 8.0 * t.sidebar_row_height)
-    let left = t.sidebar_width + (v.vp().w - t.sidebar_width - w) / 2.0 + v.measure_text("+ Attach", ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR)) + t.padding * 2.0 + 13.0
+    let list_h = std.num.min<f32>(rows.to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
     v.row("chat_picker", ui.Box { h: .Fill, style: over }) { mut v =>
-        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(left, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
+        v.spacer("left", .Fixed(std.num.max<f32>(std.num.min<f32>(s.anchor.x, v.vp().w - PICKER_WIDTH - 8.0), 0.0)), .Fill)
         v.col("place", ui.Box { w: .Fixed(PICKER_WIDTH), h: .Fill }) { mut v =>
-            v.space()
+            if up { v.space() } else { v.spacer("above", .Fill, .Fixed(s.anchor.y + s.anchor.h + 8.0)) }
             v.col("panel", ui.Box { gap: 6.0, style: panel }) { mut v =>
                 v.text("heading", "Attach a chat", muted)
                 if choices.is_empty() {
@@ -686,13 +704,13 @@ fn chat_picker(s: State, w: f32, mut v: ui.View<Msg>) {
                     v.scroll("chats", ui.Box { h: .Fixed(list_h) }) { mut v =>
                         for i in 0..choices.len() {
                             let (cid, label) = choices[i]
-                            item(mut v, "c${i}", label, t, s.draft.chats.contains(cid), .Fill, t.padding, .AttachChat(cid.clone()))
+                            row_item(mut v, "choice_row", "c${i}", label, t, s.draft.chats.contains(cid), 0.0, .AttachChat(cid.clone()))
                         }
                     }
                 }
             }
             v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
-            v.spacer("below", .Fill, .Fixed(t.sidebar_row_height + 28.0))
+            if up { v.spacer("below", .Fill, .Fixed(std.num.max<f32>(v.vp().h - s.anchor.y + 8.0, 0.0))) }
             v.key(.Escape, ui.Mods {}, .ChatPicker(false))
         }
     }
@@ -707,7 +725,7 @@ fn context_meter(info: fleet.store.ChatInfo, t: fleet.store.Theme, mut v: ui.Vie
     let warn = has_win && pct >= 80
     let label = if has_win { "${fleet.chat.format_tokens(info.context_used)} / ${fleet.chat.format_tokens(info.context_window)} · ${pct}%" }
         else { "${fleet.chat.format_tokens(info.context_used)} tokens" }
-    let text = ink(mut v, if warn { t.removed } else { t.muted }, t.small_font_size, false)
+    let text = text_ink(mut v, t, "context", if warn { t.removed } else { t.muted }, t.small_font_size, "regular")
     v.row("context", ui.Box { w: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         if has_win {
             let track = v.style(ui.Style { bg: .Some(color(t.input_border)), radius: 2.0 })
@@ -741,7 +759,7 @@ fn question_height(s: State, chat: OpenChat, window_h: f32) -> f32 {
 fn question_card(s: State, chat: OpenChat, agent: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let q = chat.question() ?? return
     let t = s.settings.theme
-    let card = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.primary)), radius: t.radius * 1.5, pad: ui.Insets.all(8.0), clip_children: true })
+    let card = card_style(mut v, t, "question", t.primary, t.radius * 1.5, ui.Insets.all(8.0))
     let plain = v.style(ui.Style { border_w: 1.0, border: .Some(color(t.input_border)), hover_bg: .Some(color(t.hover)), radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
     let taken = v.style(ui.Style { border_w: 1.0, border: .Some(color(t.primary)), bg: .Some(color(t.selected)), radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
     let muted = ink(mut v, t.muted, t.small_font_size, false)
@@ -765,62 +783,35 @@ fn question_card(s: State, chat: OpenChat, agent: str, w: f32, h: f32, mut v: ui
     }
 }
 
-fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
+/// The files and chats attached to the message.
+fn files_row(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let frame = v.style(ui.Style {
-        bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border))
-        radius: t.radius * 1.5, pad: ui.Insets.all(8.0)
-    })
-    let go = v.style(ui.Style { bg: .Some(color(t.primary)), radius: t.radius, pad: ui.Insets { left: 14.0, right: 14.0, top: 0.0, bottom: 0.0 } })
-    let halt = v.style(ui.Style { bg: .Some(color(t.selected)), radius: t.radius, pad: ui.Insets { left: 14.0, right: 14.0, top: 0.0, bottom: 0.0 } })
-    let go_text = ink(mut v, "#ffffff", t.small_font_size + 1.0, true)
-    let busy = s.is_busy(info.id)
-    let asked = if s.chat_at(info.id) is .Some(at) { s.chats[at].question() } else { Option.None<fleet.agent.Question> }
-    let picked = if s.chat_at(info.id) is .Some(at) { !s.chats[at].picks.is_empty() } else { false }
-    v.col("composer", ui.Box { w: .Fixed(w), gap: 6.0, style: frame }) { mut v =>
-        let files = s.draft.files
-        let chats = s.draft.chats
-        if !files.is_empty() || !chats.is_empty() {
-            v.row("files", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 4.0, align: .Center }) { mut v =>
-                let shown: u64 = 0
-                for i in 0..files.len() {
-                    if shown >= FILES_SHOWN { break }
-                    item(mut v, "file${i}", "${fleet.store.short(fleet.store.name_of(files[i]), 20)}  ×", t, true, .Hug, t.padding, .Detach(i))
-                    shown += 1
-                }
-                for i in 0..chats.len() {
-                    if shown >= FILES_SHOWN { break }
-                    let label = if s.lib.find(chats[i]) is .Some((p, c)) && !s.lib.projects[p].chats[c].title.is_empty() { s.lib.projects[p].chats[c].title } else { chats[i] }
-                    item(mut v, "chat${i}", "Chat: ${fleet.store.short(label, 18)}  ×", t, true, .Hug, t.padding, .DetachChat(i))
-                    shown += 1
-                }
-                let total = files.len() + chats.len()
-                if total > shown { v.text("more", "and ${total - shown} more", ink(mut v, t.muted, t.small_font_size, false)) }
-            }
+    let files = s.draft.files
+    let chats = s.draft.chats
+    v.row("files", ui.Box { h: .Fixed(t.height_of("file")), gap: 4.0, align: .Center }) { mut v =>
+        let shown: u64 = 0
+        for i in 0..files.len() {
+            if shown >= FILES_SHOWN { break }
+            item_as(mut v, "file", "file${i}", "${fleet.store.short(fleet.store.name_of(files[i]), 20)}  ×", t, true, fleet.store.Part { color: t.text.clone() }, .Hug, 0.0, .Detach(i))
+            shown += 1
         }
-        draft_box(s, if asked is .Some(q) { if q.choices.is_empty() { "Write your answer" } else { "Or answer in your own words" } } else { "Message ${info.agent.name()}" }, mut v)
-        if busy { v.key(.Escape, ui.Mods {}, .Stop) }
-        v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            item(mut v, "attach", "+ Attach", t, false, .Hug, t.padding, .Attach)
-            item(mut v, "attach_chat", "+ Chat", t, s.chat_picker, .Hug, t.padding, .ChatPicker(!s.chat_picker))
-            item(mut v, "model", "${info.model} · ${info.effort} ▾", t, false, .Hug, t.padding, .Picker(true))
-            v.col("space", ui.Box { w: .Fill, h: .Fixed(1.0) }) { mut _v => }
-            context_meter(info, t, mut v)
-            if busy {
-                v.row("stop", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), align: .Center, style: halt }) { mut v =>
-                    v.on_click(.Stop)
-                    v.text("label", "Stop", go_text)
-                }
-            }
-            // While the agent works, there is only something to send once it is written.
-            if !busy || picked || !s.draft.files.is_empty() || !s.draft.chats.is_empty() || s.draft.doc.len() > 0 {
-                v.row("send", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), align: .Center, style: go }) { mut v =>
-                    v.on_click(.Send)
-                    v.text("label", "Send", go_text)
-                }
-            }
+        for i in 0..chats.len() {
+            if shown >= FILES_SHOWN { break }
+            let label = if s.lib.find(chats[i]) is .Some((p, c)) && !s.lib.projects[p].chats[c].title.is_empty() { s.lib.projects[p].chats[c].title } else { chats[i] }
+            item_as(mut v, "file", "chat${i}", "Chat: ${fleet.store.short(label, 18)}  ×", t, true, fleet.store.Part { color: t.text.clone() }, .Hug, 0.0, .DetachChat(i))
+            shown += 1
         }
+        let total = files.len() + chats.len()
+        if total > shown { v.text("more", "and ${total - shown} more", ink(mut v, t.muted, t.small_font_size, false)) }
     }
+}
+
+/// The message box, with the files and the tools a look puts in it.
+fn composer(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let (x, y) = pads(t, "composer")
+    let frame = box_style(mut v, t.part("composer"), fleet.store.Part { background: t.input.clone(), border: t.input_border.clone(), radius: .Some(t.radius * 1.5) }, ui.Insets.xy(x, y), false)
+    v.col("composer", ui.Box { w: .Fixed(w), gap: gap_of(t, "composer"), style: frame }) { mut v => arrange(s, "composer", w, h, mut v) }
 }
 
 /// How much of the window the agent's to-do list takes.
@@ -836,7 +827,7 @@ fn plan_height(s: State, info: fleet.store.ChatInfo, chat: OpenChat, window_h: f
 fn plan_card(s: State, info: fleet.store.ChatInfo, chat: OpenChat, w: f32, h: f32, mut v: ui.View<Msg>) {
     if info.plan.is_empty() || h <= 0.0 { return }
     let t = s.settings.theme
-    let card = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius, pad: ui.Insets.xy(10.0, 6.0), clip_children: true })
+    let card = card_style(mut v, t, "plan", t.input_border, t.radius, ui.Insets.xy(10.0, 6.0))
     let head_ink = ink(mut v, t.muted, t.small_font_size, true)
     let text_ink = ink(mut v, t.text, t.small_font_size, false)
     let active_ink = ink(mut v, t.text, t.small_font_size, true)
@@ -878,60 +869,36 @@ fn plan_card(s: State, info: fleet.store.ChatInfo, chat: OpenChat, w: f32, h: f3
     }
 }
 
+/// The open chat, or what to do when there is none.
+fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let (x, y) = pads(t, "main")
+    let style = box_style(mut v, t.part("main"), fleet.store.Part {}, ui.Insets.xy(x, y), false)
+    v.col("main", ui.Box { h: .Fill, gap: gap_of(t, "main"), align: .Center, style }) { mut v =>
+        if s.open_chat() is .Some((p, _, at)) {
+            arrange(s, "main", w, h, mut v)
+            v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
+            if s.header is .Title { v.key(.F { n: 2u8 }, ui.Mods {}, .AskRename) }
+            if s.chats[at].busy { v.key(.Escape, ui.Mods {}, .Stop) }
+            else if s.header is .Title && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
+            else if s.header is .Title && s.changes_open { v.key(.Escape, ui.Mods {}, .ShowChanges(false)) }
+        } else {
+            v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, ink(mut v, t.text, t.font_size, true))
+            v.text("note", s.note, ink(mut v, t.muted, t.small_font_size, false))
+            if s.lib.projects.find_index({ p => !p.hidden }) is .Some(p) { v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p)) }
+        }
+    }
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let root = v.style(ui.Style { bg: .Some(color(t.background)) })
-    let title = ink(mut v, t.text, t.font_size, true)
-    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    let back = t.part("window").background
+    let root = v.style(ui.Style { bg: .Some(color(if back.is_empty() { t.background } else { back })) })
     let w = chat_width(t, v.vp().w)
-    let files_h = if s.draft.files.is_empty() && s.draft.chats.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
-    let plan_h = if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
-        plan_height(s, s.lib.projects[p].chats[c], s.chats[at], v.vp().h)
-    } else { 0.0 }
-    let ask_h = if s.chat_at(s.lib.open) is .Some(at) { question_height(s, s.chats[at], v.vp().h) } else { 0.0 }
-    let h = std.num.max<f32>(
-        v.vp().h - AROUND_CHAT - files_h - (if plan_h > 0.0 { plan_h + 8.0 } else { 0.0 }) - (if ask_h > 0.0 { ask_h + 8.0 } else { 0.0 }) - s.draft.height(s.wrap()).to_f32() * t.line_height,
-        t.line_height
-    )
+    let h = v.vp().h
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
-        v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
-            sidebar(s, mut v)
-            v.col("main", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 12.0 } }) { mut v =>
-                if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
-                    let project = s.lib.projects[p]
-                    let info = project.chats[c]
-                    header(s, project, info, w, mut v)
-                    let unused = s.chats[at].chat.messages.is_empty()
-                    conversation(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder_of(project, info), w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
-                    if unused {
-                        v.row("unused", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
-                            v.space()
-                            item(mut v, "copy", if info.own_copy { "✓ Own copy" } else { "Own copy" }, t, info.own_copy, .Hug, t.padding, .OwnCopy)
-                        }
-                    }
-                    v.row("status", ui.Box { w: .Fixed(w), h: .Hug, min_h: t.sidebar_row_height, align: .Center }) { mut v =>
-                        // A long note wraps next to the button instead of being cut off.
-                        v.col("note", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                            v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].is_working() { s.note }
-                            else if s.chats[at].is_waiting() { "${info.agent.name()} is waiting for your answer." }
-                            else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, muted)
-                        }
-                        if s.up > t.line_height * 2.0 && !s.changes_open { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
-                    }
-                    plan_card(s, info, s.chats[at], w, plan_h, mut v)
-                    question_card(s, s.chats[at], info.agent.name(), w, ask_h, mut v)
-                    composer(s, info, w, mut v)
-                    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
-                    if s.header is .Title && !s.chats[at].busy && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
-                    else if s.header is .Title && s.changes_open { v.key(.Escape, ui.Mods {}, .ShowChanges(false)) }
-                } else {
-                    v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
-                    v.text("note", s.note, muted)
-                    if s.lib.projects.find_index({ p => !p.hidden }) is .Some(p) { v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p)) }
-                }
-            }
-        }
-        if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], w, mut v) }
-        if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, w, mut v) }
+        v.row("root", ui.Box { h: .Fill, style: root }) { mut v => arrange(s, "window", w, h, mut v) }
+        if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
+        if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
     }
 }

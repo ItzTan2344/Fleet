@@ -247,6 +247,21 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
         }
         "attach" => { attach(mut a.s, whole(a.root, rest)); paint(mut a.s, mut g) }
         "drop" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .Dropped([whole(a.root, rest)]), mut cmds); paint(mut a.s, mut g) }
+        "look" => {
+            try { std.sys.Fs.write_atomic(fleet.store.look_path(a.s.dir), rest)? } catch { e => fail stuck("Could not write the look: ${e}") }
+            // As the next message a second later would.
+            refresh_look(mut a.s)
+            paint(mut a.s, mut g)
+        }
+        "expect-order" => {
+            let all = seen(g)
+            let names = rest.split(" | ")
+            for i in 1..names.len() {
+                let one = all[find(all, names[i - 1]) ?? fail stuck("Not on screen: ${names[i - 1]}")].clone()
+                let two = all[find(all, names[i]) ?? fail stuck("Not on screen: ${names[i]}")].clone()
+                if one.x + one.w > two.x + 0.5 && one.y + one.h > two.y + 0.5 { fail stuck("${names[i]} is neither right of nor below ${names[i - 1]}") }
+            }
+        }
         "type" => feed(mut a, mut g, .Commit { text: rest })
         "key" => { let (key, mods) = key_of(rest)?; feed(mut a, mut g, .Key { key, mods }) }
         "click" => {

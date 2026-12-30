@@ -35,4 +35,7 @@ Fleet writes `%LOCALAPPDATA%\Fleet\settings.json` on first start. Edit it to cha
 the model lists and how long an agent stays ready, then restart Fleet. Delete a line to get its default back.
 Chats are saved next to it as plain JSON.
 
+Or ask an agent in any chat: "make the Send button bigger", "move the sidebar to the right", "hide the usage line". It changes
+`look\look.json` in the same folder and the window follows about a second later. `GUIDE.md` there lists everything that can change.
+
 See [MAP.md](MAP.md) for what is done and what comes next, and [docs/design.md](docs/design.md) for the reasons. [MIT license](LICENSE).

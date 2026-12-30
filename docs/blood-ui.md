@@ -48,6 +48,7 @@ v.on_input { move e => match e.kind { .. } }       returns .Send(msg), .Take (sw
   `.Cancel`, `.Leave`, `.Wheel { dx, dy, precise }`, `.Key { key, repeat }`, `.Text { text }`, `.Composing { text, caret }`, `.Focus`, `.Blur`.
   End the match with `_ => .Pass`.
 - `ui.Mods { cmd, shift, opt, ctrl }`. **Ctrl on Windows is `cmd`.** Letters are `.Char { ch: 'c' }`, F2 is `.F { n: 2u8 }`.
+- **`on_input` on a box with `on_click` swallows the click.** Handle `.Down` in `on_input` instead, as the model button does.
 - **Put `on_input` for a `v.list` after the list closes.** Inside it does nothing.
 - Dragging: `.Down` sends a message that sets a `held` flag, `.Move` acts while it is set, `.Up` and `.Cancel` clear it.
   `effort_bar` in `draw.blood` is the shortest example.

@@ -1,0 +1,58 @@
+namespace fleet.store
+
+fn problems(text: str) -> str { std.text.join(with_look(Theme {}, text).1, "\n") }
+
+test "a look changes only what it names, and one button without the others" {
+    let base = Theme { primary: "#111111", radius: 3.0 }
+    let (t, wrong) = with_look(base, "{\"text\":\"#ff0000\",\"parts\":{\"button\":{\"height\":36,\"color\":\"#00ff00\"},\"send\":{\"height\":50}}}")
+    assert wrong.is_empty()
+    assert t.text == "#ff0000" && t.primary == "#111111" && t.radius == 3.0
+    assert t.height_of("send") == 50.0 && t.height_of("attach") == 36.0
+    assert t.part("send").color == "#00ff00"
+    assert t.height_of("chat_row") == Theme {}.sidebar_row_height
+    assert with_look(base, "").0 == base && with_look(base, "{}").0 == base
+}
+
+test "a moved piece leaves its normal place, and one left out is hidden" {
+    let (t, wrong) = with_look(Theme {}, "{\"layout\":{\"window\":[\"main\",\"sidebar\"],\"header\":[\"title\",\"space\",\"send\"],\"main\":[\"header\",\"conversation\",\"status\",\"question\",\"composer\",\"mine\"],\"mine\":[\"model\",\"space\",\"project\"]}}")
+    assert wrong.is_empty()
+    assert !t.pieces("tools").contains("send") && !t.pieces("tools").contains("model") && t.pieces("tools").contains("attach")
+    assert t.has("header", "send") && !t.has("header", "delete") && t.is_bar("mine")
+}
+
+test "a look says what is wrong with it" {
+    assert problems("{\"text\":").contains("not valid JSON")
+    assert problems("{\"txt\":\"#ffffff\"}").contains("\"txt\" is not an option")
+    assert problems("{\"text\":\"red\"}").contains("must be a color")
+    assert problems("{\"font_size\":0}").contains("from 6 to 48")
+    assert problems("{\"parts\":{\"sned\":{}}}").contains("no part \"sned\"")
+    assert problems("{\"parts\":{\"title\":{\"height\":9}}}").contains("takes color")
+    assert problems("{\"parts\":{\"send\":{\"height\":\"big\"}}}").contains("height")
+    assert problems("{\"parts\":{\"send\":{\"font\":\"comic\"}}}").contains("regular, medium")
+    assert problems("{\"layout\":{\"header\":[\"title\",\"title\"]}}").contains("placed twice")
+    assert problems("{\"layout\":{\"header\":[\"titel\"]}}").contains("neither a piece")
+    assert problems("{\"layout\":{\"main\":[\"conversation\",\"composer\",\"status\"]}}").contains("\"question\" has to stay")
+    assert problems("{\"layout\":{\"header\":[\"draft\"]}}").contains("only be in composer")
+    assert problems("{\"layout\":{\"mine\":[\"send\"]}}").contains("in no place")
+    assert problems("{\"parts\":{\"status\":{\"hidden\":true}}}").contains("not \"hidden\"")
+    assert problems("{\"parts\":{\"header\":{\"hidden\":true}},\"layout\":{\"header\":[\"note\"]}}").contains("cannot be hidden while")
+}
+
+test "the example in the guide is a good look, and every part and place has a name of its own" {
+    let text = guide("d", "fleet.exe")
+    let from = text.find("    {\n")?
+    let to = text.find("\n    }\n")?
+    assert problems(text[from..to + 6]) == ""
+    let seen: Vec<str> = []
+    for p in parts() { assert !seen.contains(p.name); seen.push(p.name.clone()); assert text.contains("`${p.name}`") }
+}
+
+test "the guide follows the program, and a look is never overwritten" {
+    provide { std.sys.MemFs } {
+        prepare_look("d", "a.exe")?
+        std.sys.Fs.write_atomic(look_path("d"), "{\"radius\":1}")?
+        prepare_look("d", "b.exe")?
+        assert std.sys.Fs.read_text(look_path("d"))? == "{\"radius\":1}"
+        assert std.sys.Fs.read_text(guide_path("d"))?.contains("b.exe")
+    }
+}
