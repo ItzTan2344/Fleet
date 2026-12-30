@@ -1,0 +1,58 @@
+/// Windows keeps the normal rectangle even while maximized or minimized.
+namespace fleet.app
+
+fn placement(window: u64) -> Option<fleet.store.Placement> needs { DropSys } {
+    let data: [i32; 11] = [0; 11]
+    data[0] = 44
+    if DropSys.position(window, mut data) == 0 { return .None }
+    .Some(fleet.store.Placement {
+        left: data[7], top: data[8], right: data[9], bottom: data[10],
+        maximized: data[2] == 3 || (data[2] == 2 && (data[1] & 2) != 0)
+    })
+}
+
+fn restore_window(window: u64, p: fleet.store.Placement) needs { DropSys } {
+    if p.right <= p.left || p.bottom <= p.top { return }
+    // SetWindowPlacement moves an off-screen rectangle back onto a connected display.
+    let data: [i32; 11] = [44, 0, if p.maximized { 3 } else { 1 }, -1, -1, -1, -1, p.left, p.top, p.right, p.bottom]
+    let _ = DropSys.restore(window, data)
+}
+
+const TRAY_CLICK: u32 = 0x8002
+
+/// NOTIFYICONDATAW through dwInfoFlags (version 2 on Win64).
+@repr(C)
+pub struct TrayIcon {
+    size: u32 = 952
+    window: u64
+    id: u32 = 1
+    flags: u32 = 0
+    callback: u32 = TRAY_CLICK
+    icon: u64 = 0
+    tip: [u16; 128] = [0; 128]
+    state: u32 = 0
+    mask: u32 = 0
+    body: [u16; 256] = [0; 256]
+    timeout: u32 = 0
+    title: [u16; 64] = [0; 64]
+    info: u32 = 1
+}
+
+fn notify(window: u64, notice: str) needs { DropSys } {
+    let data = TrayIcon { window, flags: 16 }
+    let title = std.sys.utf8_to_utf16_nul("Fleet")
+    let body = std.sys.utf8_to_utf16_nul(notice)
+    for i in 0..title.len() { data.title[i] = title[i] }
+    for i in 0..body.len() { data.body[i] = body[i] }
+    // Update an existing icon, or add it with the first notification.
+    if DropSys.tray(1, data) == 0 {
+        data.flags = 19
+        data.icon = DropSys.icon(DropSys.module(0), 1)
+        if data.icon == 0 { data.icon = DropSys.icon(0, 32512) }
+        let _ = DropSys.tray(0, data)
+    }
+}
+
+fn remove_icon(window: u64) needs { DropSys } {
+    let _ = DropSys.tray(2, TrayIcon { window })
+}

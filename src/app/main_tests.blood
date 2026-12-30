@@ -94,6 +94,7 @@ test "stopping a reply marks it and what was running" {
         finish(mut s, "a")
         let said = fleet.store.load_chat("d", "a")?
         assert said[0].progress is .Failed && said[1].text == "[Stopped]"
+        assert s.notices.is_empty()
         assert !s.chats[0].busy && !s.chats[0].stopping
     }
 }

@@ -255,6 +255,10 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
         "wheel" => { let n = numbers(rest, 3)?; feed(mut a, mut g, .Wheel { x: n[0], y: n[1], dy: n[2] }) }
         "wait" => { let most = if rest.is_empty() { 60.0f32 } else { numbers(rest, 1)?[0] }; pass(mut a, mut g, most, true)? }
         "sleep" => { let n = numbers(rest, 1)?; pass(mut a, mut g, n[0], false)? }
+        "expect-notice" => {
+            let got = a.s.notices.remove(0) ?? fail stuck("Missing notification: ${rest}")
+            if got != rest { fail stuck("Expected ${rest}, got ${got}") }
+        }
         "expect" => if !shows(g, rest) { fail stuck("Not on screen: ${rest}") }
         "expect-not" => if shows(g, rest) { fail stuck("Still on screen: ${rest}") }
         "expect-file" | "expect-missing" => {

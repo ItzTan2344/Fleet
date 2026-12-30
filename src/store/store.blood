@@ -1,5 +1,5 @@
 /// Everything Fleet remembers, as plain JSON files in one folder:
-/// `settings.json`, `library.json` and `chats/<id>.json`.
+/// `settings.json`, `window.json`, `library.json` and `chats/<id>.json`.
 namespace fleet.store
 
 @derive(Eq, Show, std.Json)
@@ -222,6 +222,23 @@ priv fn read<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { s
         fail std.sys.io(.Invalid, path)
     } }
     .Some(value)
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Placement {
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+    pub maximized: bool
+}
+
+pub fn load_window(dir: str) -> Option<Placement> needs { std.sys.Fs } fails { std.sys.IoError } {
+    read<Placement>("${dir}/window.json")?
+}
+
+pub fn save_window(dir: str, bounds: Placement) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("${dir}/window.json", std.json.encode(bounds))?
 }
 
 pub fn load_library(dir: str) -> Library needs { std.sys.Fs } fails { std.sys.IoError } {
