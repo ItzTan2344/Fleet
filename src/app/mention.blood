@@ -1,0 +1,188 @@
+/// Typing `@` in the message box opens a pop-up to mention and attach a project file.
+namespace fleet.app
+
+const MENTION_LIMIT: u64 = 50
+const MENTION_WALK_CAP: u64 = 3000
+
+struct Mention {
+    open: bool = false
+    /// Project (or own-copy) folder `files` came from.
+    folder: str = ""
+    /// Relative file paths using `/` separators.
+    files: Vec<str> = []
+    loading: bool = false
+    /// Byte offset of `@` in the draft, and the filter text after it.
+    start: u64 = 0
+    query: str = ""
+    /// Highlighted row in `shown`.
+    at: u64 = 0
+    /// Filtered and ranked paths currently shown.
+    shown: Vec<str> = []
+    /// Byte offset of an `@` dismissed with Escape, so it stays closed until edited away.
+    dismissed: Option<u64> = .None
+}
+
+fn is_mention_boundary(b: u8) -> bool {
+    b == ' ' || b == '\n' || b == '\r' || b == '\t' || b == '(' || b == '[' || b == '"' || b == '\''
+}
+
+/// Finds an active `@query` token ending at `caret`, returning `(at_byte, query)`.
+fn mention_token(text: str, caret: u64) -> Option<(u64, str)> {
+    let end = std.num.min<u64>(caret, text.len())
+    let i = end
+    while i > 0 {
+        let b = text.byte(i - 1)
+        if b == '@' {
+            if i == 1 || is_mention_boundary(text.byte(i - 2)) {
+                return .Some((i - 1, text[i..end].clone()))
+            }
+            return .None
+        }
+        if b == ' ' || b == '\n' || b == '\r' || b == '\t' { return .None }
+        i -= 1
+    }
+    .None
+}
+
+fn base_name(path: str) -> str {
+    try { let i = path.rfind("/")?; path[i + 1..path.len()].clone() } catch { std.NotFound { .. } => path.clone() }
+}
+
+/// Filters and ranks relative paths for `query`: filename prefix, then filename contains, then path contains.
+fn rank_mentions(files: Vec<str>, query: str) -> Vec<str> {
+    let q = std.text.lower(query.replace("\\", "/"))
+    let b0: Vec<str> = []
+    let b1: Vec<str> = []
+    let b2: Vec<str> = []
+    for f in files {
+        if q.is_empty() {
+            b0.push(f.clone())
+            if b0.len() >= MENTION_LIMIT { break }
+            continue
+        }
+        let lo = std.text.lower(f)
+        let name = base_name(lo)
+        if name.starts_with(q) { b0.push(f.clone()) }
+        else if name.contains(q) { b1.push(f.clone()) }
+        else if lo.contains(q) { b2.push(f.clone()) }
+    }
+    let out: Vec<str> = []
+    for bucket in [b0, b1, b2] {
+        for f in bucket {
+            if out.len() >= MENTION_LIMIT { return out }
+            out.push(f.clone())
+        }
+    }
+    out
+}
+
+fn skip_dir(name: str) -> bool {
+    name == ".git" || name == "node_modules" || name == "target" || name == "build" || name == "dist" || name == ".venv" || name == "__pycache__" || name == ".next" || name == ".cache" || name == "vendor"
+}
+
+/// Fallback directory walk when a folder is not a git repository (or in tests).
+fn walk_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let stack: Vec<(str, str)> = [(root.clone(), "")]
+    while !stack.is_empty() && out.len() < MENTION_WALK_CAP {
+        let (dir, prefix) = stack.pop() ?? break
+        let entries = std.sys.Fs.list(dir) ?? continue
+        for e in entries {
+            if e.name.is_empty() { continue }
+            let rel = if prefix.is_empty() { e.name.clone() } else { "${prefix}/${e.name}" }
+            if e.kind is .Dir {
+                if !skip_dir(e.name) { stack.push(("${dir}\\${e.name}", rel)) }
+            } else if e.kind is .File {
+                out.push(rel)
+                if out.len() >= MENTION_WALK_CAP { break }
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+fn clear_mention(mut s: State) {
+    s.mention = Mention {}
+}
+
+fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
+    let (p, c) = s.lib.find(s.lib.open) ?? { clear_mention(mut s); return }
+    let (text, caret) = s.draft.shown()
+    let (start, query) = mention_token(text, caret) ?? {
+        s.mention.open = false
+        s.mention.dismissed = .None
+        s.mention.shown = []
+        return
+    }
+    if s.mention.dismissed is .Some(at) && at == start {
+        s.mention.open = false
+        return
+    }
+    s.mention.dismissed = .None
+    s.mention.open = true
+    s.mention.start = start
+    if s.mention.query != query {
+        s.mention.query = query.clone()
+        s.mention.at = 0
+    }
+    s.picker = false
+    s.chat_picker = false
+    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    if s.mention.folder != folder {
+        s.mention.folder = folder.clone()
+        s.mention.files = []
+        s.mention.loading = true
+        let cmd = git(folder, ["ls-files", "--cached", "--others", "--exclude-standard"])
+        if !start_job(mut s, mut jobs, .MentionFiles(folder.clone()), cmd) {
+            s.mention.loading = false
+            s.mention.files = walk_files(folder)
+        }
+    }
+    s.mention.shown = rank_mentions(s.mention.files, s.mention.query)
+    if s.mention.shown.is_empty() { s.mention.at = 0 }
+    else if s.mention.at >= s.mention.shown.len() { s.mention.at = s.mention.shown.len() - 1 }
+}
+
+fn mention_loaded(mut s: State, folder: str, ok: bool, said: str) needs { std.sys.Fs } {
+    if s.mention.folder != folder { return }
+    s.mention.loading = false
+    if ok {
+        let files: Vec<str> = []
+        for line in said.lines() {
+            let clean = line.trim().replace("\\", "/")
+            if !clean.is_empty() { files.push(clean) }
+        }
+        s.mention.files = files
+    } else {
+        s.mention.files = walk_files(folder)
+    }
+    s.mention.shown = rank_mentions(s.mention.files, s.mention.query)
+    if s.mention.shown.is_empty() { s.mention.at = 0 }
+    else if s.mention.at >= s.mention.shown.len() { s.mention.at = s.mention.shown.len() - 1 }
+}
+
+fn move_mention(mut s: State, down: bool) {
+    let n = s.mention.shown.len()
+    if n == 0 { return }
+    if down { s.mention.at = (s.mention.at + 1) % n }
+    else { s.mention.at = if s.mention.at == 0 { n - 1 } else { s.mention.at - 1 } }
+}
+
+fn pick_mention(mut s: State, rel: str) {
+    let (_, caret) = s.draft.shown()
+    let from = std.num.min<u64>(s.mention.start, caret)
+    s.draft.composing = ""
+    s.draft.sel = ui.doc.Selection { anchor: from, caret }
+    s.draft.put("${rel} ")
+    let wrap = s.wrap()
+    s.draft.reveal(wrap)
+    if !s.mention.folder.is_empty() {
+        attach(mut s, "${s.mention.folder}\\${rel.replace("/", "\\")}")
+    }
+    s.mention.open = false
+    s.mention.shown = []
+    s.mention.query = ""
+    s.mention.at = 0
+    s.mention.dismissed = .None
+}

@@ -41,6 +41,11 @@ pub fn parse(method: str, params: std.json.Value) -> Vec<fleet.agent.Event> {
         "item/completed" => ended(item)
         "thread/tokenUsage/updated" => token_usage(fleet.agent.at(params, "tokenUsage"))
         "thread/compacted" => [.Compacted { before: 0, after: 0 }]
+        "thread/name/updated" => {
+            let name = fleet.agent.text_at(params, "threadName").trim().clone()
+            let t = if !name.is_empty() { name } else { fleet.agent.text_at(params, "name").trim().clone() }
+            if t.is_empty() { [] } else { [.Title(t)] }
+        }
         "account/rateLimits/updated" => rate_limits(fleet.agent.at(params, "rateLimits"))
         "turn/plan/updated" => {
             let steps: Vec<fleet.agent.Step> = []

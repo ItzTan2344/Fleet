@@ -70,12 +70,18 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   URLs and network shares are never loaded.
 - **One place for the agent's to-do list.** Updates from Claude (`TodoWrite`), Codex (`turn/plan/updated`), and Antigravity
   (`plan` / `update_steps`) replace a single collapsible card above the message box and are saved with the chat list.
-- **A link never runs anything.** An agent wrote it, so a file is shown in its folder instead of opened: it could be a
-  program. Only web pages (`http`, `https`) and files on this computer work. A file on another computer is refused,
+- **A link never runs anything.** An agent wrote it, so files are shown in their folder instead of opened: they could be
+  programs. Web pages (`http`, `https`) and local HTML pages (`.html`, `.htm`) open in the default browser; agents can also
+  save and open an HTML page or chart through the `open_page` tool. A file on another computer is refused,
   because asking for it alone can send that computer the user's Windows login. Bare `http://` and `https://` web
   addresses are clickable too, without eating trailing punctuation.
 - **Own message box.** Blood's one-line field drops line breaks and its larger editor does not take keys on Windows,
-  so Fleet draws the box itself. Enter sends, Shift+Enter starts a new line, and it scrolls after 8 lines.
+  so Fleet draws the box itself. Enter sends, Shift+Enter starts a new line, and it scrolls after 8 lines. Typing `@`
+  opens a pop-up of project files (from `git ls-files`, falling back to a bounded directory walk) so a file can be
+  mentioned and attached without opening the file picker.
+- **Cleaner chat titles.** New chats skip fenced code blocks, markdown prefixes, and conversational filler openings when
+  deriving a title from the first message. Agents can also update a chat's title (via Codex's `thread/name/updated` event
+  or the `rename_chat` tool); a title the user renamed by hand is never overwritten automatically.
 - **Removing a project only hides it.** Its folder and chats stay, and adding the folder again brings the chats back.
   A project with a reply in progress cannot be removed.
 - **Deleting a chat is final** and also stops its Claude. The list is saved before the file goes, so a crash in

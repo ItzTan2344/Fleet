@@ -48,7 +48,7 @@ pub fn antigravity_server(program: str, dir: str, chat_id: str, allow_delegate: 
     "{\"name\":\"fleet\",\"command\":${fleet.agent.quote(program)},\"args\":${args_json(dir, chat_id, allow_delegate)},\"env\":[]}"
 }
 
-const READ_TOOLS: str = r##"{"name":"list_chats","description":"Lists chats in Fleet. Defaults to the current project; pass project=\"all\" to list across all projects.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Filter by project path or folder name, or \"all\" for every project."},"query":{"type":"string","description":"Filter chats whose title contains this text."},"limit":{"type":"integer","description":"Maximum number of chats to return (default 20, max 100)."},"settled":{"type":"boolean","description":"List the settled chats instead: finished ones that were put away. The one settled first comes first."}}}},{"name":"read_chat","description":"Reads the transcript of another chat in Fleet, settled or not, by its chat_id (from list_chats, delegate_task, or an attached chat reference).","inputSchema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The ID of the chat to read."},"tail":{"type":"integer","description":"Return the last N messages (default 20, max 200)."},"include_tools":{"type":"boolean","description":"Include detailed tool outputs (default false)."}},"required":["chat_id"]}},{"name":"customize_fleet","description":"Call this first when the user wants Fleet itself, the chat app this conversation is in, to look different: colors, themes, sizes, spacing, one button or part, labels, or moving, hiding and regrouping parts of its window. Returns the guide with every option, where the look file is, what is in it now, and any mistakes in it. Edit that file with your own file tools; the open window follows within about a second. Call it again after editing to see whether the look was accepted.","inputSchema":{"type":"object","properties":{}}}"##
+const READ_TOOLS: str = r##"{"name":"list_chats","description":"Lists chats in Fleet. Defaults to the current project; pass project=\"all\" to list across all projects.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Filter by project path or folder name, or \"all\" for every project."},"query":{"type":"string","description":"Filter chats whose title contains this text."},"limit":{"type":"integer","description":"Maximum number of chats to return (default 20, max 100)."},"settled":{"type":"boolean","description":"List the settled chats instead: finished ones that were put away. The one settled first comes first."}}}},{"name":"read_chat","description":"Reads the transcript of another chat in Fleet, settled or not, by its chat_id (from list_chats, delegate_task, or an attached chat reference).","inputSchema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The ID of the chat to read."},"tail":{"type":"integer","description":"Return the last N messages (default 20, max 200)."},"include_tools":{"type":"boolean","description":"Include detailed tool outputs (default false)."}},"required":["chat_id"]}},{"name":"customize_fleet","description":"Call this first when the user wants Fleet itself, the chat app this conversation is in, to look different: colors, themes, sizes, spacing, one button or part, labels, or moving, hiding and regrouping parts of its window. Returns the guide with every option, where the look file is, what is in it now, and any mistakes in it. Edit that file with your own file tools; the open window follows within about a second. Call it again after editing to see whether the look was accepted.","inputSchema":{"type":"object","properties":{}}},{"name":"open_page","description":"Opens an HTML page or chart in the user's default browser. Pass either html (saved under this chat's files folder) or path (an existing local .html or .htm file). Returns the file path so you can also link it in your reply.","inputSchema":{"type":"object","properties":{"html":{"type":"string","description":"Complete HTML document to save and open in the browser."},"path":{"type":"string","description":"Path to an existing local .html or .htm file to open in the browser."},"name":{"type":"string","description":"Optional filename (without folder) when saving html, e.g. \"chart.html\"."}}}},{"name":"rename_chat","description":"Sets a concise, descriptive title for the current chat (or another chat_id) in Fleet.","inputSchema":{"type":"object","properties":{"title":{"type":"string","description":"Short descriptive title (up to 60 characters)."},"chat_id":{"type":"string","description":"Optional chat ID to rename; defaults to the current chat."}},"required":["title"]}}"##
 
 const DELEGATE_TOOLS: str = r##",{"name":"delegate_task","description":"Delegates a task to a child coding agent in Fleet and gets its result back. The child sees nothing of this conversation, so task must include all context it needs. In mode=\"async\" (default), returns immediately with taskId and Fleet delivers the result back to you when the child finishes. In mode=\"wait\", waits up to timeout_ms (default 30000, max 45000) and returns the result directly if finished in time.","inputSchema":{"type":"object","properties":{"task":{"type":"string","description":"Clear task description for the child agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Agent to run (defaults to this chat's agent)."},"model":{"type":"string","description":"Optional model name."},"effort":{"type":"string","description":"Optional effort level (low, medium, high, max)."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch from the last commit."},"mode":{"type":"string","enum":["async","wait"],"description":"\"async\" (default) returns taskId immediately; \"wait\" waits for completion up to timeout_ms."},"timeout_ms":{"type":"integer","description":"Wait timeout in milliseconds when mode is \"wait\" (default 30000, max 45000)."},"title":{"type":"string","description":"Optional short title for the child chat."}},"required":["task"]}},{"name":"task_status","description":"Checks the status and final summary of a delegated task by its task_id. Do not poll in a loop; Fleet delivers async results automatically.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"task_cancel","description":"Stops a running delegated task by its task_id.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"start_chat","description":"Starts a new top-level chat in Fleet for the user, with another coding agent working on the same project. Use it only when the user asks for a new chat. Its reply is for the user and does not come back here; use delegate_task when you want the result back.","inputSchema":{"type":"object","properties":{"message":{"type":"string","description":"The first message to the new agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Left out: the same agent as this one."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch, from the last commit, instead of the project folder."}},"required":["message"]}}"##
 
@@ -312,12 +312,78 @@ priv fn start_chat_call(ctx: Ctx, args: std.json.Value) -> str {
     said("Fleet is starting the chat. The user can follow it there.", false)
 }
 
+priv fn safe_html_name(raw: str, fallback: str) -> str {
+    let out = ""
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.'
+        if ok && !(b == '.' && (out.is_empty() || out.ends_with("."))) { out.push(raw[i..i + 1]) }
+    }
+    while out.ends_with(".") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { out = fallback.clone() }
+    let lo = std.text.lower(out)
+    if !lo.ends_with(".html") && !lo.ends_with(".htm") { out.push(".html") }
+    out
+}
+
+priv fn open_page(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let html = fleet.agent.text_at(args, "html")
+    let raw_path = fleet.agent.text_at(args, "path").trim().clone()
+    let req_id = try { std.Uuid.v7()?.text() } catch { e => return said("Could not create request ID: ${e}", true) }
+    let file_path = if !html.is_empty() {
+        let tail = if req_id.len() > 8 { req_id[req_id.len() - 8..req_id.len()].clone() } else { req_id.clone() }
+        let file = safe_html_name(fleet.agent.text_at(args, "name").trim(), "page-${tail}")
+        let folder = fleet.store.files_path(ctx.dir, if ctx.chat_id.is_empty() { "pages" } else { ctx.chat_id })
+        try { std.sys.Fs.make_dir_all(folder)? } catch { e => return said("Could not create folder: ${e}", true) }
+        let full = "${folder}\\${file}"
+        try { std.sys.write_text(full, html)? } catch { e => return said("Could not save page: ${e}", true) }
+        full
+    } else if !raw_path.is_empty() {
+        let p = raw_path.replace("/", "\\")
+        let whole = p.len() > 3 && p.byte(1) == ':' && p.byte(2) == '\\'
+        if !whole && !p.starts_with("\\") && !ctx.chat_id.is_empty() {
+            if (fleet.store.load_library(ctx.dir) ?? fleet.store.Library {}).find(ctx.chat_id) is .Some((pi, ci)) {
+                let lib = fleet.store.load_library(ctx.dir) ?? fleet.store.Library {}
+                let base = if !lib.projects[pi].chats[ci].folder.is_empty() { lib.projects[pi].chats[ci].folder } else { lib.projects[pi].path }
+                p = "${base}\\${p}".replace("\\.\\", "\\")
+            }
+        }
+        let lo = std.text.lower(p)
+        if !lo.ends_with(".html") && !lo.ends_with(".htm") { return said("open_page only opens .html or .htm files.", true) }
+        if !(std.sys.Fs.exists(p) ?? false) { return said("File not found: ${p}", true) }
+        p
+    } else {
+        return said("Give html or path.", true)
+    }
+    try { fleet.store.write_task_request(ctx.dir, fleet.store.TaskRequest { id: req_id.clone(), kind: "open_page", from: ctx.chat_id.clone(), task: file_path.clone() })? } catch { e => return said("Could not reach Fleet: ${e}", true) }
+    let reply = wait_reply(ctx.dir, req_id) ?? return said("{\"path\":${fleet.agent.quote(file_path)},\"opened\":false,\"note\":\"Saved, but Fleet did not respond in time.\"}", false)
+    if !reply.ok { return said(if reply.error.is_empty() { "Could not open page." } else { reply.error }, true) }
+    said("{\"path\":${fleet.agent.quote(file_path)},\"opened\":true}", false)
+}
+
+priv fn rename_chat(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let title = fleet.agent.text_at(args, "title").trim().clone()
+    if title.is_empty() { return said("title is required.", true) }
+    let target = fleet.agent.text_at(args, "chat_id").trim().clone()
+    let chat_id = if target.is_empty() { ctx.chat_id.clone() } else { target }
+    if chat_id.is_empty() { return said("chat_id is required.", true) }
+    let req_id = try { std.Uuid.v7()?.text() } catch { e => return said("Could not create request ID: ${e}", true) }
+    try { fleet.store.write_task_request(ctx.dir, fleet.store.TaskRequest { id: req_id.clone(), kind: "rename", from: ctx.chat_id.clone(), task_id: chat_id.clone(), title: title.clone() })? } catch { e => return said("Could not reach Fleet: ${e}", true) }
+    let reply = wait_reply(ctx.dir, req_id) ?? return said("Fleet did not respond in time.", true)
+    if !reply.ok { return said(if reply.error.is_empty() { "Could not rename chat." } else { reply.error }, true) }
+    said("{\"chatId\":${fleet.agent.quote(chat_id)},\"title\":${fleet.agent.quote(reply.status)}}", false)
+}
+
 priv fn call(ctx: Ctx, params: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let args = fleet.agent.at(params, "arguments")
     match fleet.agent.text_at(params, "name") {
         "list_chats" => list_chats(ctx, args)
         "read_chat" => read_chat(ctx, args)
         "customize_fleet" => customize(ctx)
+        "open_page" => open_page(ctx, args)
+        "rename_chat" => rename_chat(ctx, args)
         "delegate_task" => delegate_task(ctx, args)
         "task_status" => task_status(ctx, args)
         "task_cancel" => task_cancel(ctx, args)

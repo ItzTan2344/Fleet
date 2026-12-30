@@ -93,6 +93,10 @@ enum Msg {
     /// Open a pop-up beside the button that is here.
     PickerAt(Anchor)
     ChatPickerAt(Anchor)
+    /// Pick a project file from the `@` mention pop-up, move selection, or close it.
+    MentionPick(str)
+    MentionMove(bool)
+    MentionClose
 }
 
 /// A place in the conversation: a line, and how far across it. `draw` turns that into a character.
@@ -196,6 +200,8 @@ struct State {
     picker: bool = false
     /// Whether the pop-up for attaching another chat is open.
     chat_picker: bool = false
+    /// Pop-up state for `@` project file mentions in the message box.
+    mention: Mention = Mention {}
     /// Delegated task results waiting to be delivered to their parent chats.
     pending_results: Vec<PendingResult> = []
     /// Whether the usage panel at the bottom of the sidebar is open.
@@ -405,6 +411,7 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
         take_draft(mut s)
         save_drafts(mut s)
         s.chat_picker = false
+        clear_mention(mut s)
         save_library(mut s)
     }
 }
@@ -422,6 +429,7 @@ fn new_chat(mut s: State, p: u64) needs { std.sys.Fs, std.sys.Random, std.sys.Cl
 fn rename(mut s: State) needs { std.sys.Fs } {
     if s.header is .Renaming(name) && !name.trim().is_empty() && s.lib.find(s.lib.open) is .Some((p, c)) {
         s.lib.projects[p].chats[c].title = name.trim().clone()
+        s.lib.projects[p].chats[c].custom_title = true
         save_library(mut s)
     }
     s.header = .Title
@@ -742,6 +750,7 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
     let _ = s.drafts.remove(id)
     s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
     s.chat_picker = false
+    clear_mention(mut s)
     s.up = 0.0
 }
 
@@ -853,6 +862,14 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
         }
         return false
     }
+    if event is .Title(title) {
+        let clean = title.trim().clone()
+        if !clean.is_empty() && s.lib.find(id) is .Some((p, c)) && !s.lib.projects[p].chats[c].custom_title {
+            s.lib.projects[p].chats[c].title = fleet.store.short(clean, 60)
+            save_library(mut s)
+        }
+        return false
+    }
     let at = s.chat_at(id) ?? return true
     s.chats[at].unsaved = true
     match event {
@@ -901,7 +918,7 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             false
         }
         // `pump` has already acted on it.
-        .Start { .. } | .Context { .. } | .Usage(_) | .Plan(_) => false
+        .Start { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Title(_) => false
         .Failed(why) => {
             // After a normal end, a tool that never reported back is work the agent left running.
             s.chats[at].failed = true
@@ -971,8 +988,40 @@ fn poll_tasks(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.
             "delegate" => delegate_chat(mut s, mut runs, mut jobs, req)
             "cancel" => cancel_task(mut s, mut runs, req)
             "settle" | "restore" | "delete_settled" => sort_chats(mut s, mut runs, mut jobs, req)
+            "open_page" => open_page_task(mut s, mut jobs, req)
+            "rename" => rename_chat_task(mut s, req)
             _ => { let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: false, error: "Unknown request kind: ${req.kind}" }) }
         }
+    }
+}
+
+fn rename_chat_task(mut s: State, req: fleet.store.TaskRequest) needs { std.sys.Fs } {
+    let target = if req.task_id.is_empty() { req.from.clone() } else { req.task_id.clone() }
+    let title = fleet.store.short(req.title.trim(), 60)
+    if title.is_empty() { task_err(s.dir, req.id, "The title is empty."); return }
+    let (p, c) = s.lib.find(target) ?? { task_err(s.dir, req.id, "Chat not found: ${target}"); return }
+    s.lib.projects[p].chats[c].title = title.clone()
+    save_library(mut s)
+    let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: title })
+}
+
+fn open_page_task(mut s: State, mut jobs: Vec<Job>, req: fleet.store.TaskRequest) needs { std.sys.Process, std.sys.Fs } {
+    let path = req.task.trim().clone()
+    if !is_html_file(path) { task_err(s.dir, req.id, "Only .html or .htm pages can be opened in the browser."); return }
+    if !(std.sys.Fs.exists(path) ?? false) { task_err(s.dir, req.id, "Page not found: ${path}"); return }
+    if s.own_clipboard is .Some(_) {
+        s.note = "A headless run does not open pages: ${path}"
+        let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: "headless" })
+        return
+    }
+    let cmd = std.sys.command("rundll32")
+    std.sys.arg(mut cmd, "url.dll,FileProtocolHandler")
+    std.sys.arg(mut cmd, path)
+    if start_job(mut s, mut jobs, .Link, cmd) {
+        s.note = ""
+        let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: "opened" })
+    } else {
+        task_err(s.dir, req.id, s.note)
     }
 }
 
@@ -1162,15 +1211,16 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             else { for path in paths { attach(mut s, path) }; cmds.focus(draft_id()) }
         }
         .Detach(i) => { if i < s.draft.files.len() { let _ = s.draft.files.remove(i) ?? "" }; cmds.focus(draft_id()) }
-        .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap) }
-        .Key { key, mods } => edit_draft(mut s, mut jobs, host, key, mods)
-        .Composing(text) => s.draft.composing = move text
+        .Put(text) => { let wrap = s.wrap(); s.draft.put(text); s.draft.reveal(wrap); sync_mention(mut s, mut jobs) }
+        .Key { key, mods } => { edit_draft(mut s, mut jobs, host, key, mods); sync_mention(mut s, mut jobs) }
+        .Composing(text) => { s.draft.composing = move text; sync_mention(mut s, mut jobs) }
         .DraftFocus(on) => { s.draft.focused = on; if !on { s.draft.composing = "" } }
         .Point { at, extend, word } => {
             if word { s.draft.select_word(at) } else { s.draft.place(at, extend) }
             s.draft.held = true
+            sync_mention(mut s, mut jobs)
         }
-        .PointTo(at) => s.draft.place(at, true)
+        .PointTo(at) => { s.draft.place(at, true); sync_mention(mut s, mut jobs) }
         .PointEnd => s.draft.held = false
         .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
         .Send => { send(mut s, mut runs, mut jobs); save_drafts(mut s) }
@@ -1223,8 +1273,11 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             let (_, kept) = restore(mut s, jobs, [id.clone()])
             if kept.is_empty() { open(mut s, id); cmds.focus(draft_id()) } else { s.note = kept[0].clone() }
         }
-        .PickerAt(at) => { s.anchor = at; s.picker = !s.is_busy(s.lib.open); s.chat_picker = false; s.sliding = false }
-        .ChatPickerAt(at) => { s.anchor = at; s.chat_picker = true; s.picker = false }
+        .PickerAt(at) => { s.anchor = at; s.picker = !s.is_busy(s.lib.open); s.chat_picker = false; s.mention.open = false; s.sliding = false }
+        .ChatPickerAt(at) => { s.anchor = at; s.chat_picker = true; s.picker = false; s.mention.open = false }
+        .MentionPick(rel) => { pick_mention(mut s, rel); cmds.focus(draft_id()) }
+        .MentionMove(down) => move_mention(mut s, down)
+        .MentionClose => { s.mention.dismissed = .Some(s.mention.start); s.mention.open = false; cmds.focus(draft_id()) }
         .AskClose => if s.unfinished().is_empty() { s.quit = true } else { s.closing = true; s.picker = false; s.chat_picker = false }
         .Close => s.quit = true
         .StayOpen => { s.closing = false; cmds.focus(draft_id()) }
