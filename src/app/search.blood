@@ -5,6 +5,7 @@ const SEARCH_FLAG: str = "--search-chats"
 
 struct Search {
     open: bool = false
+    in_chat: bool = false
     query: str = ""
     waiting: bool = false
     results: Option<fleet.store.SearchResults> = .None
@@ -20,7 +21,24 @@ fn search_worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 
 fn start_search(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
     let query = s.search.query.trim()
-    if query.is_empty() || jobs.find_index({ j => j.task is .Search(_) }) is .Some(_) { return }
+    if query.is_empty() { return }
+    if s.search.in_chat {
+        let at = s.chat_at(s.lib.open) ?? return
+        let needle = std.text.lower(query)
+        let results = fleet.store.SearchResults {}
+        let messages = s.chats[at].chat.messages
+        for i in 0..messages.len() {
+            let m = messages[i]
+            if !fleet.chat.matches_message(m, needle) { continue }
+            let lines = m.text.lines()
+            let line = lines.find_index({ line => std.text.lower(line).contains(needle) }) ?? 0
+            let title = lines.get_cloned(line) ?? ""
+            if !results.add(fleet.store.SearchHit { id: s.lib.open.clone(), title: fleet.store.short(title, 100), project: "", message: .Some(i) }) { break }
+        }
+        s.search.results = .Some(results)
+        return
+    }
+    if jobs.find_index({ j => j.task is .Search(_) }) is .Some(_) { return }
     save_replies(mut s)
     let cmd = std.sys.command(s.exe)
     for arg in [SEARCH_FLAG, s.dir.clone(), query.clone()] { std.sys.arg(mut cmd, arg) }
@@ -39,32 +57,54 @@ fn search_read(mut s: State, query: str, ok: bool, said: str) {
 
 fn search_id() -> ui.Id { ui.key("window").child("root").child("sidebar").child("query") }
 
-fn search_sidebar(s: State, mut v: ui.View<Msg>) {
+fn jump_to_match(mut s: State, id: str, message: u64, query: str, w: f32, vp_h: f32) {
+    if s.lib.open != id { return }
+    let (p, c, at) = s.open_chat() ?? return
+    let chat = s.chats[at].chat
+    let needle = std.text.lower(query.trim())
+    if message >= chat.messages.len() || !fleet.chat.matches_message(chat.messages[message], needle) { return }
+    let line = chat.match_line(message, needle) ?? return
+    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    let t = s.settings.theme
+    let below: f32 = 0.0
+    for i in line..chat.lines.len() { below += row_height(s, chat, i, folder, w, t) }
+    s.up = std.num.max<f32>(below - chat_view_height(s, vp_h) + t.line_height, 0.0)
+    s.picked = .None
+    s.jumps += 1
+}
+
+fn search_sidebar(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let size = t.part("chat_row").font_size ?? t.small_font_size
     let fits = std.num.max<f32>((t.sidebar_width - pads(t, "sidebar").0 * 2.0 - t.padding * 2.0) / (size * CHAR_WIDTH), 6.0).to_u64()
     let typed = v.style(ui.Style { bg: .Some(color(t.input)), color: .Some(color(t.text)), border: .Some(color(t.input_border)), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0), font: ui.Font.sized(t.small_font_size + 1.0, ui.FACE_REGULAR) })
     let muted = ink(mut v, t.muted, t.small_font_size, false)
-    v.field("query", "Search query", s.search.query, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .SearchQuery(move text) }
+    v.field("query", if s.search.in_chat { "Find in chat query" } else { "Search query" }, s.search.query, ui.FieldSpec { style: typed, h: .Fixed(t.sidebar_row_height) }) { move text => .SearchQuery(move text) }
     v.on_key(.Enter, ui.Mods {}, .RunSearch)
     v.on_key(.Escape, ui.Mods {}, .ShowSearch(false))
     if s.search.waiting { v.text("status", "Searching chats...", muted) }
     else {
-        button_as(mut v, "submit", "submit", Sign { glyph: ICON_SEARCH }, "Search", true, t, false, fleet.store.Part { color: t.link.clone() }, .Fill, .RunSearch)
+        button_as(mut v, "submit", "submit", Sign { glyph: ICON_SEARCH }, if s.search.in_chat { "Find in this chat" } else { "Search" }, true, t, false, fleet.store.Part { color: t.link.clone() }, .Fill, .RunSearch)
         if s.search.error { v.text("error", "Could not search chats", muted) }
     }
     if s.search.results is .Some(results) {
         if results.incomplete { v.text("incomplete", "Some chats could not be read", muted) }
-        if results.hits.is_empty() { v.text("empty", "No matching chats", muted) }
+        if results.hits.is_empty() { v.text("empty", if s.search.in_chat { "No matches in this chat" } else { "No matching chats" }, muted) }
         if results.more { v.text("limit", "Showing first ${results.hits.len()} matches", muted) }
         v.scroll("results", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
             for hit in results.hits {
+                let msg = Msg.SearchPick { id: hit.id.clone(), message: hit.message, w, h }
+                if s.search.in_chat {
+                    let at = hit.message ?? continue
+                    row_item(mut v, "chat_row", "match ${at}", fleet.store.short("${at + 1}. ${hit.title}", fits), t, false, t.padding, msg)
+                    continue
+                }
                 let settled = s.lib.find(hit.id).is_none()
                 let label = if settled { "↩ ${hit.title}" } else { hit.title.clone() }
                 let project = fleet.store.short(hit.project, 12)
                 let title = fleet.store.short(label, std.num.max<u64>(6, fits - std.num.min(fits, project.len())))
                 row_item(mut v, if settled { "settled_row" } else { "chat_row" }, hit.id, "${title} · ${project}", t, hit.id == s.lib.open, t.padding,
-                    if settled { .Restore(hit.id.clone()) } else { .Open(hit.id.clone()) })
+                    msg)
             }
         }
     }
