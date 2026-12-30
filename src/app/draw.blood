@@ -583,10 +583,9 @@ fn header_asks(s: State, mut v: ui.View<Msg>) {
 }
 
 /// The effort levels as a bar with a knob to drag. A click anywhere on it works too, and so do the arrow keys.
-fn effort_bar(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
+fn effort_bar(s: State, levels: Vec<str>, effort: str, w: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
-    let levels = info.agent.efforts()
-    let at = levels.find_index({ e => e == info.effort }) ?? 0
+    let at = levels.find_index({ e => e == effort }) ?? 0
     let step = (w - KNOB) / (levels.len() - 1).to_f32()
     let track = v.style(ui.Style { bg: .Some(color(t.input_border)), radius: 3.0 })
     let full = v.style(ui.Style { bg: .Some(color(t.primary)), radius: 3.0 })
@@ -619,11 +618,12 @@ fn effort_bar(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>)
         }
     }
     if at > 0 { v.key(.Left, ui.Mods {}, .Effort { at: at - 1, held: false }) }
-    v.key(.Right, ui.Mods {}, .Effort { at: at + 1, held: false })
+    if at + 1 < levels.len() { v.key(.Right, ui.Mods {}, .Effort { at: at + 1, held: false }) }
 }
 
 /// Name a Claude model without changing the ID passed to the agent.
 fn model_label(model: str) -> str {
+    if model == "claude-haiku-4-5-20251001" { return "Haiku 4.5" }
     let parts = model.split("-")
     let family = if parts.len() >= 3 && parts[0] == "claude" { parts[1].clone() } else { model.clone() }
     let name = match family {
@@ -672,16 +672,19 @@ fn picker(s: State, info: fleet.store.ChatInfo, mut v: ui.View<Msg>) {
                         for m in models { row_item(mut v, "choice_row", m, model_label(m), t, m == info.model, 0.0, .Model(m.clone())) }
                     }
                 }
-                v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
-                v.row("words", ui.Box { gap: 6.0 }) { mut v =>
-                    v.text("effort", "Effort", muted)
-                    v.text("level", info.effort, strong)
-                }
-                effort_bar(s, info, PICKER_WIDTH - PICKER_PAD * 2.0 - 2.0, mut v)
-                v.row("ends", ui.Box {}) { mut v =>
-                    v.text("low", "Faster", muted)
-                    v.space()
-                    v.text("high", "Smarter", muted)
+                let effort = info.agent.effort_for(info.model, info.effort)
+                if !effort.is_empty() {
+                    v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+                    v.row("words", ui.Box { gap: 6.0 }) { mut v =>
+                        v.text("effort", "Effort", muted)
+                        v.text("level", effort, strong)
+                    }
+                    effort_bar(s, info.agent.efforts(info.model), effort, PICKER_WIDTH - PICKER_PAD * 2.0 - 2.0, mut v)
+                    v.row("ends", ui.Box {}) { mut v =>
+                        v.text("low", "Faster", muted)
+                        v.space()
+                        v.text("high", "Smarter", muted)
+                    }
                 }
             }
             // A click between the choices keeps it open, one beside it closes it.

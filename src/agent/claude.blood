@@ -200,9 +200,13 @@ pub fn start(l: fleet.agent.Link) -> std.sys.PipeChild needs { std.sys.Process }
     for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
               "--include-partial-messages", "--verbose", "--dangerously-skip-permissions",
               // Without this, Claude has no tool to ask the user.
-              "--permission-prompt-tool", "stdio", "--model", l.model.clone(), "--effort", l.effort.clone(),
+              "--permission-prompt-tool", "stdio", "--model", l.model.clone(),
               if l.resume { "--resume" } else { "--session-id" }, l.session.clone()] {
         std.sys.arg(mut cmd, a)
+    }
+    if !l.effort.is_empty() {
+        std.sys.arg(mut cmd, "--effort")
+        std.sys.arg(mut cmd, l.effort)
     }
     if !l.tools.is_empty() {
         for a in ["--mcp-config", "{\"mcpServers\":{\"fleet\":${fleet.tools.server(l.tools, l.tools_dir, l.session, l.allow_delegate)}}}"] { std.sys.arg(mut cmd, a) }

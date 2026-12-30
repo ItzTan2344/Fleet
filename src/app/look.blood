@@ -251,7 +251,10 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             v.on_input { move e => if e.kind is .Down { button, .. } && button is .Left { .Send(.ChatPickerAt(Anchor { x: e.rect.x, y: e.rect.y, h: e.rect.h })) } else { .Pass } }
         }
         "model" => {
-            item(mut v, "model", "${model_label(info.model)} · ${info.effort} ▾", t, false, wide, t.padding, .Picker(true))
+            let effort = info.agent.effort_for(info.model, info.effort)
+            let model = model_label(info.model)
+            let label = if effort.is_empty() { "$model ▾" } else { "$model · ${effort} ▾" }
+            item(mut v, "model", label, t, false, wide, t.padding, .Picker(true))
             v.on_input { move e => if e.kind is .Down { button, .. } && button is .Left { .Send(.PickerAt(Anchor { x: e.rect.x, y: e.rect.y, h: e.rect.h })) } else { .Pass } }
         }
         "context" => context_meter(info, t, mut v)

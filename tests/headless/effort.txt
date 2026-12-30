@@ -41,6 +41,26 @@ expect Effort is max.
 
 project scripts
 click ▾
+click Codex
+key Right
+key Right
+key Right
+key Right
+expect ultra
+click gpt-6.3-astra
+click ▾
+key Right
+key Escape
+expect gpt-6.3-astra · persistent ▾
+say effort at Astra's highest level
+wait 10
+expect Effort is persistent.
+click ▾
+click gpt-6-luna
+expect gpt-6-luna · medium ▾
+
+project tests
+click ▾
 click Antigravity
 key Left
 key Escape
@@ -50,7 +70,18 @@ expect Effort is low.
 click ▾
 key Right
 key Right
+key Right
 key Escape
 say effort two
+wait 10
+expect Effort is xhigh.
+click ▾
+click gemini-4-carbon
+expect gemini-4-carbon · medium ▾
+click ▾
+key Right
+key Right
+key Escape
+say effort at Carbon's highest level
 wait 10
 expect Effort is high.

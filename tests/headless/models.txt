@@ -18,3 +18,12 @@ click ▾
 expect gemini-pro-orchestrator-neon
 expect Sonnet 5.5
 shot models.png
+
+# Claude's Haiku 4.5 has no effort setting.
+project docs
+click ?
+wheel 620 500 1200
+click Haiku 4.5
+expect Haiku 4.5 ?
+click ?
+expect-not Smarter

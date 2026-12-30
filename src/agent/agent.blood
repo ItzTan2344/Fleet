@@ -18,12 +18,34 @@ pub fn Kind.name(k: Kind) -> str {
 /// The effort of a new chat.
 pub const EFFORT: str = "medium"
 
-/// The effort levels that all current models of an agent take, lowest first.
-pub fn Kind.efforts(k: Kind) -> Vec<str> {
+/// Effort levels for this model, lowest first.
+pub fn Kind.efforts(k: Kind, model: str) -> Vec<str> {
+    // shortcut: verified against Codex model/list and agy ACP in Dec 2026, query the agents if their catalogs change.
     match k {
-        .Antigravity => ["low", "medium", "high"]
-        _ => ["low", "medium", "high", "xhigh", "max"]
+        .Claude => match model {
+            "claude-haiku-4-5-20251001" => []
+            "claude-opus-4-6" => ["low", "medium", "high", "max"]
+            _ => ["low", "medium", "high", "xhigh", "max"]
+        }
+        .Codex => match model {
+            "gpt-6.3-astra" => ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+            "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-terra" | "gpt-6.1-sol" | "gpt-6-astra" | "gpt-6-sol" => ["low", "medium", "high", "xhigh", "max", "ultra"]
+            _ => ["low", "medium", "high", "xhigh", "max"]
+        }
+        .Antigravity => match model {
+            "gemini-4-neon" | "gemini-helium" | "gemini-4-hydrogen" => ["low", "medium", "high", "xhigh"]
+            "gemini-pro-orchestrator" | "gemini-pro-orchestrator-neon" => []
+            _ => ["low", "medium", "high"]
+        }
     }
+}
+
+/// Applies a saved preference to the model in use.
+pub fn Kind.effort_for(k: Kind, model: str, selected: str) -> str {
+    let levels = k.efforts(model)
+    if levels.is_empty() { "" }
+    else if levels.contains(selected) { selected.clone() }
+    else { EFFORT.clone() }
 }
 
 /// One usage window reported by an agent, such as a 5-hour or 7-day limit.
@@ -421,7 +443,7 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
             if l.session.is_empty() { return Heard { events: [.Failed("${l.kind.name()} did not open a session")] } }
             if codex { l.begin() } else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.option(l.session, "model", l.model)) } }
         }
-        3 => if !fleet.antigravity.has_efforts(result) { l.begin() }
+        3 => if l.effort.is_empty() || !fleet.antigravity.has_efforts(result) { l.begin() }
             else { Heard { reply: l.request("session/set_config_option", fleet.antigravity.option(l.session, "thought_level", l.effort)) } }
         _ => l.begin()
     }

@@ -122,10 +122,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Claude's built-in choices name exact model generations.** Chats using a Claude alias still follow the agent's
   default for that family. Codex and Antigravity include the models reported by the installed clients. Fleet uses the
   expanded defaults when a settings list still matches the old generated list, and respects customized lists.
-- **Effort is medium until the user drags it,** also in chats saved before Fleet had it, so what the bar shows is always what
-  the agent is told. The levels belong to the agent, not to `settings.json`, because the agents fix them: low to max for Claude and Codex,
-  low to high for Antigravity, where only some models take more. Changing it restarts the agent, as with the model. A level the
-  model does not offer shows as that agent's own error, and an Antigravity model without levels gets none.
+- **Effort defaults to medium.** Fleet offers levels for the selected model. Switching to a model that cannot use the saved
+  effort falls back to medium. Haiku 4.5 and Antigravity orchestrators have no effort control. Unlisted models use the
+  agent's standard range. Changing the effort restarts the agent, as with the model.
 - **One button opens agent, model and effort together,** so the message box stays calm and narrow windows have room. Choosing a
   model closes it. Dragging the effort does not, and it cannot be opened while the agent replies.
 - **Codex starts through a shell,** because npm installs it as a script. That shell runs in Codex's own folder, because in the
