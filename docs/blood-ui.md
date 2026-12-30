@@ -1,6 +1,6 @@
 # Blood window library, as Fleet uses it
 
-Checked against Blood 0.0.26. Read this instead of the library's source. For anything missing, `blood show ui.NAME`
+Checked against Blood 0.0.27. Read this instead of the library's source. For anything missing, `blood show ui.NAME`
 prints one definition with its fields, and `blood show --docs ui.View.NAME` explains one function.
 
 ## Layout

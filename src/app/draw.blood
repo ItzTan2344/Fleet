@@ -807,7 +807,7 @@ fn question_card(s: State, chat: OpenChat, agent: str, w: f32, h: f32, mut v: ui
             v.col_ix(i, if i == 0 { ui.Box { pad: ui.Insets.xy(t.padding, 0.0) } } else { ui.Box { style: if on { taken } else { plain } } }) { mut v =>
                 if i > 0 { v.on_click(.Choose(i - 1)) }
                 for n in 0..rows[i].len() {
-                    v.row_ix(n, ui.Box { h: .Fixed(t.line_height), align: .Center }) { mut v => v.text("t", if on && n == 0 { "✓ ${rows[i][n]}" } else { rows[i][n] }, if i == 0 { strong } else { text }) }
+                    v.row_ix(n, ui.Box { h: .Fixed(t.line_height), align: .Center }) { mut v => v.text("t", if on && n == 0 { "✓ ${rows[i][n]}" } else { rows[i][n].clone() }, if i == 0 { strong } else { text }) }
                 }
             }
         }
