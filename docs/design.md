@@ -43,6 +43,13 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 ## Everyday comfort
 
+- **Background notifications.** Windows shows a notification when an agent asks a question or finishes a reply
+  while another window is in front. Only the event appears, keeping chat text off the desktop. Clicking brings
+  Fleet forward. The temporary notification icon goes away when Fleet returns to the foreground.
+- **Window placement.** The first launch uses the size in `settings.json`. On close, Fleet saves the normal
+  rectangle and maximized state in `window.json` in the same data folder. Windows adjusts for disconnected
+  displays. Closing while minimized never starts the next window minimized.
+
 - **Only the formatting replies really use:** bold, italics, inline code, headings, lists, code blocks, tables and links.
   Tables are laid out in the monospace face with box-drawing dividers so columns line up inside Fleet's fixed-height lines.
   Your own messages are never reformatted. Copying gives the text as shown, without the marks.

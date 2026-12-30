@@ -26,8 +26,8 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
       removed lines, and on click every changed file with its lines. It comes from git, so it also covers what shell
       commands changed, and in a chat with an own copy it shows that copy. Now Fleet shows edits only step by step.
 - [ ] **Search old chats** (M). Asked for by the user. Each chat is its own file, so search must not load them all into memory.
-- [ ] **Notifications** (M). Asked for by the user. Tell when a reply ends or an agent asks something while Fleet is not in front.
-- [ ] **Remember the window's size and place** (S). Nice to have. Now it always opens at the size in `settings.json`.
+- [x] **Notifications** (M). Windows alerts you when a reply ends or an agent asks something while Fleet is in the background.
+- [x] **Remember the window's size and place** (S). Fleet reopens where you left it, including when maximized.
 
 ## 2. Reading replies
 

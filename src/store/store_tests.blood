@@ -55,3 +55,16 @@ test "colors and titles" {
     assert fleet.store.short("こんにちは世界", 9) == "こんに..."
     assert fleet.store.title_of("  fix it\nplease") == "fix it"
 }
+
+test "window placement keeps negative monitor coordinates and sets damaged data aside" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        assert fleet.store.load_window("d")? is .None
+        let bounds = fleet.store.Placement { left: -1200, top: 30, right: -200, bottom: 780, maximized: true }
+        fleet.store.save_window("d", bounds)?
+        assert fleet.store.load_window("d")? == .Some(bounds)
+        std.sys.Fs.write_atomic("d/window.json", "{")?
+        assert (try fleet.store.load_window("d")).is_err()
+        assert std.sys.Fs.read_text("d/window.json.damaged")? == "{"
+    }
+}

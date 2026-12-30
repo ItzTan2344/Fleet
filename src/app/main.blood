@@ -147,6 +147,7 @@ struct PendingResult {
 fn OpenChat.is_working(c: OpenChat) -> bool { c.busy || c.chat.is_running() }
 
 struct State {
+    notices: Vec<str> = []
     dir: str = ""
     settings: fleet.store.Settings = fleet.store.Settings {}
     lib: fleet.store.Library = fleet.store.Library {}
@@ -746,7 +747,11 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             s.chats[at].chat.notice(label)
             false
         }
-        .Ask { id: ask, questions } => { s.chats[at].asks.push(Asking { id: ask.clone(), questions: questions.clone() }); false }
+        .Ask { id: ask, questions } => {
+            s.notices.push("An agent has a question")
+            s.chats[at].asks.push(Asking { id: ask.clone(), questions: questions.clone() })
+            false
+        }
         .Unask(ask) => {
             if s.chats[at].asks.find_index({ a => a.id == ask }) is .Some(i) { s.chats[at].drop_ask(i) }
             false
@@ -774,6 +779,9 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     }
     let was_stopping = s.chats[at].stopping
     let was_failed = s.chats[at].failed
+    if !was_stopping && s.chats[at].busy && s.chats[at].asks.is_empty() {
+        s.notices.push(if was_failed { "Reply failed" } else { "Reply finished" })
+    }
     s.chats[at].busy = false
     s.chats[at].stopping = false
     s.chats[at].failed = false
@@ -1086,6 +1094,8 @@ pub fn main() -> u8 {
         // The native window, for the clipboard.
         let host: u64 = 0
         let dropping = false
+        let bounds: Option<fleet.store.Placement> = .None
+        let tray: u64 = 0
         while r.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, window_title(s), s.settings.window_width, s.settings.window_height)
             sh.on_change({ info => .Resized(info.w, info.h) })
@@ -1100,7 +1110,20 @@ pub fn main() -> u8 {
         }) {
             host = r.window_handle(ui.app.MAIN)
             provide { DropSys } {
-                if !dropping { dropping = accept_drops(host) }
+                let window = DropSys.window_of(host)
+                if !dropping && accept_drops(host) {
+                    dropping = true
+                    if (fleet.store.load_window(s.dir) ?? .None) is .Some(saved) { restore_window(window, saved) }
+                }
+                if window != 0 {
+                    if placement(window) is .Some(current) { bounds = .Some(current) }
+                    if DropSys.front() == window {
+                        if tray != 0 { remove_icon(tray); tray = 0 }
+                    } else {
+                        for notice in s.notices { notify(window, notice); tray = window }
+                    }
+                    s.notices.clear()
+                }
                 let paths = dropped(host)
                 if !paths.is_empty() {
                     let _ = r.send(mut s, ui.app.MAIN, .Dropped(paths), { mut s, move msg, mut cmds => update(mut s, mut runs, mut jobs, host, move msg, mut cmds) })
@@ -1114,8 +1137,10 @@ pub fn main() -> u8 {
                 }
             }
         }
+        provide { DropSys } { if tray != 0 { remove_icon(tray) } }
         // Closing mid-reply keeps what has arrived so far.
         for i in 0..s.chats.len() { if s.chats[i].is_working() || s.chats[i].unsaved { s.chats[i].chat.settle(); save_chat(mut s, i) } }
+        if bounds is .Some(saved) { fleet.store.save_window(s.dir, saved) ?? return 1 }
         0
     }
 }
