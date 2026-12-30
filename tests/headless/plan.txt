@@ -1,0 +1,19 @@
+# The agent's to-do list: latest state shown in one collapsible card above the message box.
+project src
+say plan
+wait 10
+expect ▾ Tasks · 1/3
+expect Inspect code
+expect Write fix
+expect Run tests
+shot plan.png
+
+# Collapsing keeps the active step in the header.
+click ▾ Tasks · 1/3
+expect ▸ Tasks · 1/3 · Write fix
+expect-not Run tests
+
+# Clicking again expands the list.
+click ▸ Tasks · 1/3 · Write fix
+expect ▾ Tasks · 1/3
+expect Run tests

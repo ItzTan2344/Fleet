@@ -9,6 +9,7 @@ already wrapped). Every change to a message lays out its lines again. Print one 
 | Kinds of lines and text styles | `Look`, `Ink`, and how they look in `pieces_of` in `src/app/draw.blood` |
 | Which lines a message becomes | `Chat.lay_message`; `Chat.lay_reply` for headings, lists and code |
 | Bold, italics, code and links | `inline`, with `link_at` and `bare_url_at` |
+| Pictures | `is_local_image`, `image_at`, `Chat.put_reply` and `.Image` lines |
 | Tables | `Chat.lay_table`, `Chat.put_table_row` |
 | Wrapping and wide characters | `Chat.flow` for replies, `wrap` for plain text, `char_width` |
 | Adding text, tools and notices | `Chat.ask`, `Chat.say`, `Chat.tool`, `Chat.helper_tool`, `Chat.tool_done`, `Chat.notice` |

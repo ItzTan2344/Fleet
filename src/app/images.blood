@@ -1,0 +1,216 @@
+/// Visible-only image loading, downscaling, and GPU texture eviction for pictures inside chats.
+namespace fleet.app
+
+/// Maximum display height of an inline picture in points.
+const IMAGE_MAX_H: f32 = 320.0
+/// Vertical padding around an inline picture row.
+const IMAGE_PAD: f32 = 8.0
+/// Longest side in pixels for uploaded textures, so 4K screenshots stay small in memory.
+const IMAGE_MAX_TEX: u32 = 1280u32
+/// Skip files larger than 20 MB to protect Fleet's memory budget.
+const IMAGE_MAX_BYTES: u64 = 20 * 1024 * 1024
+
+/// Cached metadata and optional live GPU texture for one local image path.
+/// When an image scrolls off screen, `id` is released and set to `none()`, while `w` and `h` stay
+/// so scroll positions do not jump when scrolling back.
+@derive(Copy)
+struct CachedImage {
+    id: ui.ImageId = ui.ImageId.none()
+    w: u32 = 0
+    h: u32 = 0
+    failed: bool = false
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') }
+    else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) }
+    else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) }
+    else { .None }
+}
+
+/// Decodes `%XX` escapes in a `file:///` path.
+priv fn decode_pct(text: str) -> str {
+    if !text.contains("%") { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        if text.byte(i) == '%' && i + 2 < n {
+            if hex_val(text.byte(i + 1)) is .Some(hi) && hex_val(text.byte(i + 2)) is .Some(lo) {
+                out.push_byte(hi * 16 + lo)
+                i += 3
+                continue
+            }
+        }
+        out.push_byte(text.byte(i))
+        i += 1
+    }
+    out.to_str() ?? text.clone()
+}
+
+/// Resolves a local image reference (absolute, `file:///`, or relative to `folder`) to a Windows path.
+/// Returns `.None` for remote URLs, network shares, or unsupported extensions.
+fn resolve_image_path(raw: str, folder: str) -> Option<str> {
+    let t = raw.trim()
+    if !fleet.chat.is_local_image(t) { return .None }
+    let p = t.clone()
+    if p.len() >= 8 && (p.starts_with("file:///") || p.starts_with("FILE:///")) {
+        let rest = p[8..p.len()].clone()
+        p = decode_pct(rest)
+    }
+    if p.len() >= 3 && p.byte(0) == '/' && p.byte(2) == ':' { p = p[1..p.len()].clone() }
+    let norm = p.replace("/", "\\")
+    if norm.len() >= 2 && norm.byte(1) == ':' { return .Some(norm) }
+    if folder.is_empty() { return .None }
+    .Some("${folder}\\${norm}")
+}
+
+/// Display size in points for an image of natural dimensions `(w, h)` inside `max_w`.
+fn image_box(w: u32, h: u32, max_w: f32) -> (f32, f32) {
+    if w == 0 || h == 0 { return (0.0, 0.0) }
+    let nw = w.to_f32()
+    let nh = h.to_f32()
+    let scale: f32 = 1.0
+    if nw > max_w { scale = std.num.min<f32>(scale, max_w / nw) }
+    if nh > IMAGE_MAX_H { scale = std.num.min<f32>(scale, IMAGE_MAX_H / nh) }
+    (std.num.max<f32>(nw * scale, 1.0), std.num.max<f32>(nh * scale, 1.0))
+}
+
+/// Height in points of one conversation line.
+fn row_height(s: State, line: fleet.chat.Line, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    if !(line.look is .Image) { return t.line_height }
+    let path = resolve_image_path(line.path, folder) ?? return t.line_height
+    if s.images.get_view(path) is .Some(entry) && entry.w > 0 && entry.h > 0 {
+        let (_, dh) = image_box(entry.w, entry.h, std.num.max<f32>(w - t.padding * 2.0, 60.0))
+        return dh + IMAGE_PAD
+    }
+    t.line_height
+}
+
+/// Total pixel height of all lines in `chat`.
+fn chat_total_height(s: State, chat: fleet.chat.Chat, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    let total: f32 = 0.0
+    for i in 0..chat.lines.len() { total += row_height(s, chat.lines[i], folder, w, t) }
+    total
+}
+
+/// Computes the visible line slice `(first, end, first_y, y, most)` for `chat` inside viewport height `h`.
+fn visible_window(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, t: fleet.store.Theme) -> (u64, u64, f32, f32, f32) {
+    let count = chat.lines.len()
+    let total = chat_total_height(s, chat, folder, w, t)
+    let most = std.num.max<f32>(total - h, 0.0)
+    let y = most - std.num.min<f32>(s.up, most)
+    let acc: f32 = 0.0
+    let first = count
+    let first_y: f32 = 0.0
+    let end = count
+    for i in 0..count {
+        let rh = row_height(s, chat.lines[i], folder, w, t)
+        if first == count && acc + rh > y { first = i; first_y = acc }
+        acc += rh
+        if first != count && acc >= y + h { end = std.num.min<u64>(i + 2, count); break }
+    }
+    if first == count { return (count, count, 0.0, y, most) }
+    (first, end, first_y, y, most)
+}
+
+/// Height of the conversation viewport for window height `vp_h`.
+fn chat_view_height(s: State, vp_h: f32) -> f32 {
+    let t = s.settings.theme
+    let files_h = if s.draft.files.is_empty() && s.draft.chats.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
+    let plan_h = if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
+        plan_height(s, s.lib.projects[p].chats[c], s.chats[at], vp_h)
+    } else { 0.0 }
+    let ask_h = if s.chat_at(s.lib.open) is .Some(at) { question_height(s, s.chats[at], vp_h) } else { 0.0 }
+    let h = std.num.max<f32>(
+        vp_h - AROUND_CHAT - files_h - (if plan_h > 0.0 { plan_h + 8.0 } else { 0.0 }) - (if ask_h > 0.0 { ask_h + 8.0 } else { 0.0 }) - s.draft.height(s.wrap()).to_f32() * t.line_height,
+        t.line_height
+    )
+    if s.chat_at(s.lib.open) is .Some(at) && s.chats[at].chat.messages.is_empty() {
+        return std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height)
+    }
+    h
+}
+
+/// Resolved paths of every `.Image` line currently visible in the open chat.
+fn visible_image_paths(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    let (p, c) = s.lib.find(s.lib.open) ?? return out
+    let at = s.chat_at(s.lib.open) ?? return out
+    let t = s.settings.theme
+    let vp_w = if s.width > 0.0 { s.width } else { s.settings.window_width }
+    let vp_h = if s.height > 0.0 { s.height } else { s.settings.window_height }
+    let w = chat_width(t, vp_w)
+    let h = chat_view_height(s, vp_h)
+    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    let chat = s.chats[at].chat
+    let (first, end, _, _, _) = visible_window(s, chat, folder, w, h, t)
+    for i in first..end {
+        if chat.lines[i].look is .Image {
+            if resolve_image_path(chat.lines[i].path, folder) is .Some(path) {
+                if !out.contains(path) { out.push(path) }
+            }
+        }
+    }
+    out
+}
+
+/// Loads textures for images on screen and releases textures for images that scrolled away.
+/// Returns whether any texture or dimension changed (so the caller should redraw).
+fn sync_images(mut s: State, mut sh: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let want = visible_image_paths(s)
+    let changed = false
+    // Release any uploaded texture that is no longer on screen.
+    let release_keys: Vec<str> = []
+    for k in s.images.keys_view() {
+        if !want.contains(k) {
+            if s.images.get_view(k) is .Some(entry) && !entry.id.is_none() { release_keys.push(k.clone()) }
+        }
+    }
+    for k in release_keys {
+        if s.images.lookup(k) is .Some(entry) {
+            sh.release_image(entry.id)
+            s.images.insert(k.clone(), CachedImage { id: ui.ImageId.none(), w: entry.w, h: entry.h, failed: entry.failed })
+            changed = true
+        }
+    }
+    // Load any visible image that is not currently uploaded.
+    for path in want {
+        if s.images.get_view(path) is .Some(entry) {
+            if !entry.id.is_none() || entry.failed { continue }
+        }
+        let bytes = std.sys.Fs.read(path) ?? []
+        if bytes.is_empty() || bytes.len() > IMAGE_MAX_BYTES {
+            s.images.insert(path.clone(), CachedImage { failed: true })
+            changed = true
+            continue
+        }
+        let img = image.decode(bytes, image.Caps {}) ?? image.Image { w: 0, h: 0, pixels: [] }
+        if img.w == 0 || img.h == 0 {
+            s.images.insert(path.clone(), CachedImage { failed: true })
+            changed = true
+            continue
+        }
+        let nat_w = img.w
+        let nat_h = img.h
+        if img.w > IMAGE_MAX_TEX || img.h > IMAGE_MAX_TEX {
+            let scale = std.num.min<f32>(IMAGE_MAX_TEX.to_f32() / img.w.to_f32(), IMAGE_MAX_TEX.to_f32() / img.h.to_f32())
+            let tw = std.num.max<u32>((img.w.to_f32() * scale).to_u32(), 1u32)
+            let th = std.num.max<u32>((img.h.to_f32() * scale).to_u32(), 1u32)
+            if (try image.resize(img, tw, th)) is .Ok(resized) { img = resized }
+        }
+        let id = sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64())
+        s.images.insert(path.clone(), CachedImage { id, w: nat_w, h: nat_h, failed: false })
+        changed = true
+    }
+    changed
+}
+
+/// Counts how many image textures are currently uploaded on the GPU (for tests).
+fn loaded_image_count(s: State) -> u64 {
+    let n: u64 = 0
+    for k in s.images.keys_view() {
+        if s.images.get_view(k) is .Some(entry) && !entry.id.is_none() { n += 1 }
+    }
+    n
+}

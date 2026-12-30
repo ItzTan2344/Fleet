@@ -45,11 +45,13 @@ enum Msg {
     Choose(u64)
     /// Show or hide the details of the tool at this message.
     Toggle { at: u64, view_h: f32 }
+    /// Expand or collapse the agent's to-do list.
+    TogglePlan
     /// Collect what the agents have written.
     Tick
     /// Half a minute passed with some agent still waiting.
     Rest
-    Resized(f32)
+    Resized(f32, f32)
     Wheel { dy: f32, most: f32 }
     /// Snap back to the newest line of the conversation.
     JumpBottom
@@ -116,6 +118,8 @@ struct OpenChat {
     answers: Vec<Vec<str>> = []
     /// Choices taken for the question on screen, when several fit.
     picks: Vec<str> = []
+    /// Whether the agent's to-do list is expanded.
+    plan_open: bool = true
 }
 
 /// The question on screen.
@@ -168,6 +172,9 @@ struct State {
     up: f32 = 0.0
     note: str = ""
     width: f32 = 0.0
+    height: f32 = 0.0
+    /// Visible-only GPU image cache keyed by resolved local file path.
+    images: Map<str, CachedImage> = Map.new()
     /// How many pickers and git commands are still running.
     jobs: u64 = 0
     /// How many agents are running, replying or not.
@@ -662,8 +669,12 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
     let before = s.chats[at].chat.lines.len().to_f32()
     s.chats[at].chat.toggle(message)
     let after = s.chats[at].chat.lines.len().to_f32()
-    let row = s.settings.theme.line_height
-    s.up = std.num.clamp<f32>(s.up + (after - before) * row, 0.0, std.num.max<f32>(after * row - view_h, 0.0))
+    let t = s.settings.theme
+    let row = t.line_height
+    let folder = if s.lib.find(s.lib.open) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
+    let w = chat_width(t, if s.width > 0.0 { s.width } else { s.settings.window_width })
+    let total = chat_total_height(s, s.chats[at].chat, folder, w, t)
+    s.up = std.num.clamp<f32>(s.up + (after - before) * row, 0.0, std.num.max<f32>(total - view_h, 0.0))
 }
 
 /// `describe` for a step in chat `id`.
@@ -686,6 +697,13 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
     if event is .Usage(limits) {
         if s.lib.find(id) is .Some((p, c)) {
             s.lib.set_usage(s.lib.projects[p].chats[c].agent, limits, "")
+            save_library(mut s)
+        }
+        return false
+    }
+    if event is .Plan(steps) {
+        if s.lib.find(id) is .Some((p, c)) {
+            s.lib.projects[p].chats[c].plan = steps.clone()
             save_library(mut s)
         }
         return false
@@ -734,7 +752,7 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             false
         }
         // `pump` has already acted on it.
-        .Start { .. } | .Context { .. } | .Usage(_) => false
+        .Start { .. } | .Context { .. } | .Usage(_) | .Plan(_) => false
         .Failed(why) => {
             // After a normal end, a tool that never reported back is work the agent left running.
             s.chats[at].failed = true
@@ -987,10 +1005,12 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Stop => stop_reply(mut s, mut runs)
         .Choose(i) => { choose(mut s, mut runs, mut jobs, i); cmds.focus(draft_id()) }
         .Toggle { at, view_h } => toggle(mut s, at, view_h)
+        .TogglePlan => if s.chat_at(s.lib.open) is .Some(at) { s.chats[at].plan_open = !s.chats[at].plan_open }
         .Tick => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); poll_jobs(mut s, mut runs, mut jobs) }
         .Rest => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); rest(mut s, mut runs) }
-        .Resized(w) => {
+        .Resized(w, h) => {
             s.width = w
+            s.height = h
             s.picked = .None
             for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
         }
@@ -1068,7 +1088,7 @@ pub fn main() -> u8 {
         let dropping = false
         while r.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, window_title(s), s.settings.window_width, s.settings.window_height)
-            sh.on_change({ info => .Resized(info.w) })
+            sh.on_change({ info => .Resized(info.w, info.h) })
             // No fast timer unless an agent is replying or a picker or git is running, so an idle window does no work.
             if s.any_busy() || s.jobs > 0 || !s.pending_results.is_empty() { sh.every("agents", std.time.millis(33), .Tick) }
             // An agent can go on by itself later, so one that is kept ready is asked once a second.
@@ -1084,6 +1104,13 @@ pub fn main() -> u8 {
                 let paths = dropped(host)
                 if !paths.is_empty() {
                     let _ = r.send(mut s, ui.app.MAIN, .Dropped(paths), { mut s, move msg, mut cmds => update(mut s, mut runs, mut jobs, host, move msg, mut cmds) })
+                }
+            }
+            if r.find_slot(ui.app.MAIN) is .Some(ix) {
+                if r.take_slot(ix) is .Some(lw) {
+                    let changed = sync_images(mut s, mut lw.sh)
+                    r.restore_slot(ix, move lw)
+                    if changed { r.invalidate(ui.app.MAIN) }
                 }
             }
         }

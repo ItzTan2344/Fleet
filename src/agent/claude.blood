@@ -97,6 +97,16 @@ priv fn tools(v: std.json.Value) -> Vec<fleet.agent.Event> {
                 for e in fleet.agent.fleet_tool(fleet.agent.text_at(block, "id"), name["mcp__fleet__".len()..name.len()].clone(), given) { out.push(e.clone()) }
                 continue
             }
+            if name == "TodoWrite" {
+                let steps: Vec<fleet.agent.Step> = []
+                for item in fleet.agent.items(fleet.agent.at(given, "todos")) {
+                    let text = fleet.agent.text_at(item, "content")
+                    if text.is_empty() { text = fleet.agent.text_at(item, "activeForm") }
+                    if !text.is_empty() { steps.push(fleet.agent.Step { text, state: fleet.agent.step_state(fleet.agent.text_at(item, "status")) }) }
+                }
+                if !steps.is_empty() { out.push(.Plan(steps)) }
+                continue
+            }
             let input = ""
             // The one input worth showing, for the tools Claude has built in and most others.
             for key in ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "path", "prompt"] {

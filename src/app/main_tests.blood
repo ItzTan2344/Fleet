@@ -335,3 +335,34 @@ test "switching chats keeps each chat's unsent draft and updates the window titl
         assert s.draft.text() == "other draft" && s.draft.files.is_empty()
     }
 }
+
+test "a Plan event replaces the chat's to-do list and saves it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        let first: Vec<fleet.agent.Step> = [fleet.agent.Step { text: "One", state: .Active }]
+        let second: Vec<fleet.agent.Step> = [
+            fleet.agent.Step { text: "One", state: .Done },
+            fleet.agent.Step { text: "Two", state: .Active }
+        ]
+        assert !apply(mut s, "a", .Plan(first))
+        assert s.lib.projects[0].chats[0].plan.len() == 1
+        assert !apply(mut s, "a", .Plan(second.clone()))
+        assert fleet.store.load_library("d")?.projects[0].chats[0].plan == second
+    }
+}
+
+test "image paths resolve safely and scale down without enlarging" {
+    assert resolve_image_path("out/a.png", "C:\\proj") == .Some("C:\\proj\\out\\a.png")
+    assert resolve_image_path("file:///D:/my%20shots/pic.jpg", "C:\\proj") == .Some("D:\\my shots\\pic.jpg")
+    assert resolve_image_path("https://example.com/a.png", "C:\\proj") is .None
+    assert resolve_image_path("\\\\server\\share\\a.png", "C:\\proj") is .None
+    assert resolve_image_path("C:\\proj\\notes.txt", "C:\\proj") is .None
+
+    let (w1, h1) = image_box(200u32, 100u32, 700.0)
+    assert w1 == 200.0 && h1 == 100.0
+    let (w2, h2) = image_box(1600u32, 800u32, 600.0)
+    assert w2 == 600.0 && h2 == 300.0
+    let (w3, h3) = image_box(400u32, 1000u32, 600.0)
+    assert h3 == IMAGE_MAX_H && w3 < 200.0
+}

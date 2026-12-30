@@ -73,9 +73,26 @@ pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
     let id = fleet.agent.text_at(update, "toolCallId")
     match fleet.agent.text_at(update, "sessionUpdate") {
         "agent_message_chunk" => [.Text(fleet.agent.text_at(fleet.agent.at(update, "content"), "text"))]
+        "plan" => {
+            let steps: Vec<fleet.agent.Step> = []
+            for entry in fleet.agent.items(fleet.agent.at(update, "entries")) {
+                let text = fleet.agent.text_at(entry, "content")
+                if text.is_empty() { text = fleet.agent.text_at(entry, "title") }
+                if !text.is_empty() { steps.push(fleet.agent.Step { text, state: fleet.agent.step_state(fleet.agent.text_at(entry, "status")) }) }
+            }
+            [.Plan(steps)]
+        }
         "tool_call" => {
             let title = fleet.agent.text_at(update, "title")
             let given = fleet.agent.at(update, "rawInput")
+            if fleet.agent.text_at(update, "name") == "update_steps" {
+                let steps: Vec<fleet.agent.Step> = []
+                for entry in fleet.agent.items(fleet.agent.at(given, "steps")) {
+                    let text = fleet.agent.text_at(entry, "title")
+                    if !text.is_empty() { steps.push(fleet.agent.Step { text, state: fleet.agent.step_state(fleet.agent.text_at(entry, "status")) }) }
+                }
+                return [.Plan(steps)]
+            }
             if fleet.agent.text_at(given, "ServerName") == "fleet" { return fleet.agent.fleet_tool(id, fleet.agent.text_at(given, "ToolName"), fleet.agent.at(given, "Arguments")) }
             let places = fleet.agent.items(fleet.agent.at(update, "locations"))
             if fleet.agent.text_at(update, "name") == "run_command" { return [.Tool { id, name: "Run", input: title }] }

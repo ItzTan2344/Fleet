@@ -17,8 +17,9 @@ One command per line, # starts a comment:
   click-at X Y | drag X Y X2 Y2 | wheel X Y DISTANCE     a negative distance scrolls up
   wait [SECONDS]          until no agent is replying, 60 at most unless given
   sleep SECONDS
-  expect TEXT | expect-not TEXT | expect-clipboard TEXT
+  expect TEXT | expect-not TEXT | expect-clipboard TEXT | expect-images N
   expect-file FOLDER | expect-missing FOLDER     whether a folder in the data folder holds anything
+  make-png PATH W H | attach-in-data PATH        create a test PNG in the data folder, or attach a file from it
   fill COUNT              put sample messages in the open chat
   show                    print everything on screen with its place
   shot FILE.png           a picture of the window

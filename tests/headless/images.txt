@@ -1,0 +1,16 @@
+# Pictures inside the chat: attached screenshots and agent-replied images, loaded only while on screen.
+repo picproj
+project-in-data picproj
+make-png attached.png 320 180
+make-png picproj\reply.png 480 240
+attach-in-data attached.png
+say picture reply.png
+wait 10
+expect Attached: attached.png
+expect Screenshot
+expect-images 2
+shot images.png
+
+# Scrolling the pictures off screen releases their GPU textures.
+fill 40
+expect-images 0

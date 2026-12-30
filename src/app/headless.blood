@@ -43,10 +43,16 @@ fn whole(folder: str, path: str) -> str {
 
 fn stuck(why: str) -> Stuck { Stuck { why: why.clone() } }
 
-/// Draws the current state offscreen.
-fn paint(s: State, mut g: Stage) needs { ui.WindowHost } {
+/// Draws the current state offscreen, loading any visible images and releasing off-screen ones first.
+fn paint(mut s: State, mut g: Stage) needs { std.sys.Fs, ui.WindowHost } {
+    let _ = sync_images(mut s, mut g.sh)
     // Text is measured while drawing, so a changed layout can need more than one pass.
     for _ in 0..3 {
+        g.w.invalidate()
+        let kind = g.w.step_host_with(s, mut g.sh, draw)
+        let _ = g.sh.present_offscreen(mut g.w, kind, false)
+    }
+    if sync_images(mut s, mut g.sh) {
         g.w.invalidate()
         let kind = g.w.step_host_with(s, mut g.sh, draw)
         let _ = g.sh.present_offscreen(mut g.w, kind, false)
@@ -116,7 +122,7 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
             }
         }
     }
-    paint(a.s, mut g)
+    paint(mut a.s, mut g)
 }
 
 /// The mouse pressed here, moved to the second place and let go.
@@ -204,7 +210,7 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
             asked = now
             update(mut a.s, mut a.runs, mut a.jobs, 0, .Tick, mut cmds)
             if now - saved > 2000000000 && (a.s.any_busy() || a.s.any_unsaved()) { saved = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Save, mut cmds) }
-            paint(a.s, mut g)
+            paint(mut a.s, mut g)
         }
         if now - rested > 30000000000 { rested = now; update(mut a.s, mut a.runs, mut a.jobs, 0, .Rest, mut cmds) }
     }
@@ -220,7 +226,7 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             let path = whole(if line.starts_with("project-in-data") { a.s.dir } else { a.root }, rest)
             add_folder(mut a.s, path)
             // Only something already drawn can take the focus.
-            paint(a.s, mut g)
+            paint(mut a.s, mut g)
             feed(mut a, mut g, .Focus { id: draft_id() })
         }
         "say" => {
@@ -239,8 +245,8 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
                 }
             } catch { _ => fail stuck("Could not make a git project in ${path}") }
         }
-        "attach" => { attach(mut a.s, whole(a.root, rest)); paint(a.s, mut g) }
-        "drop" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .Dropped([whole(a.root, rest)]), mut cmds); paint(a.s, mut g) }
+        "attach" => { attach(mut a.s, whole(a.root, rest)); paint(mut a.s, mut g) }
+        "drop" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .Dropped([whole(a.root, rest)]), mut cmds); paint(mut a.s, mut g) }
         "type" => feed(mut a, mut g, .Commit { text: rest })
         "key" => { let (key, mods) = key_of(rest)?; feed(mut a, mut g, .Key { key, mods }) }
         "click" => {
@@ -263,6 +269,31 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             if there != line.starts_with("expect-file") { fail stuck(if there { "Still there: ${rest}" } else { "Not there: ${rest}" }) }
         }
         "expect-clipboard" => if (a.s.own_clipboard ?? "") != rest { fail stuck("The clipboard holds: ${a.s.own_clipboard ?? ""}") }
+        "expect-images" => {
+            let n = numbers(rest, 1)?[0].to_u64()
+            let got = loaded_image_count(a.s)
+            if got != n { fail stuck("Expected ${n} loaded images, got ${got}") }
+        }
+        "make-png" => {
+            let parts = rest.split(" ")
+            if parts.len() != 3 { fail stuck("usage: make-png PATH W H") }
+            let path = whole(a.s.dir, parts[0])
+            let pw = (std.num.parse_u64(parts[1]) ?? fail stuck("Not a number: ${parts[1]}")).to_u32()
+            let ph = (std.num.parse_u64(parts[2]) ?? fail stuck("Not a number: ${parts[2]}")).to_u32()
+            let pixels = Vec.with_capacity<u8>((pw * ph * 4).to_u64())
+            for y in 0..ph {
+                for x in 0..pw {
+                    let stripe = ((x / 16) + (y / 16)) % 2 == 0
+                    pixels.push(if stripe { 63u8 } else { 232u8 })
+                    pixels.push(if stripe { 106u8 } else { 142u8 })
+                    pixels.push(if stripe { 232u8 } else { 63u8 })
+                    pixels.push(255u8)
+                }
+            }
+            let png = try { image.png_encode(image.Image { w: pw, h: ph, pixels })? } catch { e => fail stuck("Could not encode PNG: ${e}") }
+            try { std.sys.Fs.write(path, png)? } catch { e => fail stuck("Could not write ${path}: ${e}") }
+        }
+        "attach-in-data" => { attach(mut a.s, whole(a.s.dir, rest)); paint(mut a.s, mut g) }
         "fill" => {
             let n = numbers(rest, 1)?
             let at = a.s.chat_at(a.s.lib.open) ?? fail stuck("No chat is open")
@@ -270,7 +301,7 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
                 if i % 2 == 0 { a.s.chats[at].chat.ask("Question ${i}", []) }
                 else { a.s.chats[at].chat.pause(); a.s.chats[at].chat.say("## Answer ${i}\nSome **bold** text and `code`, long enough to need more than one line when the window is narrow.\n- one\n- two") }
             }
-            paint(a.s, mut g)
+            paint(mut a.s, mut g)
         }
         "show" => try { std.sys.Stdio.write_out(screen(g))? } catch { e => fail stuck("Could not print: ${e}") }
         "shot" => shot(g, whole(a.s.dir, rest))?
@@ -296,7 +327,7 @@ pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     if !g.sh.is_open() { std.sys.Stdio.eprintln("Could not open an offscreen surface"); return 2 }
     let _ = g.sh.font(FACE_ITALIC, ITALIC_FONT, 0u8)
     let _ = g.sh.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT, 0u8)
-    paint(a.s, mut g)
+    paint(mut a.s, mut g)
     let lines = script.lines()
     for i in 0..lines.len() {
         let line = lines[i].trim().clone()
