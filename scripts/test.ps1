@@ -2,4 +2,4 @@
 . "$PSScriptRoot\blood.ps1"
 $turn = Enter-Turn
 Push-Location $bloodRoot
-try { & $bloodExe test @args; exit $LASTEXITCODE } finally { Pop-Location; $turn.ReleaseMutex() }
+try { & $bloodExe test @args --db $bloodStore; exit $LASTEXITCODE } finally { Pop-Location; $turn.ReleaseMutex() }

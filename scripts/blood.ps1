@@ -5,6 +5,8 @@ if (-not $bloodExe) { $bloodExe = "$env:LOCALAPPDATA\Programs\Blood\bin\blood.ex
 if (-not (Test-Path $bloodExe)) { throw 'Blood is not installed. See the README.' }
 # As fast as using every core, with less heat. It does not change memory.
 if (-not $env:BLOOD_JOBS) { $env:BLOOD_JOBS = 4 }
+# What Blood has already compiled. Kept here so a new worktree can copy it: compiling from nothing takes 2 GB.
+$bloodStore = "$bloodRoot\build\store"
 
 $running = New-Object Collections.ArrayList
 
@@ -18,7 +20,20 @@ function Enter-Turn {
             [void]$turn.WaitOne()
         }
     } catch [Threading.AbandonedMutexException] {}
+    try { Copy-Store } catch { Write-Host "Could not copy the main checkout's build store, so this build starts from nothing: $_" }
     $turn
+}
+
+# Gives a new worktree the main checkout's store. Only call it during a turn, when nothing is writing to that store.
+function Copy-Store {
+    if (Test-Path $bloodStore) { return }
+    $main = (git -C $bloodRoot worktree list --porcelain | Select-Object -First 1) -replace '^worktree '
+    if (-not (Test-Path "$main\build\store")) { return }
+    # Renamed when whole, so a copy that was cut off is never used.
+    if (Test-Path "$bloodStore.part") { Remove-Item -Recurse -Force "$bloodStore.part" }
+    New-Item -ItemType Directory -Force "$bloodRoot\build" | Out-Null
+    Copy-Item -Recurse "$main\build\store" "$bloodStore.part"
+    Rename-Item "$bloodStore.part" store
 }
 
 # Waits until fewer than $AtOnce of the commands started here are still running, then starts this one.
@@ -37,7 +52,7 @@ function Start-Quiet([string]$Name, [string]$Exe, [string[]]$Arguments, [int]$At
 }
 
 # One at a time: a single build can take 2 GB.
-function Start-Blood([string]$Name, [string[]]$Arguments) { Start-Quiet $Name $bloodExe $Arguments 1 }
+function Start-Blood([string]$Name, [string[]]$Arguments) { Start-Quiet $Name $bloodExe ($Arguments + '--db' + $bloodStore) 1 }
 
 # One line for each that worked, the whole output of each that did not. Returns whether all worked.
 function Wait-Blood($Jobs) {
