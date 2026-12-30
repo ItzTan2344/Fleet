@@ -97,3 +97,25 @@ The search regression script peaked at 85 MB for the headless app.
 
 The check used to start four builds and tests together and then all 23 scripts, about 3.6 GB by the four-script figure.
 With 4 workers instead of 12, a build took 18 s either way and used 48 s of CPU instead of 68 s. One run each.
+
+## Three real chats at once, 2026-12-30
+
+Two Claude chats and one Codex chat, reading code and running the tests in a fresh checkout. The headless app with real
+agents, counting every process under it for three minutes.
+
+| | Memory |
+|---|---|
+| Fleet itself | 41-50 MB |
+| The three agents and their tool servers | about 550 MB |
+| Highest total, during one `blood test` | 2.2 GB, 1.6 GB of it the compiler |
+| After the agents closed for being idle | 48 MB |
+
+| `blood test` | Compiler memory | Time |
+|---|---|---|
+| Fresh checkout, with 12, 4 or 2 workers | 1.9-2 GB | 21-31 s |
+| After an edit to `src/app/main.blood` | 1.1 GB | 6 s |
+| Nothing changed | 650 MB | 4 s |
+| Two fresh checkouts at once | 3.9 GB | 31 s for both |
+| The same through `scripts\test.ps1` | 1.9 GB | 49 s for both |
+
+One run each. Blood does not let two checkouts share a store, so each new one builds from nothing once.
