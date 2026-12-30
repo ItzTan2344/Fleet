@@ -11,6 +11,8 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | What the app remembers while running | `State`, `OpenChat` |
 | Sending, stopping, and starting agents | `send`, `post`, `deliver`, `stop_reply`, `stop` |
 | An agent's questions and their answers | `choose` and `answer`; `question_card` in `draw.blood` draws them |
+| An agent's to-do list | `plan` on `ChatInfo`, `TogglePlan`, `plan_card` in `draw.blood` |
+| Pictures inside the chat | `images.blood` (visible-only texture cache and eviction), `.Image` arm in `conversation` |
 | What an agent's output does to a chat | `pump` reads it, `apply` handles each event, `finish` ends the reply |
 | How a tool is named in the chat | `describe`, `State.step` |
 | Timers, startup, command-line options | `main` |
@@ -23,6 +25,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | Where the big parts sit | `draw`, and `AROUND_CHAT` when the height around the chat changes |
 | Text editing in the message box | `draft.blood` |
 | File and folder pickers, pasted files, links, git copies | `jobs.blood`. Slow programs run as a `Job`, and `poll_jobs` collects them. |
+| Window placement and Windows notifications | `window.blood`, native messages in `drop.blood` |
 | Files dropped on the window | `drop.blood` |
 | Settled chats | `settle`, `restore`, `delete_settled` in `settled.blood`; `settled_list` in `draw.blood` draws them, `src/store/settled.blood` keeps them |
 | The view of all changes | `changes.blood`; `changes_button` in `draw.blood` opens it, and `conversation` draws it |

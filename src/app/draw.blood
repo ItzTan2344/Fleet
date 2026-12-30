@@ -317,13 +317,14 @@ fn picked_range(mut v: ui.View<Msg>, chat: fleet.chat.Chat, p: Picked, t: fleet.
 
 fn indent_of(line: fleet.chat.Line, t: fleet.store.Theme) -> f32 { line.indent.to_f32() * t.font_size * CHAR_WIDTH }
 
-fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<Msg>) {
+fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let row = t.line_height
     let you = v.style(ui.Style { bg: .Some(color(t.your_message)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let agent = v.style(ui.Style { pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let block = v.style(ui.Style { bg: .Some(color(t.input)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
     let table_head = v.style(ui.Style { bg: .Some(color(t.selected)), pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
+    let img_frame = v.style(ui.Style { radius: t.radius, border_w: 1.0, border: .Some(color(t.input_border)), clip_children: true })
     let muted = ink(mut v, t.muted, t.font_size, false)
     let notice_ink = ink(mut v, t.muted, t.small_font_size, false)
     let notice_rule = v.style(ui.Style { bg: .Some(color(t.input_border)) })
@@ -333,23 +334,31 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     // Leaves room for the sign and the line counts.
     let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 20.0, 10.0).to_u64()
     let count = chat.lines.len()
-    let most = std.num.max<f32>(count.to_f32() * row - h, 0.0)
-    let y = most - std.num.min<f32>(s.up, most)
-    let first = (y / row).to_u64()
-    let end = std.num.min<u64>(first + (h / row).to_u64() + 2, count)
+    let (first, end, first_y, y, most) = visible_window(s, chat, folder, w, h, t)
     let range: Option<(u64, u64, u64, u64)> = if s.picked is .Some(p) { picked_range(mut v, chat, p, t) } else { .None }
     let held = if s.picked is .Some(p) { p.held } else { false }
-    let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * row - y, sticky: .None, count }
+    let max_img_w = std.num.max<f32>(w - t.padding * 2.0, 60.0)
+    // Visible row bounds relative to the list viewport top, for exact variable-height hit-testing.
+    let bounds: Vec<(u64, f32, f32)> = []
+    let cursor_y = first_y - y
+    for i in first..end {
+        let rh = row_height(s, chat.lines[i], folder, w, t)
+        bounds.push((i, cursor_y, cursor_y + rh))
+        cursor_y += rh
+    }
+    let at = ui.ListAt { first, end, anchor: first, top: first_y - y, sticky: .None, count }
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
+            let rh = row_height(s, line, folder, w, t)
             let row_style = match line.look {
                 .You => you
                 .Code | .Table | .TableRule => block
                 .TableHead => table_head
+                .Image => if chat.messages[line.at].who is .You { you } else { agent }
                 _ => agent
             }
-            v.row_ix(i, ui.Box { h: .Fixed(row), gap: 8.0, align: .Center, style: row_style }) { mut v =>
+            v.row_ix(i, ui.Box { h: .Fixed(rh), gap: 8.0, align: .Center, style: row_style }) { mut v =>
                 match line.look {
                     .Tool => {
                         let m = chat.messages[line.at]
@@ -365,6 +374,20 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
                         v.rect("left", ui.Box { h: .Fixed(1.0), style: notice_rule })
                         v.text("notice", line.text, notice_ink)
                         v.rect("right", ui.Box { h: .Fixed(1.0), style: notice_rule })
+                    }
+                    .Image => {
+                        if line.indent > 0 { v.spacer("indent", .Fixed(indent_of(line, t)), .Fill) }
+                        let resolved = resolve_image_path(line.path, folder) ?? ""
+                        if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && !entry.id.is_none() && entry.w > 0 && entry.h > 0 {
+                            let (dw, dh) = image_box(entry.w, entry.h, max_img_w)
+                            v.on_click(.OpenLink(resolved))
+                            v.image_styled("img", ui.Size { w: dw, h: dh }, entry.id, img_frame)
+                            v.describe_image(line.text)
+                        } else if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && entry.failed {
+                            v.text("missing", "Image unavailable: ${line.text}", muted)
+                        } else {
+                            v.text("loading", "Image: ${line.text}", muted)
+                        }
                     }
                     _ => {
                         let pieces = pieces_of(mut v, line, t)
@@ -384,11 +407,17 @@ fn conversation(s: State, chat: fleet.chat.Chat, w: f32, h: f32, mut v: ui.View<
     }
     // Attaches to the list just closed; inside the list it would do nothing.
     v.on_input { move e =>
-        let line = if count == 0 { 0 } else { std.num.min<u64>((std.num.max<f32>(e.y + y, 0.0) / row).to_u64(), count - 1) }
+        let line: u64 = if bounds.is_empty() { 0 } else if e.y < bounds[0].1 { bounds[0].0 } else {
+            let hit = bounds[bounds.len() - 1].0
+            for b in bounds {
+                if e.y >= b.1 && e.y < b.2 { hit = b.0; break }
+            }
+            hit
+        }
         let spot = Spot { line, x: e.x - t.padding }
         match e.kind {
             .Wheel { dy, .. } => .Send(.Wheel { dy, most })
-            .Down { button, clicks } => if button is .Left && count > 0 && !(chat.lines[line].look is .Tool) { .Send(.Pick(spot, clicks == 2)) } else { .Pass }
+            .Down { button, clicks } => if button is .Left && count > 0 && !(chat.lines[line].look is .Tool | .Image) { .Send(.Pick(spot, clicks == 2)) } else { .Pass }
             .Move => if held { .Send(.PickTo { to: spot, push: if e.y < 0.0 { 0.0 - row } else if e.y > h { row } else { 0.0 }, most }) } else { .Pass }
             .Up { .. } => if held { .Send(.PickEnd) } else { .Pass }
             .Cancel => if held { .Send(.PickEnd) } else { .Pass }
@@ -794,6 +823,61 @@ fn composer(s: State, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// How much of the window the agent's to-do list takes.
+fn plan_height(s: State, info: fleet.store.ChatInfo, chat: OpenChat, window_h: f32) -> f32 {
+    if info.plan.is_empty() { return 0.0 }
+    let t = s.settings.theme
+    if !chat.plan_open { return t.line_height + 12.0 }
+    let h = t.line_height + 16.0 + info.plan.len().to_f32() * t.line_height
+    std.num.min<f32>(h, window_h * 0.28)
+}
+
+/// The agent's latest to-do list, shown in one collapsible card above the message box.
+fn plan_card(s: State, info: fleet.store.ChatInfo, chat: OpenChat, w: f32, h: f32, mut v: ui.View<Msg>) {
+    if info.plan.is_empty() || h <= 0.0 { return }
+    let t = s.settings.theme
+    let card = v.style(ui.Style { bg: .Some(color(t.input)), border_w: 1.0, border: .Some(color(t.input_border)), radius: t.radius, pad: ui.Insets.xy(10.0, 6.0), clip_children: true })
+    let head_ink = ink(mut v, t.muted, t.small_font_size, true)
+    let text_ink = ink(mut v, t.text, t.small_font_size, false)
+    let active_ink = ink(mut v, t.text, t.small_font_size, true)
+    let muted_ink = ink(mut v, t.muted, t.small_font_size, false)
+    let done_mark = ink(mut v, t.added, t.small_font_size, true)
+    let active_mark = ink(mut v, t.primary, t.small_font_size, true)
+    let failed_mark = ink(mut v, t.removed, t.small_font_size, true)
+    let done: u64 = 0
+    let active_text = ""
+    for step in info.plan {
+        if step.state is .Done { done += 1 }
+        if active_text.is_empty() && step.state is .Active { active_text = step.text.clone() }
+    }
+    let arrow = if chat.plan_open { "▾" } else { "▸" }
+    let summary = if !chat.plan_open && !active_text.is_empty() { "${arrow} Tasks · ${done}/${info.plan.len()} · ${active_text}" }
+        else { "${arrow} Tasks · ${done}/${info.plan.len()}" }
+    let fits = std.num.max<f32>(w / (t.small_font_size * CHAR_WIDTH) - 8.0, 12.0).to_u64()
+    v.scroll("plan", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 2.0, style: card }) { mut v =>
+        v.row("plan_head", ui.Box { h: .Fixed(t.line_height), align: .Center }) { mut v =>
+            v.on_click(.TogglePlan)
+            v.text("label", fleet.store.short(summary, fits), head_ink)
+        }
+        if chat.plan_open {
+            for i in 0..info.plan.len() {
+                let step = info.plan[i]
+                let (mark, mstyle, tstyle) = match step.state {
+                    .Done => ("✓", done_mark, muted_ink)
+                    .Active => ("•", active_mark, active_ink)
+                    .Skipped => ("–", muted_ink, muted_ink)
+                    .Failed => ("✕", failed_mark, failed_mark)
+                    .Pending => ("○", muted_ink, text_ink)
+                }
+                v.row_ix(i, ui.Box { h: .Fixed(t.line_height), gap: 6.0, align: .Center }) { mut v =>
+                    v.text("m", mark, mstyle)
+                    v.text("t", fleet.store.short(step.text, fits), tstyle)
+                }
+            }
+        }
+    }
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let root = v.style(ui.Style { bg: .Some(color(t.background)) })
@@ -801,8 +885,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let w = chat_width(t, v.vp().w)
     let files_h = if s.draft.files.is_empty() && s.draft.chats.is_empty() { 0.0 } else { t.sidebar_row_height + 6.0 }
+    let plan_h = if s.lib.find(s.lib.open) is .Some((p, c)) && s.chat_at(s.lib.open) is .Some(at) {
+        plan_height(s, s.lib.projects[p].chats[c], s.chats[at], v.vp().h)
+    } else { 0.0 }
     let ask_h = if s.chat_at(s.lib.open) is .Some(at) { question_height(s, s.chats[at], v.vp().h) } else { 0.0 }
-    let h = std.num.max<f32>(v.vp().h - AROUND_CHAT - files_h - (if ask_h > 0.0 { ask_h + 8.0 } else { 0.0 }) - s.draft.height(s.wrap()).to_f32() * t.line_height, t.line_height)
+    let h = std.num.max<f32>(
+        v.vp().h - AROUND_CHAT - files_h - (if plan_h > 0.0 { plan_h + 8.0 } else { 0.0 }) - (if ask_h > 0.0 { ask_h + 8.0 } else { 0.0 }) - s.draft.height(s.wrap()).to_f32() * t.line_height,
+        t.line_height
+    )
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
             sidebar(s, mut v)
@@ -812,7 +902,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     let info = project.chats[c]
                     header(s, project, info, w, mut v)
                     let unused = s.chats[at].chat.messages.is_empty()
-                    conversation(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
+                    conversation(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder_of(project, info), w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
                     if unused {
                         v.row("unused", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
                             v.space()
@@ -828,6 +918,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         }
                         if s.up > t.line_height * 2.0 && !s.changes_open { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
                     }
+                    plan_card(s, info, s.chats[at], w, plan_h, mut v)
                     question_card(s, s.chats[at], info.agent.name(), w, ask_h, mut v)
                     composer(s, info, w, mut v)
                     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))

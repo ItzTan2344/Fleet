@@ -27,17 +27,17 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
       removed lines, and on click every changed file with its lines. It comes from git, so it also covers what shell
       commands changed, and in a chat with an own copy it shows that copy.
 - [ ] **Search old chats** (M). Asked for by the user. Each chat is its own file, so search must not load them all into memory.
-- [ ] **Notifications** (M). Asked for by the user. Tell when a reply ends or an agent asks something while Fleet is not in front.
-- [ ] **Remember the window's size and place** (S). Nice to have. Now it always opens at the size in `settings.json`.
+- [x] **Notifications** (M). Windows alerts you when a reply ends or an agent asks something while Fleet is in the background.
+- [x] **Remember the window's size and place** (S). Fleet reopens where you left it, including when maximized.
 
 ## 2. Reading replies
 
 - [x] **Tables** (M). In 270 of 5,870 replies. Fleet shows the raw text.
 - [x] **Italics** (S). In about 245 replies.
-- [ ] **Pictures inside the chat** (L). 102 messages had files attached, nearly all screenshots, and 74 replies had a picture.
+- [x] **Pictures inside the chat** (L). 102 messages had files attached, nearly all screenshots, and 74 replies had a picture.
       Fleet shows names only. Load only what is on screen, or memory will suffer.
 - [x] **Clickable addresses without a label** (S). In about 43 replies.
-- [ ] **The agent's to-do list** (M). In 19 chats, mostly in December. Show the latest state in one place.
+- [x] **The agent's to-do list** (M). In 19 chats, mostly in December. Show the latest state in one place.
 
 ## 3. Long chats and limits
 

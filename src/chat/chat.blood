@@ -30,7 +30,7 @@ pub struct Message {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Look { Blank, You, Agent, Heading, Code, TableHead, TableRule, Table, Tool, Detail, Added, Removed, Notice }
+pub enum Look { Blank, You, Agent, Heading, Code, TableHead, TableRule, Table, Tool, Detail, Added, Removed, Notice, Image }
 
 @derive(Copy, Eq, Show)
 pub enum Ink { Plain, Bold, Italic, BoldItalic, Code, Link, Muted }
@@ -55,6 +55,8 @@ pub struct Line {
     pub indent: u64 = 0
     /// Whether this only continues the line above, which was too long.
     pub joined: bool = false
+    /// For `.Image` lines, the local image path as written or attached.
+    pub path: str = ""
 }
 
 pub struct Chat {
@@ -114,7 +116,11 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
     }
     if !(m.who is .Tool) {
         if !m.text.is_empty() { c.flow(i, m.text) }
-        for f in m.files { c.put(i, .You, "Attached: ${fleet.store.name_of(f)}", [], c.wrap, 0, 0) }
+        for f in m.files {
+            let name = fleet.store.name_of(f)
+            c.put(i, .You, "Attached: ${name}", [], c.wrap, 0, 0)
+            if is_local_image(f) { c.lines.push(Line { look: .Image, text: name, at: i, path: f.clone() }) }
+        }
         for ch in m.chats { c.put(i, .You, "Attached chat: ${ch}", [], c.wrap, 0, 0) }
         return
     }
@@ -311,6 +317,59 @@ priv fn Chat.lay_table(mut c: Chat, at: u64, rows: Vec<str>) {
     for i in 1..parsed.len() { c.put_table_row(at, .Table, parsed[i], widths, aligns) }
 }
 
+priv fn lower_ascii(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        out.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+    }
+    out.to_str() ?? text.clone()
+}
+
+/// Whether `path` ends in an image format Fleet can decode and draw.
+pub fn is_image_ext(path: str) -> bool {
+    let p = lower_ascii(path.trim())
+    p.ends_with(".png") || p.ends_with(".jpg") || p.ends_with(".jpeg")
+        || p.ends_with(".webp") || p.ends_with(".gif") || p.ends_with(".bmp")
+}
+
+/// Whether `target` names a local image file on this computer (never a web or network share path).
+pub fn is_local_image(target: str) -> bool {
+    let t = target.trim()
+    if t.is_empty() { return false }
+    let low = lower_ascii(t)
+    if low.starts_with("http://") || low.starts_with("https://") { return false }
+    if t.starts_with("\\\\") || t.starts_with("//") { return false }
+    if low.starts_with("file://") && !low.starts_with("file:///") { return false }
+    is_image_ext(t)
+}
+
+/// Reads the markdown image `![alt](target)` starting at `at`, as (alt, target, end).
+priv fn image_at(text: str, at: u64) -> Option<(str, str, u64)> {
+    if at + 1 >= text.len() || text.byte(at) != '!' || text.byte(at + 1) != '[' { return .None }
+    let mid = text.find_from("](", at + 2) ?? return .None
+    let depth: u64 = 0
+    for i in at + 2..mid {
+        if text.byte(i) == '[' { depth += 1 }
+        if text.byte(i) == ']' { if depth == 0 { return .None }; depth -= 1 }
+    }
+    if depth > 0 { return .None }
+    let alt = text[at + 2..mid].trim().clone()
+    let from = mid + 2
+    if from < text.len() && text.byte(from) == '<' {
+        let end = text.find_from(">)", from) ?? return .None
+        return .Some((alt, text[from + 1..end].trim().clone(), end + 2))
+    }
+    for i in from..text.len() {
+        if text.byte(i) == '(' { depth += 1 }
+        if text.byte(i) == ')' {
+            if depth == 0 { return if i == from { .None } else { .Some((alt, text[from..i].trim().clone(), i + 1)) } }
+            depth -= 1
+        }
+    }
+    .None
+}
+
 /// Reads the link `[label](target)` that starts at `at`, as (label, target, end).
 priv fn link_at(text: str, at: u64) -> Option<(str, str, u64)> {
     let mid = text.find_from("](", at + 1) ?? return .None
@@ -479,6 +538,45 @@ pub fn inline(text: str) -> (str, Vec<Span>) {
     (out, spans)
 }
 
+/// Emits reply text, turning any local markdown images `![alt](path)` into `.Image` lines.
+priv fn Chat.put_reply(mut c: Chat, at: u64, text: str, max: u64, indent: u64, hang: u64) {
+    let n = text.len()
+    let from: u64 = 0
+    let i: u64 = 0
+    let found = false
+    while i < n {
+        let b = text.byte(i)
+        if b == '`' {
+            let end = text.find_from("`", i + 1) ?? 0
+            if end > i + 1 { i = end + 1; continue }
+        }
+        if b == '!' && image_at(text, i) is .Some((alt, target, end)) && is_local_image(target) {
+            let before = text[from..i].trim()
+            if !before.is_empty() {
+                let (plain, spans) = inline(before)
+                c.put(at, .Agent, plain, spans, max, indent, hang)
+            }
+            let label = if alt.is_empty() { fleet.store.name_of(target.replace("/", "\\")) } else { alt }
+            c.lines.push(Line { look: .Image, text: label, at, indent, path: target })
+            found = true
+            i = end
+            from = end
+            continue
+        }
+        i += 1
+    }
+    if !found {
+        let (plain, spans) = inline(text)
+        c.put(at, .Agent, plain, spans, max, indent, hang)
+        return
+    }
+    let rest = text[from..n].trim()
+    if !rest.is_empty() {
+        let (plain, spans) = inline(rest)
+        c.put(at, .Agent, plain, spans, max, indent, hang)
+    }
+}
+
 /// Lays out one paragraph of a reply: a heading, a list item, a line of code or ordinary text.
 priv fn Chat.lay_reply(mut c: Chat, at: u64, text: str) {
     if is_fence(text) { return }
@@ -499,15 +597,13 @@ priv fn Chat.lay_reply(mut c: Chat, at: u64, text: str) {
     let bullet = lead + 1 < n && (text.byte(lead) == '-' || text.byte(lead) == '*' || text.byte(lead) == '+') && text.byte(lead + 1) == ' '
     let number = digits > lead && digits + 1 < n && (text.byte(digits) == '.' || text.byte(digits) == ')') && text.byte(digits + 1) == ' '
     if !bullet && !number {
-        let (plain, spans) = inline(text)
-        c.put(at, .Agent, plain, spans, c.wrap, 0, 0)
+        c.put_reply(at, text, c.wrap, 0, 0)
         return
     }
     let body = if bullet { lead + 2 } else { digits + 2 }
-    let (plain, spans) = inline(if bullet { "• ${text[body..n]}" } else { text[lead..n].clone() })
     let indent = std.num.min<u64>(lead, c.wrap / 3)
     let hang = std.num.min<u64>(body - lead, c.wrap / 3)
-    c.put(at, .Agent, plain, spans, std.num.max<u64>(c.wrap - indent - hang, 1), indent, hang)
+    c.put_reply(at, if bullet { "• ${text[body..n]}" } else { text[lead..n].clone() }, std.num.max<u64>(c.wrap - indent - hang, 1), indent, hang)
 }
 
 /// The text between two places, each a line and a byte in it. Long lines come back whole.

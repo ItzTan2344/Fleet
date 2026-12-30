@@ -48,9 +48,22 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 ## Everyday comfort
 
+- **Background notifications.** Windows shows a notification when an agent asks a question or finishes a reply
+  while another window is in front. Only the event appears, keeping chat text off the desktop. Clicking brings
+  Fleet forward. The temporary notification icon goes away when Fleet returns to the foreground.
+- **Window placement.** The first launch uses the size in `settings.json`. On close, Fleet saves the normal
+  rectangle and maximized state in `window.json` in the same data folder. Windows adjusts for disconnected
+  displays. Closing while minimized never starts the next window minimized.
+
 - **Only the formatting replies really use:** bold, italics, inline code, headings, lists, code blocks, tables and links.
   Tables are laid out in the monospace face with box-drawing dividers so columns line up inside Fleet's fixed-height lines.
   Your own messages are never reformatted. Copying gives the text as shown, without the marks.
+- **Pictures inline, loaded only while on screen.** Attached image files and local markdown images (`![alt](path)`) are drawn
+  inside the conversation, scaled to fit without enlarging. Uploaded textures are capped at 1280 px on the longest side,
+  and released as soon as they scroll off screen while keeping their natural dimensions so scrolling does not jump. Remote
+  URLs and network shares are never loaded.
+- **One place for the agent's to-do list.** Updates from Claude (`TodoWrite`), Codex (`turn/plan/updated`), and Antigravity
+  (`plan` / `update_steps`) replace a single collapsible card above the message box and are saved with the chat list.
 - **A link never runs anything.** An agent wrote it, so a file is shown in its folder instead of opened: it could be a
   program. Only web pages (`http`, `https`) and files on this computer work. A file on another computer is refused,
   because asking for it alone can send that computer the user's Windows login. Bare `http://` and `https://` web

@@ -3,6 +3,7 @@ project src
 say question
 wait 10
 expect Claude asks · 1 of 2
+expect-notice An agent has a question
 expect Which color do you like?
 expect Red: Warm and loud
 expect Claude is waiting for your answer.
@@ -16,6 +17,7 @@ sleep 0.3
 shot several.png
 click Send
 wait 10
+expect-notice Reply finished
 expect-not Claude asks
 expect Which fruits do you like? Apple, Plum, Mango
 expect "Which color do you like?":"Blue"

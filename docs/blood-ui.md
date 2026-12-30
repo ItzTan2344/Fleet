@@ -14,6 +14,7 @@ v.rect(key, Box)                    v.text(key, text, style_id)
 v.space()                           v.spacer(key, w, h)                       fills what is left, or a set size
 v.list(key, Box, ListAt) { .. }     draws only rows first..end; see `conversation` in draw.blood
 v.field(key, label, value, ui.FieldSpec { style, h }) { move text => .Naming(move text) }     one line only
+v.image(key, ui.Size { w, h }, image_id)    v.image_styled(key, size, image_id, style_id)     uploaded RGBA8 image
 v.vp() -> Size                      v.measure_text(text, font) -> f32         window size, text width
 ```
 
@@ -51,7 +52,8 @@ v.on_input { move e => match e.kind { .. } }       returns .Send(msg), .Take (sw
 - Dragging: `.Down` sends a message that sets a `held` flag, `.Move` acts while it is set, `.Up` and `.Cancel` clear it.
   `effort_bar` in `draw.blood` is the shortest example.
 - Move the focus from `update`: `cmds.focus(draft_id())`. An id is the path of keys: `ui.key("window").child("root")`.
-- For screen readers and headless `click`: `v.describe_label(text)`, `v.describe(0, value)`, `v.describe_range(now, min, max, false, true)`.
+- For screen readers and headless `click`: `v.describe_label(text)`, `v.describe(0, value)`, `v.describe_range(now, min, max, false, true)`, `v.describe_image(label)`.
+- Images: `sh.upload_image(rgba, w, h) -> ui.ImageId` and `sh.release_image(id)` on `ui.Window` (from `Runner.take_slot` / `restore_slot` in `main`, or `g.sh` in `headless`).
 
 ## Window, timers and clipboard
 

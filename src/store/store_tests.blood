@@ -101,3 +101,16 @@ test "a settled chat is unpacked whole, and only the dropped ones leave the data
         assert left.len() == 1 && left[0].info.id == "b"
     }
 }
+
+test "window placement keeps negative monitor coordinates and sets damaged data aside" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        assert fleet.store.load_window("d")? is .None
+        let bounds = fleet.store.Placement { left: -1200, top: 30, right: -200, bottom: 780, maximized: true }
+        fleet.store.save_window("d", bounds)?
+        assert fleet.store.load_window("d")? == .Some(bounds)
+        std.sys.Fs.write_atomic("d/window.json", "{")?
+        assert (try fleet.store.load_window("d")).is_err()
+        assert std.sys.Fs.read_text("d/window.json.damaged")? == "{"
+    }
+}

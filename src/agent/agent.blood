@@ -52,6 +52,28 @@ pub struct Question {
     pub several: bool = false
 }
 
+/// Where one item on the agent's to-do list stands.
+@derive(Copy, Eq, Show, std.Json)
+pub enum StepState { Pending, Active, Done, Skipped, Failed }
+
+/// One item on the agent's to-do list.
+@derive(Eq, Show, std.Json)
+pub struct Step {
+    pub text: str
+    pub state: StepState = .Pending
+}
+
+/// Maps status strings reported by Claude, Codex and Antigravity into a `StepState`.
+pub fn step_state(status: str) -> StepState {
+    match status {
+        "in_progress" | "inProgress" | "active" => .Active
+        "completed" | "done" => .Done
+        "skipped" | "cancelled" | "canceled" => .Skipped
+        "failed" => .Failed
+        _ => .Pending
+    }
+}
+
 @derive(Eq, Show)
 pub enum Event {
     /// The session exists from here on, so the chat can be resumed. Carries the agent's own name for it,
@@ -76,6 +98,8 @@ pub enum Event {
     Context { used: u64, window: u64 }
     /// Rate-limit windows reported by the agent.
     Usage(Vec<Limit>)
+    /// The agent's latest to-do list, replacing any previous one.
+    Plan(Vec<Step>)
     /// The agent asks the user. It waits for `Link.answer`, unless `id` is empty: then it goes on meanwhile, and the
     /// answer is an ordinary message.
     Ask { id: str, questions: Vec<Question> }
@@ -248,7 +272,7 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
     }
     if l.replying || !l.ready { return heard }
     // A tool that ends, a helper at work, or a status report does not mean that the agent itself goes on.
-    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Unask(_)) }) is .None { return heard }
+    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Unask(_)) }) is .None { return heard }
     l.replying = true
     l.alone = true
     // Its text is not part of what the last reply said.

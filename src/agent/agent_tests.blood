@@ -248,3 +248,25 @@ test "Antigravity: a question is a form, with room for the user's own words" {
     assert said.contains("\"id\":\"1\"") && said.contains("\"action\":\"accept\"") && said.contains("\"q1\":\"2\"")
     assert said.contains("\"q2\":[\"1\",\"2\"]") && said.contains("\"q2_other\":\"Figs\"")
 }
+
+test "all three agents report their to-do list as Plan events" {
+    let claude = link(.Claude, "s1")
+    let c_events = claude.read(r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Inspect","status":"completed"},{"content":"Edit","status":"in_progress"},{"content":"Test","status":"pending"}]}}]},"parent_tool_use_id":null}"##).events
+    let want: Vec<fleet.agent.Step> = [
+        fleet.agent.Step { text: "Inspect", state: .Done },
+        fleet.agent.Step { text: "Edit", state: .Active },
+        fleet.agent.Step { text: "Test", state: .Pending }
+    ]
+    assert c_events == [.Plan(want.clone())]
+
+    let codex = link(.Codex, "t1")
+    let x_events = codex.read(r##"{"method":"turn/plan/updated","params":{"threadId":"t1","turnId":"u1","plan":[{"step":"Inspect","status":"completed"},{"step":"Edit","status":"inProgress"},{"step":"Test","status":"pending"}]}}"##).events
+    assert x_events == [.Started("t1"), .Plan(want.clone())]
+
+    let agy = link(.Antigravity, "a1")
+    let a_events = agy.read(r##"{"method":"session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"plan","entries":[{"content":"Inspect","status":"completed"},{"content":"Edit","status":"in_progress"},{"content":"Test","status":"pending"}]}}}"##).events
+    assert a_events == [.Started("a1"), .Plan(want.clone())]
+
+    let a_steps = agy.read(r##"{"method":"session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"tool_call","toolCallId":"u1","name":"update_steps","rawInput":{"steps":[{"title":"Inspect","status":"done"},{"title":"Edit","status":"in_progress"},{"title":"Test","status":"pending"}]}}}}"##).events
+    assert a_steps == [.Plan(want)]
+}
