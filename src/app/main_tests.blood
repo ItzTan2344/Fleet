@@ -208,6 +208,12 @@ test "effort starts at medium, stays within the agent's levels, and keeps still 
         s.chats[0].busy = true
         choose_effort(mut s, 0, false)
         assert s.lib.projects[0].chats[0].effort == "medium"
+        s.chats[0].busy = false
+        choose_model(mut s, "gemini-pro-orchestrator")
+        choose_effort(mut s, 0, false)
+        assert s.lib.projects[0].chats[0].effort.is_empty()
+        choose_model(mut s, "gemini-4-neon")
+        assert s.lib.projects[0].chats[0].effort == "medium"
     }
 }
 
