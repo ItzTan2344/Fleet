@@ -51,8 +51,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 - **Search opens in the sidebar** from Search chats or Ctrl+F. Enter searches chat titles and saved user and agent
   messages in visible projects, including settled chats. A background Fleet process reads one conversation at a time
-  and returns up to 100 matches. Clicking a settled result brings the chat back and opens it.
-  The look can move, rename or hide the search button. Ctrl+F still opens search in a visible sidebar.
+  and returns up to 100 matches. Clicking a settled result brings the chat back and opens it. Message matches scroll
+  to the matching text, including phrases split by wrapping. A title match opens at the latest line.
+  Find in chat or Ctrl+Shift+F searches the open conversation and lists one result per matching message in the same sidebar.
+  The look can move, rename or hide the search buttons. The shortcuts work in a visible sidebar.
 
 - **Background notifications.** Windows shows a notification when an agent asks a question or finishes a reply
   while another window is in front. Only the event appears, keeping chat text off the desktop. Clicking brings
@@ -183,7 +185,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   messages, takes only that one, and hands the paths to `update`. Remove it once Blood reports drops itself.
 - **An own copy is a git worktree** on a new branch, `fleet/` and the end of the chat's ID, kept in Fleet's data folder.
   It starts from the last commit, so changes not committed yet, and ignored files such as `.env`, are not in it.
-  Fleet does not merge: the header names the branch, and the user or an agent brings it back.
+  Bring back in Changes asks the chat's agent to commit the task's changes and merge the copy's branch into the
+  branch currently checked out in the original project. The request asks the agent to check the destination first,
+  abort and report conflicts, and keep the copy and branch. The draft stays in the composer.
 - **Deleting a chat never deletes work.** Git itself refuses to remove a copy with uncommitted changes or a branch with
   commits that are not merged, and Fleet then says what stays. Ignored files in the copy do go.
 - **Agents work together over Fleet's MCP tool server.** Every agent runs `fleet.exe --tools --data DIR --chat ID`

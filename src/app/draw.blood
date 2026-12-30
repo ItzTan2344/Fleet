@@ -318,9 +318,10 @@ fn sidebar(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     let bg = box_style(mut v, t.part("sidebar"), fleet.store.Part {}, ui.Insets.xy(x, y), true, false)
     v.col("sidebar", ui.Box { w: .Fixed(t.sidebar_width), h: .Fill, gap: gap_of(t, "sidebar"), style: bg }) { mut v =>
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .ShowSearch(true))
+        if s.open_chat().is_some() { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, .FindInChat) }
         if s.search.open {
             if t.has("sidebar", "search") { piece(s, "search", "sidebar", w, h, mut v) }
-            search_sidebar(s, mut v)
+            search_sidebar(s, w, h, mut v)
         } else {
             arrange(s, "sidebar", w, h, mut v)
         }

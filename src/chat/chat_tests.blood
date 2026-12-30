@@ -1,5 +1,13 @@
 namespace fleet.chat_tests
 
+test "search locates the start of a phrase split by wrapping" {
+    let chat = fleet.chat.Chat.new([fleet.chat.Message { who: .You, text: "Earlier text\n1234567 Needle phrase" }], 15)
+    let at = chat.match_line(0, "needle phrase") ?? chat.lines.len()
+    assert at < chat.lines.len()
+    assert chat.lines[at].text == "1234567 Needle "
+    assert chat.lines[at + 1].text == "phrase"
+}
+
 test "wrap breaks at spaces and loses nothing" {
     let parts = fleet.chat.wrap("aaa bbb ccc", 7)
     assert parts.len() == 2

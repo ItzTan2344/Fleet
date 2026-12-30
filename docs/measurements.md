@@ -176,3 +176,13 @@ Evenness of the glide on a 144 Hz screen, where Blood shows a picture every 14 m
 |---|---|---|
 | 16 notches a second | 173 of 515 | 36 of 515 |
 | About 30 notches a second | 285 of 451 | 55 of 451 |
+
+## Search jumps and own-copy handoff, 2026-12-30
+
+| Run | Private memory | CPU |
+|---|---|---|
+| Fleet, idle with empty data, 10 seconds | 96 MB | 0.0% of one core |
+| Headless search script | 86 MB peak | 0.5 s |
+| Headless Changes script | 79 MB peak | 0.3 s |
+
+The headless measurements exclude the agent and the background search process.
