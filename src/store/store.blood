@@ -8,6 +8,8 @@ pub struct ChatInfo {
     pub id: str
     /// Empty until the first message.
     pub title: str = ""
+    /// Whether the user renamed this chat by hand (so automatic titles leave it alone).
+    pub custom_title: bool = false
     pub agent: fleet.agent.Kind = .Claude
     pub model: str
     /// How long the agent thinks, one of its `efforts`.
@@ -197,8 +199,105 @@ pub fn Library.add_project(mut lib: Library, path: str) -> u64 {
     lib.projects.len() - 1
 }
 
-/// The first line of a message, shortened to serve as a chat title.
-pub fn title_of(text: str) -> str { short(text.trim().split("\n")[0], 60) }
+priv fn collapse_spaces(s: str) -> str {
+    let out = ""
+    let space = false
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        let b = s.byte(at)
+        if d.len == 1 && (b == ' ' || b == '\t' || b == '\r') {
+            if !out.is_empty() { space = true }
+        } else {
+            if space { out.push(" "); space = false }
+            out.push(s[at..at + d.len])
+        }
+        at += d.len
+    }
+    out
+}
+
+priv fn strip_md_prefix(line: str) -> str {
+    let s = line.trim().clone()
+    loop {
+        if s.starts_with("#") {
+            let i: u64 = 0
+            while i < s.len() && s.byte(i) == '#' { i += 1 }
+            if i < s.len() && s.byte(i) == ' ' { s = s[i + 1..s.len()].trim().clone(); continue }
+        }
+        if s.starts_with(">") { s = s[1..s.len()].trim().clone(); continue }
+        if s.starts_with("- ") || s.starts_with("* ") || s.starts_with("+ ") { s = s[2..s.len()].trim().clone(); continue }
+        // Numbered list prefix such as `1. ` or `2) `.
+        let d: u64 = 0
+        while d < s.len() && s.byte(d) >= '0' && s.byte(d) <= '9' { d += 1 }
+        if d > 0 && d + 1 < s.len() && (s.byte(d) == '.' || s.byte(d) == ')') && s.byte(d + 1) == ' ' {
+            s = s[d + 2..s.len()].trim().clone()
+            continue
+        }
+        break
+    }
+    s
+}
+
+priv fn strip_filler(line: str) -> str {
+    let s = line.clone()
+    let stripped = false
+    // Greetings only strip when followed by punctuation (`Hey, ...`, `Hi! ...`), so phrases like "hello from Codex" stay intact.
+    let greetings: Vec<str> = ["hey", "hi", "hello"]
+    let requests: Vec<str> = ["can you", "could you", "would you", "will you", "i want to", "i need to", "i'd like to", "help me to", "help me", "let's", "lets"]
+    loop {
+        let lo = std.text.lower(s)
+        let matched = false
+        for pre in greetings {
+            if lo.starts_with(pre) && s.len() > pre.len() {
+                let next = s.byte(pre.len())
+                if next == ',' || next == ':' || next == '!' {
+                    let rest = s[pre.len() + 1..s.len()].trim().clone()
+                    if !rest.is_empty() { s = rest; stripped = true; matched = true; break }
+                }
+            }
+        }
+        if matched { continue }
+        for pre in requests {
+            if lo.starts_with(pre) && s.len() > pre.len() && s.byte(pre.len()) == ' ' {
+                let rest = s[pre.len() + 1..s.len()].trim().clone()
+                if !rest.is_empty() { s = rest; stripped = true; matched = true; break }
+            }
+        }
+        if matched { continue }
+        // Strip "please " after another filler (e.g. "Can you please ...") or when punctuated ("Please, ...").
+        if lo.starts_with("please") && s.len() > 6 {
+            let next = s.byte(6)
+            if (stripped && next == ' ') || next == ',' || next == ':' {
+                let rest = s[7..s.len()].trim().clone()
+                if !rest.is_empty() { s = rest; stripped = true; continue }
+            }
+        }
+        break
+    }
+    if stripped && !s.is_empty() && s.byte(0) >= 'a' && s.byte(0) <= 'z' {
+        let cap = std.text.from_utf8([s.byte(0) - 32]) ?? s[0..1].clone()
+        return "${cap}${s[1..s.len()]}"
+    }
+    s
+}
+
+/// Picks a clean, descriptive title from a message, skipping code fences, markdown marks, and filler openings.
+pub fn title_of(text: str) -> str {
+    let in_code = false
+    let picked = ""
+    let fallback = ""
+    for raw in text.lines() {
+        let trimmed = raw.trim()
+        if trimmed.starts_with("```") { in_code = !in_code; continue }
+        if trimmed.is_empty() { continue }
+        if fallback.is_empty() { fallback = trimmed.clone() }
+        if !in_code { picked = trimmed.clone(); break }
+    }
+    let chosen = if !picked.is_empty() { picked } else { fallback }
+    let clean = strip_filler(strip_md_prefix(collapse_spaces(chosen)))
+    short(if clean.is_empty() { collapse_spaces(chosen) } else { clean }, 60)
+}
 
 /// At most `max` display columns, ending in "..." when something was cut.
 pub fn short(text: str, max: u64) -> str {

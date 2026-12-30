@@ -21,6 +21,8 @@ enum Task {
     Link
     /// Reads an agent's account usage from its own CLI.
     Usage(fleet.agent.Kind)
+    /// Lists project files for `@` mentions in `folder`.
+    MentionFiles(str)
 }
 
 /// A program still running for `task`.
@@ -130,18 +132,30 @@ fn link_place(target: str, folder: str) -> Option<str> {
     .Some(if whole { path } else { "${folder}\\${path}".replace("\\.\\", "\\") })
 }
 
-/// Opens a web page in the browser, or shows a file in its folder. An agent wrote the link, so the file itself is
-/// never opened: it could be a program.
+/// Whether `path` names a local web page that can be opened in the browser.
+fn is_html_file(path: str) -> bool {
+    let lo = std.text.lower(path)
+    lo.ends_with(".html") || lo.ends_with(".htm")
+}
+
+/// Whether `place` (from `link_place`) opens in the browser instead of Explorer.
+fn opens_in_browser(place: str) -> bool {
+    place.starts_with("http://") || place.starts_with("https://") || is_html_file(place)
+}
+
+/// Opens a web page or local `.html`/`.htm` file in the browser, or shows any other file in its folder.
+/// An agent wrote the link, so other files are never opened: they could be programs.
 fn open_link(mut s: State, mut jobs: Vec<Job>, target: str) needs { std.sys.Process, std.sys.Fs } {
     let (p, c) = s.lib.find(s.lib.open) ?? return
     let place = link_place(target, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])) ?? { s.note = "Fleet does not open links like ${target}"; return }
-    let web = place.starts_with("http")
+    let web = place.starts_with("http://") || place.starts_with("https://")
     if !web && !(std.sys.Fs.exists(place) ?? false) { s.note = "Not found: ${place}"; return }
-    let cmd = std.sys.command(if web { "rundll32" } else { "explorer" })
+    let browser = opens_in_browser(place)
+    let cmd = std.sys.command(if browser { "rundll32" } else { "explorer" })
     // Explorer needs the path as an argument of its own, or it does not understand the quotes around spaces.
     // shortcut: a path with a comma but no space gets no quotes, and Explorer opens another folder. Call Windows'
     // SHOpenFolderAndSelectItems when that matters.
-    std.sys.arg(mut cmd, if web { "url.dll,FileProtocolHandler" } else { "/select," })
+    std.sys.arg(mut cmd, if browser { "url.dll,FileProtocolHandler" } else { "/select," })
     std.sys.arg(mut cmd, place)
     if start_job(mut s, mut jobs, .Link, cmd) { s.note = "" }
 }
@@ -170,6 +184,7 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
             .Tidy(copy) => if !ok { s.note = "The chat is settled, but its copy stays in ${copy}. ${said}" }
             .Changes { id, whole } => if s.lib.open == id { changes_read(mut s, whole, if ok { said } else { "" }) }
             .Search(query) => search_read(mut s, query, ok, said)
+            .MentionFiles(folder) => mention_loaded(mut s, folder, ok, said)
             // Explorer reports a failure even when it worked.
             .Link => ()
             .Usage(kind) => {

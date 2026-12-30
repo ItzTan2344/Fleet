@@ -1,0 +1,19 @@
+# Type @ to mention a project file, and cleaner chat titles.
+project src
+type Check @
+sleep 1
+expect Mention a file
+type draw
+expect app/draw.blood
+key Enter
+expect-not Mention a file
+expect draw.blood  ×
+key Enter
+wait 10
+expect Attached: draw.blood
+
+# Filler openings are stripped from chat titles.
+click New chat in
+say Hey, can you please fix the scroll bug?
+wait 10
+expect Fix the scroll bug?

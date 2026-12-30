@@ -110,6 +110,9 @@ Found on 2026-12-30 by reading the code and driving the app with stand-in agents
 
 **Worth considering**
 
-- [ ] **Type `@` to mention a project file** (M). Quicker than the file picker.
-- [ ] **Better chat titles** (M). A title is the first line of the first message, so similar chats are hard to tell apart.
-- [ ] **Open pages made by agents in the browser** (S). The small version of the first item in section 5, which still needs a yes or no.
+- [x] **Type `@` to mention a project file** (M). Typing `@` in the message box opens a filterable pop-up of project files
+      (from `git ls-files` with a directory-walk fallback) and attaches the chosen file.
+- [x] **Better chat titles** (M). First-message titles skip code fences, markdown marks, and filler openings; agents can
+      also refine titles via `thread/name/updated` or `rename_chat` without overwriting a hand-renamed chat.
+- [x] **Open pages made by agents in the browser** (S). Local `.html`/`.htm` links open in the default browser, and agents
+      can save and open HTML pages or charts with the `open_page` tool.

@@ -69,6 +69,16 @@ test "colors and titles" {
     assert fleet.store.short("你好世界", 6) == "你..."
     assert fleet.store.short("こんにちは世界", 9) == "こんに..."
     assert fleet.store.title_of("  fix it\nplease") == "fix it"
+    assert fleet.store.title_of("Hey, can you please fix the scroll bug?") == "Fix the scroll bug?"
+    assert fleet.store.title_of("Hi! I want to add dark mode") == "Add dark mode"
+    assert fleet.store.title_of("## Login timeout\nMore details") == "Login timeout"
+    assert fleet.store.title_of("- refactor auth middleware") == "refactor auth middleware"
+    assert fleet.store.title_of("```blood\nfn main() {}\n```\nWhy does this fail?") == "Why does this fail?"
+    assert fleet.store.title_of("```blood\nfn main() {}\n```") == "fn main() {}"
+    assert fleet.store.title_of("Please") == "Please"
+    assert fleet.store.title_of("hello from Codex") == "hello from Codex"
+    assert fleet.store.title_of("please finish later") == "please finish later"
+    assert fleet.store.title_of("你好  世界\n第二行") == "你好 世界"
 }
 
 test "settled chats move into the database, can be listed and read there, and come back as they were" {

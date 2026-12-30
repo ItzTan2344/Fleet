@@ -380,6 +380,92 @@ test "a link leads to a page or a file on this computer, and to nothing else" {
     assert of("C:/my files/a.txt:12:3") == "C:\\my files\\a.txt"
     assert of("src/a.blood") == "C:\\code\\src\\a.blood" && of("./a.txt") == "C:\\code\\a.txt"
     for bad in ["file://server/share/a", "\\\\server\\a", "//server/a", "/a", "conversation://1", "javascript:alert(1)", "ms-settings:x", "https://a b", "http://a\"b", "a%22b", "a\nb", "C:a.txt", "a.txt:stream", ""] { assert of(bad) == "no" }
+    assert opens_in_browser("https://example.com") && opens_in_browser("http://localhost:8080")
+    assert opens_in_browser("C:\\code\\chart.html") && opens_in_browser("C:\\code\\REPORT.HTM")
+    assert !opens_in_browser("C:\\code\\script.ps1") && !opens_in_browser("C:\\code\\app.exe") && !opens_in_browser("C:\\code\\notes.md")
+}
+
+test "mentioning files with @ finds tokens, ranks matches, walks non-git folders, and attaches picked files" {
+    provide { std.sys.MemFs } {
+        assert mention_token("@", 1) == .Some((0, ""))
+        assert mention_token("check @draw", 11) == .Some((6, "draw"))
+        assert mention_token("foo@bar.com", 11) is .None
+        assert mention_token("check @draw more", 16) is .None
+        assert mention_token("(@src/a", 7) == .Some((1, "src/a"))
+
+        let files: Vec<str> = ["docs/draw_notes.md", "src/app/redraw.blood", "src/app/draw.blood", "src/draw/main.blood"]
+        let ranked = rank_mentions(files, "draw")
+        assert ranked[0] == "docs/draw_notes.md" || ranked[0] == "src/app/draw.blood"
+        assert ranked[2] == "src/app/redraw.blood" && ranked[3] == "src/draw/main.blood"
+
+        std.sys.Fs.make_dir_all("proj/src")?
+        std.sys.Fs.make_dir_all("proj/.git")?
+        std.sys.Fs.make_dir_all("proj/node_modules/x")?
+        std.sys.write_text("proj/README.md", "hi")?
+        std.sys.write_text("proj/src/main.blood", "fn main() {}")?
+        std.sys.write_text("proj/.git/HEAD", "ref")?
+        std.sys.write_text("proj/node_modules/x/a.js", "x")?
+        let walked = walk_files("proj")
+        assert walked == ["README.md", "src/main.blood"]
+
+        let s = sample()
+        s.draft.put("check @dr")
+        s.mention = Mention { open: true, folder: "C:\\code", start: 6, query: "dr", shown: ["src/app/draw.blood"] }
+        pick_mention(mut s, "src/app/draw.blood")
+        assert !s.mention.open
+        assert s.draft.text() == "check src/app/draw.blood "
+        assert s.draft.files == ["C:\\code\\src\\app\\draw.blood"]
+    }
+}
+
+test "agent title updates apply unless the user renamed the chat, and rename_chat updates any chat" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("d/chats")?
+            std.sys.Fs.make_dir_all("d/tasks")?
+            let s = sample()
+            assert !apply(mut s, "a", .Title("Scroll bug fix"))
+            assert s.lib.projects[0].chats[0].title == "Scroll bug fix"
+            s.header = .Renaming("My custom name")
+            rename(mut s)
+            assert s.lib.projects[0].chats[0].title == "My custom name" && s.lib.projects[0].chats[0].custom_title
+            assert !apply(mut s, "a", .Title("Ignored auto title"))
+            assert s.lib.projects[0].chats[0].title == "My custom name"
+            let runs = Vec.new_linear<Run>()
+            defer runs.drain_with({ move run => run.child.abort() })
+            let jobs = Vec.new_linear<Job>()
+            defer jobs.drain_with({ move j => j.child.abort() })
+            fleet.store.write_task_request("d", fleet.store.TaskRequest { id: "r1", kind: "rename", from: "a", task_id: "b", title: "Refactored login" })?
+            poll_tasks(mut s, mut runs, mut jobs)
+            let rep = (fleet.store.read_task_reply("d", "r1")?) ?? fleet.store.TaskReply {}
+            assert rep.ok && s.lib.projects[0].chats[1].title == "Refactored login"
+        }
+    }
+}
+
+test "open_page task validates html files and records a note in headless mode" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("d/chats")?
+            std.sys.Fs.make_dir_all("d/tasks")?
+            std.sys.write_text("d/report.html", "<h1>Hi</h1>")?
+            std.sys.write_text("d/run.exe", "nope")?
+            let s = sample()
+            s.own_clipboard = .Some("")
+            let runs = Vec.new_linear<Run>()
+            defer runs.drain_with({ move run => run.child.abort() })
+            let jobs = Vec.new_linear<Job>()
+            defer jobs.drain_with({ move j => j.child.abort() })
+            fleet.store.write_task_request("d", fleet.store.TaskRequest { id: "p1", kind: "open_page", from: "a", task: "d/report.html" })?
+            poll_tasks(mut s, mut runs, mut jobs)
+            let r1 = (fleet.store.read_task_reply("d", "p1")?) ?? fleet.store.TaskReply {}
+            assert r1.ok && r1.status == "headless" && s.note.contains("report.html")
+            fleet.store.write_task_request("d", fleet.store.TaskRequest { id: "p2", kind: "open_page", from: "a", task: "d/run.exe" })?
+            poll_tasks(mut s, mut runs, mut jobs)
+            let r2 = (fleet.store.read_task_reply("d", "p2")?) ?? fleet.store.TaskReply {}
+            assert !r2.ok && r2.error.contains(".html")
+        }
+    }
 }
 
 test "switching chats keeps each chat's unsent draft and updates the window title" {

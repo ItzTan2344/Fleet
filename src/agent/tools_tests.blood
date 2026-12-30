@@ -7,11 +7,11 @@ test "the tool server introduces itself, lists its tools and skips notifications
         assert fleet.tools.answer(r##"{"jsonrpc":"2.0","method":"notifications/initialized"}"##, ctx) == ""
         let list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"##, ctx)
         assert (std.json.decode_value_bytes(list, 100) ?? .Null) != .Null && list.lines().len() == 1
-        for name in ["list_chats", "read_chat", "delegate_task", "task_status", "task_cancel", "start_chat", "settle_chats", "restore_chats", "delete_settled_chats", "customize_fleet"] {
+        for name in ["list_chats", "read_chat", "delegate_task", "task_status", "task_cancel", "start_chat", "settle_chats", "restore_chats", "delete_settled_chats", "customize_fleet", "open_page", "rename_chat"] {
             assert list.contains("\"${name}\"")
         }
         let child_list = fleet.tools.answer(r##"{"jsonrpc":"2.0","id":"b","method":"tools/list"}"##, fleet.tools.Ctx { allow_delegate: false })
-        assert child_list.contains("\"list_chats\"") && child_list.contains("\"read_chat\"") && !child_list.contains("\"delegate_task\"") && !child_list.contains("\"start_chat\"") && !child_list.contains("settle_chats") && !child_list.contains("delete_settled_chats")
+        assert child_list.contains("\"list_chats\"") && child_list.contains("\"read_chat\"") && child_list.contains("\"open_page\"") && child_list.contains("\"rename_chat\"") && !child_list.contains("\"delegate_task\"") && !child_list.contains("\"start_chat\"") && !child_list.contains("settle_chats") && !child_list.contains("delete_settled_chats")
         assert fleet.tools.answer(r##"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"##, ctx).contains("-32601")
     }
 }
