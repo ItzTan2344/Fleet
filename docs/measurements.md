@@ -186,3 +186,20 @@ Evenness of the glide on a 144 Hz screen, where Blood shows a picture every 14 m
 | Headless Changes script | 79 MB peak | 0.3 s |
 
 The headless measurements exclude the agent and the background search process.
+
+## Blood 0.0.28 against 0.0.27, 2026-12-30
+
+The same steps on the same code, the tests from two empty stores each. Memory counts the compiler and its linkers.
+
+| | 0.0.27 | 0.0.28 |
+|---|---|---|
+| Tests, from nothing | 2,108-2,137 MB, 34-38 s | 2,127-2,129 MB, 40 s |
+| Tests, nothing changed | 563-564 MB, 4-8 s | 517-526 MB, 4 s |
+| Tests, after an edit to a test file | 2,074-2,108 MB, 30-41 s | 2,100-2,121 MB, 23-24 s |
+| Release build of the app, first time | 1,805 MB, 39 s | 1,806 MB, 41 s |
+| Release build of the app, after an edit | 506 MB, 6 s | 517 MB, 6 s |
+| 200 wheel notches through 5,000 messages, no window (three times) | 2.8-3.1 s of CPU, 85 MB | 2.8-2.9 s of CPU, 85 MB |
+| One notch in the real window | 96 points | 100 points |
+
+So no real change in memory. The very first run took 65 s, while Blood compiled its own libraries again. Do not compare the times
+with the tables above. The compiler was slower for both versions in this session.

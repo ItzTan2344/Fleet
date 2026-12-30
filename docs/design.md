@@ -129,7 +129,7 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Nothing moves by itself.** A running agent is a still dot, because an animation would redraw the window all the time.
 - **The chat glides after the wheel.** One notch goes about as far as in a browser and takes a fifth of a second. Frames are
   drawn only until it lands. Opening a chat or a tool's details and new text in a reply do not glide. Windows' "animation effects" setting
-  turns it off. Lists beside the chat still jump, because Blood's own scroll area has no glide.
+  turns it off. Lists beside the chat use the glide of Blood's own scroll area.
   Each frame is drawn for the moment the screen shows it (`Pace` in `main.blood`), not for the clock: the wheel makes Blood draw between
   two frames, and by the clock the chat would stop and jump at every notch.
 

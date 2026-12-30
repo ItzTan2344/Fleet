@@ -34,7 +34,7 @@ test "the wheel scrolls the conversation and stops at both ends" {
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 0.0 - 100.0 }, draw, on_test)
-        assert s.up == 100.0 * NOTCH
+        assert s.up == 100.0
         w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 500.0 }, draw, on_test)
         assert s.up == 0.0
     }
@@ -62,13 +62,13 @@ test "the chat glides after the wheel, lands exactly, and then draws no more fra
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         let start = shown_at(w, "line 190")
         assert start > 0.0
-        w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 0.0 - 25.0 }, draw, on_test)
+        w.input_with(mut s, .Wheel { x: 600.0, y: 200.0, dy: 0.0 - 100.0 }, draw, on_test)
         let last = start
         for t in 1..5u64 {
             w.input_with(mut s, .Tick { now_ns: t * 16000000 }, draw, on_test)
             let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
             let now = shown_at(w, "line 190")
-            assert now > last && now < start + 25.0 * NOTCH
+            assert now > last && now < start + 100.0
             last = now
         }
         assert w.wants_frame()
@@ -76,7 +76,7 @@ test "the chat glides after the wheel, lands exactly, and then draws no more fra
             w.input_with(mut s, .Tick { now_ns: t * 16000000 }, draw, on_test)
             let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         }
-        assert (shown_at(w, "line 190") - start - 25.0 * NOTCH).abs() < 0.2
+        assert (shown_at(w, "line 190") - start - 100.0).abs() < 0.2
         assert !w.wants_frame()
     }
 }

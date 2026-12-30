@@ -100,6 +100,6 @@ sample output lines for agents, never a real agent or the real disk.
 
 ## Updating the Blood skill
 
-`.agents/skills/blood` is an unedited copy from the Blood install, currently 0.0.27. After a Blood update, copy
+`.agents/skills/blood` is an unedited copy from the Blood install, currently 0.0.28. After a Blood update, copy
 `SKILL.md`, `references` and `examples` again from `%LOCALAPPDATA%\Programs\Blood\share\blood\skill`, and update the
 version here, in the README and in `docs/blood-ui.md`, checking that file's signatures with `blood show`. `.claude/skills/blood` only points Claude Code to that copy.

@@ -1,6 +1,6 @@
 # Blood window library, as Fleet uses it
 
-Checked against Blood 0.0.27. Read this instead of the library's source. For anything missing, `blood show ui.NAME`
+Checked against Blood 0.0.28. Read this instead of the library's source. For anything missing, `blood show ui.NAME`
 prints one definition with its fields, and `blood show --docs ui.View.NAME` explains one function.
 
 ## Layout
@@ -68,7 +68,7 @@ These are in `main` in `main.blood`. `r.next(mut s, shell, draw, update)` runs o
   `sh.every("name", std.time.millis(33), .Tick)`. A timer lives only while each turn declares it.
 - `v.spring("name", target, token)` in `draw` is a number on its way to `target`. It draws each frame until it lands, then stops. Another name starts
   in place. `motion.Token` needs a `Dep` on `motion`. In a test, `.Tick { now_ns }` moves time on; `w.prefer(.Reduced)` skips the way there.
-- A wheel notch is only 24 points at Windows' default of three lines.
+- A wheel notch is 100 points at Windows' default of three lines. `v.scroll` glides there by itself; `on_input` gets it whole, at once.
 - `r.send(mut s, ui.app.MAIN, msg, update)` puts in a message from outside. `r.window_handle(ui.app.MAIN)` is the Windows handle.
 - Clipboard, text only: go through `copy_out` and `paste_in`, so headless runs leave the real one alone.
 

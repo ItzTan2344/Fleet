@@ -29,7 +29,7 @@ expect-not Delete this chat for good?
 # Scrolling up shows a jump-to-latest button that snaps back to the newest line.
 fill 200
 expect Answer 199
-wheel 600 300 -2000
+wheel 600 300 -8000
 expect-not Answer 199
 expect ↓ Latest
 shot latest.png

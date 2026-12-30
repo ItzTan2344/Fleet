@@ -11,7 +11,7 @@ expect-not What should Claude do in src?
 # The way back to the newest message shows only while scrolled up.
 fill 60
 expect-not Latest
-wheel 700 300 -600
+wheel 700 300 -2400
 expect Latest
 shot up.png
 click Latest
