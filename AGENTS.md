@@ -46,7 +46,7 @@ Everything runs without a window, a login or the network, so never ask the user 
 check yourself.
 
 ```powershell
-blood test                                  # after each edit; -k NAME runs matching tests
+scripts\test.ps1 -k WORD                    # after each edit, the tests with WORD in their name; all of them without -k
 scripts\check.ps1                           # before finishing: check, lint, tests, builds and every headless script
 scripts\drive.ps1 tests\headless\window.txt # one headless script; the commands are listed at the top of drive.ps1
 scripts\build.ps1                           # fleet.exe here, headless.exe and the stand-in agents into build\
@@ -54,8 +54,11 @@ scripts\build.ps1                           # fleet.exe here, headless.exe and t
 
 If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -File scripts\check.ps1`.
 
-`check.ps1` takes one to two minutes and waits for its turn when another chat is running it, so give it time and do not start it
-twice. It leaves `fleet.exe` alone, which cannot be replaced while Fleet is open. `build.ps1` makes that one.
+`test.ps1`, `build.ps1` and `check.ps1` take turns across chats and checkouts, because one build can take 2 GB. Use
+them, not plain `blood test` or `blood build`: they also start a new worktree from what the main checkout has compiled.
+Pick a WORD that matches few tests: up to 6 take about 400 MB, while 8 or more are compiled together and can take 1.7
+GB. `check.ps1` takes one to two minutes, plus any wait, so give it time and do not start it twice. It leaves
+`fleet.exe` alone, which cannot be replaced while Fleet is open. `build.ps1` makes that one.
 
 - **To see a change, drive it.** Write a few lines to a file in `build\`: `project src`, `say tools`, `wait`,
   `shot out.png`. Then run it with `drive.ps1` and open the picture. `show` prints what is on screen as text.

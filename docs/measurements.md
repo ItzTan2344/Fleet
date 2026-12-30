@@ -97,3 +97,45 @@ The search regression script peaked at 85 MB for the headless app.
 
 The check used to start four builds and tests together and then all 23 scripts, about 3.6 GB by the four-script figure.
 With 4 workers instead of 12, a build took 18 s either way and used 48 s of CPU instead of 68 s. One run each.
+
+## Three real chats at once, 2026-12-30
+
+Two Claude chats and one Codex chat, reading code and running the tests in a fresh checkout. The headless app with real
+agents, counting every process under it for three minutes.
+
+| | Memory |
+|---|---|
+| Fleet itself | 41-50 MB |
+| The three agents and their tool servers | about 550 MB |
+| Highest total, during one `blood test` | 2.2 GB, 1.6 GB of it the compiler |
+| After the agents closed for being idle | 48 MB |
+
+| `blood test` | Compiler memory | Time |
+|---|---|---|
+| Fresh checkout, with 12, 4 or 2 workers | 1.9-2 GB | 21-31 s |
+| After an edit to `src/app/main.blood` | 1.1 GB | 6 s |
+| Nothing changed | 650 MB | 4 s |
+| Two fresh checkouts at once | 3.9 GB | 31 s for both |
+| The same through `scripts\test.ps1` | 1.9 GB | 49 s for both |
+
+One run each. Blood does not let two checkouts share a store, but it accepts a copy.
+
+## New worktrees start from a copied store, 2026-12-30
+
+The whole of `check.ps1`, counting every process under it. Here 1.5 GB is 1,536 MB:
+
+| | Memory | Above 1.5 GB | Time |
+|---|---|---|---|
+| From nothing | 1,958 MB | 5.5 s | 100 s |
+| New worktree, store copied from the main checkout | 1,478 MB | never | 74 s |
+| That worktree, after an edit to `src/store/store.blood` | 1,515 MB | never | 59 s |
+
+| Tests after an edit to a test file | Memory | Time |
+|---|---|---|
+| All 85 | 1.7 GB | 8 s |
+| `-k` with 4-6 tests | about 400 MB | 5 s |
+| All 85, six at a time | 1.0 GB | 75 s |
+
+One run each. With about 8 tests or more, Blood compiles them as one program. Not worth using: six tests at a time
+(from nothing 1.6 GB and 150 s), `BLOOD_TEST_COHORT=0` (2.4 GB and 75 s). No help: fewer workers,
+`BLOOD_QUERY_CACHE_MB`, `BLOOD_TEST_CC=clang`, `BLOOD_TEST_VM=1`.
