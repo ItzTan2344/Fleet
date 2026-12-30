@@ -17,6 +17,7 @@ pub extern service DropSys {
     fn minimized(window: u64) -> i32 = "IsIconic";
     fn show(window: u64, how: i32) -> i32 = "ShowWindow";
     fn paint(window: u64, what: u32, @ptr value: [u32], size: u32) -> i32 = "DwmSetWindowAttribute";
+    fn launch(window: u64, @ptr verb: [u16], @ptr file: [u16], @ptr args: [u16], @ptr folder: [u16], show: i32) -> u64 = "ShellExecuteW";
     fn window_of(host: u64) -> u64 = "ui_win_hwnd_for_host";
     fn accept(window: u64, yes: i32) = "DragAcceptFiles";
     fn count(drop: u64, at: u32, out: u64, size: u32) -> u32 = "DragQueryFileW";

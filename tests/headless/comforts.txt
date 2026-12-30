@@ -1,0 +1,52 @@
+# A code block and a reply each have a button that copies them.
+project src
+say snippet please
+wait
+click Copy code
+expect-clipboard let a = 1\nlet b = 2
+shot copied.png
+click Copy reply
+expect-clipboard Run **this**:\n\n```\nlet a = 1\nlet b = 2\n```\n\nThen stop.\n\nYou said: snippet please
+expect-not Try again
+
+# A failed reply can be tried again, also after Fleet was closed.
+say fail now
+wait
+expect [Fake failure]
+expect Try again
+shot failed.png
+close
+click Try again
+expect-not Try again
+expect Claude is working...
+wait
+expect-order fail now | [Fake failure] | Try again
+shot again.png
+
+# The next message takes the offer away.
+say hello
+wait
+expect-not Try again
+
+# The chat's folder opens in other programs.
+click Open in
+expect Terminal
+shot opener.png
+key Escape
+expect-not Terminal
+click Open in
+click Editor
+expect A headless run does not open
+expect-not Terminal
+
+# A long reply shows how long it has taken.
+say slow one
+expect Claude is working...
+expect-not working... 10 s
+sleep 12
+expect Claude is working... 10 s
+shot working.png
+key Escape
+wait
+expect-not Claude is working
+expect-not Try again

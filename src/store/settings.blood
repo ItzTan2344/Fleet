@@ -21,6 +21,8 @@ pub struct Settings {
     ]
     /// How long a chat's agent stays ready after its last reply. Starting again takes a few seconds.
     pub keep_ready_minutes: u64 = 5
+    /// The program that opens a chat's folder as a project: a name on the `PATH` or a whole path.
+    pub editor: str = "code"
     pub window_width: f32 = 1100.0
     pub window_height: f32 = 760.0
     pub theme: Theme = Theme {}

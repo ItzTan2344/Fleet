@@ -26,6 +26,8 @@ pub struct ChatInfo {
     pub delegated: bool = false
     /// Whether a reply ended while another chat was on screen.
     pub unseen: bool = false
+    /// Whether the last reply ended in an error, so it can be tried again.
+    pub failed: bool = false
     /// Last reported tokens in the agent's memory of this chat, and its limit (0 when unknown).
     pub context_used: u64 = 0
     pub context_window: u64 = 0

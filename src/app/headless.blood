@@ -116,6 +116,11 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
                 if msg is .AddProject { a.s.note = "A headless run cannot open the folder picker. Use: project FOLDER" }
                 else if msg is .Attach { a.s.note = "A headless run cannot open the file picker. Use: attach FILE" }
                 else if msg is .OpenLink(target) { a.s.note = "A headless run does not open links: ${target}" }
+                else if msg is .OpenFolder(_) {
+                    update(mut a.s, mut a.runs, mut a.jobs, 0, move msg, mut cmds)
+                    a.s.opening = .None
+                    if a.s.lib.find(a.s.lib.open) is .Some((p, c)) { a.s.note = "A headless run does not open ${folder_of(a.s.lib.projects[p], a.s.lib.projects[p].chats[c])}" }
+                }
                 else { update(mut a.s, mut a.runs, mut a.jobs, 0, move msg, mut cmds) }
                 ui.dispatch_enqueue(mut g.w, move cmds)
                 next = steps.after_on(mut g.w)
@@ -297,7 +302,7 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             let there = !(std.sys.Fs.list(whole(a.s.dir, rest)) ?? []).is_empty()
             if there != line.starts_with("expect-file") { fail stuck(if there { "Still there: ${rest}" } else { "Not there: ${rest}" }) }
         }
-        "expect-clipboard" => if (a.s.own_clipboard ?? "") != rest { fail stuck("The clipboard holds: ${a.s.own_clipboard ?? ""}") }
+        "expect-clipboard" => if (a.s.own_clipboard ?? "").replace("\n", "\\n") != rest { fail stuck("The clipboard holds: ${a.s.own_clipboard ?? ""}") }
         "expect-images" => {
             let n = numbers(rest, 1)?[0].to_u64()
             let got = loaded_image_count(a.s)

@@ -105,8 +105,8 @@ fn row_height(s: State, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: f
     let ends = (if first { CARD_PAD } else { 0.0 }) + if last { CARD_PAD } else { 0.0 }
     ends + match chat.lines[i].look {
         .Image => image_height(s, chat.lines[i], folder, w, t)
-        // Between two messages.
-        .Blank => t.line_height * 0.7
+        // Between two messages. Above a reply it has room for the copy button.
+        .Blank => if chat.messages[chat.lines[i].at].who is .Agent { t.line_height } else { t.line_height * 0.7 }
         .Tool => t.line_height + 4.0
         .Heading => t.line_height * 1.35
         _ => t.line_height

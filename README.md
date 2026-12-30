@@ -32,7 +32,7 @@ Only add projects you trust them with. Stop a reply with the Stop button or Esca
 ## Make it yours
 
 Fleet writes `%LOCALAPPDATA%\Fleet\settings.json` on first start. Edit it to change colors, font sizes, spacing,
-the model lists and how long an agent stays ready, then restart Fleet. Delete a line to get its default back.
+the model lists, the editor that opens a chat's folder and how long an agent stays ready, then restart Fleet. Delete a line to get its default back.
 Chats are saved next to it as plain JSON.
 
 Or ask an agent in any chat: "make the Send button bigger", "move the sidebar to the right", "hide the usage line". It changes

@@ -93,6 +93,14 @@ enum Msg {
     /// Open a pop-up beside the button that is here.
     PickerAt(Anchor)
     ChatPickerAt(Anchor)
+    OpenerAt(Anchor)
+    /// Open or close the pop-up for opening the chat's folder.
+    Opener(bool)
+    OpenFolder(Opener)
+    /// Send the message again whose reply failed.
+    TryAgain
+    /// Copy the code block that starts at this line, or the reply below it.
+    CopyBlock(u64)
 }
 
 /// A place in the conversation: a line, and how far across it. `draw` turns that into a character.
@@ -126,6 +134,8 @@ struct OpenChat {
     id: str
     chat: fleet.chat.Chat
     busy: bool = false
+    /// When the reply began, in Unix seconds, or 0 without one.
+    since: u64 = 0
     /// Whether the user asked the reply to stop.
     stopping: bool = false
     /// Whether the current turn ended in an error.
@@ -196,6 +206,12 @@ struct State {
     picker: bool = false
     /// Whether the pop-up for attaching another chat is open.
     chat_picker: bool = false
+    /// Whether the pop-up for opening the chat's folder is open.
+    opener: bool = false
+    /// What to open that folder in once `update` is done. Only the real window does it.
+    opening: Option<Opener> = .None
+    /// The line whose copy button was pressed last, until the user does something else.
+    copied: Option<u64> = .None
     /// Delegated task results waiting to be delivered to their parent chats.
     pending_results: Vec<PendingResult> = []
     /// Whether the usage panel at the bottom of the sidebar is open.
@@ -491,6 +507,19 @@ fn to_clipboard(mut s: State, host: u64, text: str) needs { ui.WindowHost } {
     if !copy_out(mut s, host, text) { s.note = "Could not copy. Another app may be using the clipboard." }
 }
 
+/// Copies the code block that starts at `line`, or the reply below it as the agent wrote it.
+fn copy_block(mut s: State, host: u64, line: u64) needs { ui.WindowHost } {
+    let at = s.chat_at(s.lib.open) ?? return
+    let chat = if s.changes_open { s.changes.view } else { s.chats[at].chat }
+    if line >= chat.lines.len() { return }
+    let text = if chat.lines[line].look is .Code {
+        let last = line
+        while !card_ends(chat, last).1 { last += 1 }
+        chat.excerpt(line, 0, last, std.u64.MAX)
+    } else { chat.messages[chat.lines[line].at].text.trim().clone() }
+    if copy_out(mut s, host, text) { s.copied = .Some(line) } else { s.note = "Could not copy. Another app may be using the clipboard." }
+}
+
 /// Applies a key to the message being written.
 fn edit_draft(mut s: State, mut jobs: Vec<Job>, host: u64, key: ui.KeyIn, mods: ui.Mods) needs { ui.WindowHost, std.sys.Process } {
     match ui.edit_key(key, mods) {
@@ -651,6 +680,7 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
     s.chats[at].busy = true
     s.chats[at].failed = false
     save_chat(mut s, at)
+    if info.failed { s.lib.projects[p].chats[c].failed = false; save_library(mut s) }
     if info.title.is_empty() {
         let fallback = if !files.is_empty() { fleet.store.name_of(files[0]) } else if !chats.is_empty() { chats[0].clone() } else { "Chat" }
         s.lib.projects[p].chats[c].title = fleet.store.title_of(if text.is_empty() { fallback } else { text })
@@ -742,6 +772,35 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
     let _ = s.drafts.remove(id)
     s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
     s.chat_picker = false
+    s.up = 0.0
+}
+
+/// What the user said last, as one message: several count when nothing was answered in between.
+fn last_said(said: Vec<fleet.chat.Message>) -> (str, Vec<str>, Vec<str>) {
+    let to = said.len()
+    while to > 0 && !(said[to - 1].who is .You) { to -= 1 }
+    let from = to
+    while from > 0 && said[from - 1].who is .You { from -= 1 }
+    let texts: Vec<str> = []
+    let files: Vec<str> = []
+    let chats: Vec<str> = []
+    for i in from..to {
+        if !said[i].text.is_empty() { texts.push(said[i].text.clone()) }
+        for f in said[i].files { files.push(f.clone()) }
+        for ch in said[i].chats { chats.push(ch.clone()) }
+    }
+    (std.text.join(texts, "\n\n"), files, chats)
+}
+
+/// Sends the last message again after its reply failed. The failed attempt stays in the chat.
+fn try_again(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let id = s.lib.open.clone()
+    let at = s.chat_at(id) ?? return
+    if s.chats[at].busy { return }
+    let (text, files, chats) = last_said(s.chats[at].chat.messages)
+    if text.is_empty() && files.is_empty() && chats.is_empty() { return }
+    let why = post(mut s, mut runs, mut jobs, id, text, files, chats)
+    if !why.is_empty() { s.note = why; return }
     s.up = 0.0
 }
 
@@ -927,12 +986,15 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
         s.notices.push(if was_failed { "Reply failed" } else { "Reply finished" })
     }
     s.chats[at].busy = false
+    s.chats[at].since = 0
     s.chats[at].stopping = false
     s.chats[at].failed = false
     save_chat(mut s, at)
     if id == s.lib.open { s.changes_due = true }
     if s.lib.find(id) is .Some((p, c)) {
         let info = s.lib.projects[p].chats[c].clone()
+        let failed = was_failed && !was_stopping
+        if info.failed != failed { s.lib.projects[p].chats[c].failed = failed; save_library(mut s) }
         if id != s.lib.open && !info.unseen {
             s.lib.projects[p].chats[c].unseen = true
             save_library(mut s)
@@ -1127,6 +1189,8 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
     // Every message is a moment to look, so an idle window needs no timer for it.
     let sec = now_unix()
     if sec != s.look_sec { s.look_sec = sec; refresh_look(mut s) }
+    // The tick on a copy button stays until the user does something else.
+    if !(msg is .Tick | .Save | .Rest | .PickEnd) { s.copied = .None }
     match move msg {
         .ShowSearch(on) => {
             if !on { s.search = Search {} }
@@ -1186,6 +1250,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             s.picked = .None
             s.picker = false
             s.chat_picker = false
+            s.opener = false
             rewrap(mut s)
         }
         .Wheel { dy, most } => scroll(mut s, dy, most)
@@ -1225,11 +1290,17 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         }
         .PickerAt(at) => { s.anchor = at; s.picker = !s.is_busy(s.lib.open); s.chat_picker = false; s.sliding = false }
         .ChatPickerAt(at) => { s.anchor = at; s.chat_picker = true; s.picker = false }
-        .AskClose => if s.unfinished().is_empty() { s.quit = true } else { s.closing = true; s.picker = false; s.chat_picker = false }
+        .AskClose => if s.unfinished().is_empty() { s.quit = true } else { s.closing = true; s.picker = false; s.chat_picker = false; s.opener = false }
         .Close => s.quit = true
         .StayOpen => { s.closing = false; cmds.focus(draft_id()) }
         .ShowChanges(on) => { show_changes(mut s, on); cmds.focus(draft_id()) }
+        .OpenerAt(at) => { s.anchor = at; s.opener = true }
+        .Opener(on) => { s.opener = on; if !on { cmds.focus(draft_id()) } }
+        .OpenFolder(how) => { s.opener = false; s.opening = .Some(how); cmds.focus(draft_id()) }
+        .TryAgain => { try_again(mut s, mut runs, mut jobs); cmds.focus(draft_id()) }
+        .CopyBlock(line) => copy_block(mut s, host, line)
     }
+    for i in 0..s.chats.len() { if s.chats[i].busy && s.chats[i].since == 0 { s.chats[i].since = sec } }
     // Once everything has finished there is nothing left to ask.
     if s.closing && s.unfinished().is_empty() { s.closing = false }
     if s.changes_due { read_changes(mut s, mut jobs) }
@@ -1295,6 +1366,7 @@ pub fn main() -> u8 {
             sh.every("rest", std.time.millis(30000), .Rest)
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
             update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
+            if s.opening is .Some(_) { provide { DropSys } { open_folder(mut s) } }
         }) {
             if s.quit { break }
             host = r.window_handle(ui.app.MAIN)

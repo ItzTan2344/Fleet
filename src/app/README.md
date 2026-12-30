@@ -35,6 +35,9 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | File and folder pickers, pasted files, links, git copies | `jobs.blood`. Slow programs run as a `Job`, and `poll_jobs` collects them. |
 | Window placement and Windows notifications | `window.blood`, native messages in `drop.blood` |
 | Files dropped on the window | `drop.blood` |
+| Copy buttons in the chat | `copy_label` and `conversation` in `draw.blood`, `copy_block` |
+| Trying a failed reply again | `try_again`, `last_said`, `failed` on `ChatInfo` |
+| Opening the chat's folder, editor or terminal | `opener` in `draw.blood`, `open_folder` in `window.blood` |
 | Settled chats | `settle`, `restore`, `delete_settled` in `settled.blood`; `settled_list` in `draw.blood` draws them, `src/store/settled.blood` keeps them |
 | The view of all changes | `changes.blood`; `changes_button` in `draw.blood` opens it, and `conversation` draws it |
 | Script commands for headless runs | `follow` in `headless.blood`, listed at the top of `scripts/drive.ps1` |

@@ -64,6 +64,7 @@ fn is_shown(s: State, name: str) -> bool {
     match name {
         "changes" => s.changes_open || s.changes.files > 0
         "settle" => !info.title.is_empty()
+        "retry" => info.failed && !s.chats[at].busy
         "copy" => s.chats[at].chat.messages.is_empty()
         "latest" => s.up > t.line_height * 2.0 && !s.changes_open
         "context" => info.context_used > 0
@@ -234,7 +235,7 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             let size = t.part("title").font_size ?? t.font_size
             let place = if info.own_copy { fleet.store.branch_of(info.id).len().to_f32() + 3.0 } else { 0.0 }
             // Leaves room for the project name, the branch and the buttons.
-            let room = if holder == "sidebar" { t.sidebar_width / (size * CHAR_WIDTH) - 4.0 } else { w / (size * CHAR_WIDTH) - 70.0 - place }
+            let room = if holder == "sidebar" { t.sidebar_width / (size * CHAR_WIDTH) - 4.0 } else { w / (size * CHAR_WIDTH) - 74.0 - place }
             v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, std.num.max<f32>(room, 10.0).to_u64()) }, text_ink(mut v, t, "title", t.text, t.font_size, "semibold"))
         }
         "project" => {
@@ -247,6 +248,10 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
         }
         "changes" => changes_button(s, w, mut v)
         "settle" => button(mut v, "settle", Sign { glyph: ICON_SETTLE }, "Settle", holder != "header" || w >= NARROW, t, false, wide, .Settle)
+        "open" => {
+            button(mut v, "open", Sign { glyph: ICON_OPEN }, "Open in", false, t, s.opener, wide, .Opener(!s.opener))
+            v.on_input { move e => if e.kind is .Down { button, .. } && button is .Left { .Send(.OpenerAt(Anchor { x: e.rect.x, y: e.rect.y, h: e.rect.h })) } else { .Pass } }
+        }
         "rename" => button(mut v, "rename", Sign { glyph: ICON_RENAME }, "Rename", false, t, false, wide, .AskRename)
         "delete" => button(mut v, "delete", Sign { glyph: ICON_DELETE }, "Delete", false, t, false, wide, .AskDelete)
         "copy" => button(mut v, "copy", Sign { glyph: ICON_COPY }, if info.own_copy { "✓ Own copy" } else { "Own copy" }, true, t, info.own_copy, wide, .OwnCopy)
@@ -257,9 +262,10 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             v.col("note", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                 v.text("note", if s.chats[at].stopping { "Stopping... Press Stop again to force it." } else if !s.note.is_empty() || !s.chats[at].is_working() { s.note }
                     else if s.chats[at].is_waiting() { "${info.agent.name()} is waiting for your answer." }
-                    else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, ink)
+                    else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working...${elapsed(s.chats[at].since, s.now_sec)}" }, ink)
             }
         }
+        "retry" => button_as(mut v, "retry", "retry", Sign { glyph: ICON_REFRESH }, "Try again", true, t, false, fleet.store.Part { background: t.selected.clone(), color: t.text.clone() }, wide, .TryAgain)
         "latest" => button_as(mut v, "latest", "latest", Sign {}, "↓ Latest", true, t, false, fleet.store.Part { background: t.selected.clone(), color: t.text.clone(), radius: .Some(t.sidebar_row_height / 2.0) }, wide, .JumpBottom)
         "attach" => button(mut v, "attach", Sign { glyph: ICON_ATTACH }, "Attach files", false, t, false, wide, .Attach)
         "attach_chat" => {
