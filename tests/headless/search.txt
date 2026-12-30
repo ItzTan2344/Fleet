@@ -1,0 +1,73 @@
+# Search titles and saved message text, including settled chats.
+repo search-box
+project-in-data search-box\inner
+say Archived topic
+wait
+say Found the Needle
+wait
+click Settle
+click +
+say Active topic
+wait
+say Another needle
+wait
+click +
+say Other topic
+wait
+click Rename
+key Ctrl+a
+type Renamed label
+key Enter
+click Search chats
+type NEEDLE
+key Enter
+wait
+expect Active topic
+expect Archived topic
+expect-not Renamed label ·
+shot search.png
+click Active topic ·
+expect You said: Another needle
+expect Search chats
+click Search chats
+type needle
+click Search
+wait
+click ↩ Archived topic
+expect You said: Found the Needle
+expect-not Settled (1)
+
+click Search chats
+type RENAMED LABEL
+key Enter
+wait
+expect Renamed label ·
+expect-not Active topic ·
+click Close search
+click Search chats
+type missing phrase
+key Enter
+wait
+expect No matching chats
+key Escape
+expect Search chats
+
+# The search button can move and take a custom label.
+look {"parts":{"search":{"label":"Find saved chats"}},"layout":{"sidebar":["search","add","projects","usage"]}}
+expect-order Find saved chats | Add project
+click Find saved chats
+type needle
+key Enter
+wait
+expect Archived topic ·
+key Escape
+expect-order Find saved chats | Add project
+look {"parts":{"search":{"hidden":true}}}
+expect-not Search chats
+key Ctrl+f
+type needle
+key Enter
+wait
+expect Archived topic ·
+key Escape
+expect Add project

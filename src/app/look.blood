@@ -57,7 +57,7 @@ fn is_shown(s: State, name: str) -> bool {
     if t.part(name).hidden { return false }
     if t.is_bar(name) { return t.pieces(name).find_index({ n => n != "space" && is_shown(s, n) }) is .Some(_) }
     // These are there without an open chat too.
-    if ["sidebar", "main", "add", "projects", "usage"].find_index({ n => n == name }) is .Some(_) { return true }
+    if ["sidebar", "main", "add", "search", "projects", "usage"].find_index({ n => n == name }) is .Some(_) { return true }
     let (p, c, at) = s.open_chat() ?? return false
     let info = s.lib.projects[p].chats[c]
     match name {
@@ -199,6 +199,11 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
         "sidebar" => { sidebar(s, w, h, mut v); return }
         "main" => { main_column(s, w, h, mut v); return }
         "add" => { item(mut v, "add", "+  Add project", t, false, wide, t.padding, .AddProject); return }
+        "search" => {
+            let label = if s.search.open { "Close search" } else { "Search chats" }
+            item(mut v, "search", label, t, false, wide, t.padding, .ShowSearch(!s.search.open))
+            return
+        }
         "projects" => { projects(s, mut v); return }
         "usage" => { usage_footer(s, mut v); return }
         _ => ()

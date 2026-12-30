@@ -18,6 +18,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | Timers, startup, command-line options | `main` |
 | Saving | `save_library`, `save_chat`, `save_replies` |
 | Sidebar, usage panel | `sidebar`, `projects`, `usage_footer` (`draw.blood`) |
+| Search saved chats | `search.blood` here and in `src/store` |
 | Any button or label that can be moved, hidden or restyled | `piece` and `bar` in `look.blood`; its options are in `src/store/look.blood` |
 | Applying a changed look | `refresh_look` in `look.blood` |
 | The conversation | `conversation`, `pieces_of` (fonts and colors), `text_line` (one line, selection, caret) |

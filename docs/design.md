@@ -48,6 +48,11 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 ## Everyday comfort
 
+- **Search opens in the sidebar** from Search chats or Ctrl+F. Enter searches chat titles and saved user and agent
+  messages in visible projects, including settled chats. A background Fleet process reads one conversation at a time
+  and returns up to 100 matches. Clicking a settled result brings the chat back and opens it.
+  The look can move, rename or hide the search button. Ctrl+F still opens search in a visible sidebar.
+
 - **Background notifications.** Windows shows a notification when an agent asks a question or finishes a reply
   while another window is in front. Only the event appears, keeping chat text off the desktop. Clicking brings
   Fleet forward. The temporary notification icon goes away when Fleet returns to the foreground.

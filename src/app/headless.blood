@@ -332,6 +332,7 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
 /// Ends with 1 when a line fails, after printing that line and what was on screen.
 pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     let args = std.os.args()
+    if args.len() > 0 && args[0] == SEARCH_FLAG { return search_worker(args) }
     if args.contains(fleet.tools.FLAG) { return fleet.tools.serve() }
     if args.len() != 3 { std.sys.Stdio.eprintln("usage: headless ROOT DATA SCRIPT"); return 2 }
     let script = try { std.sys.Fs.read_text(args[2])? } catch { _ => { std.sys.Stdio.eprintln("Could not read ${args[2]}"); return 2 } }

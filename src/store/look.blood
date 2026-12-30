@@ -50,6 +50,7 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "composer", kind: .Column, about: "the message box with its files and tools" }
         PartInfo { name: "tools", kind: .Bar, about: "bar of buttons in the message box", hides: true }
         PartInfo { name: "add", kind: .Button, about: "Add project", hides: true, labels: true }
+        PartInfo { name: "search", kind: .Button, about: "opens or closes chat search", hides: true, labels: true }
         PartInfo { name: "new", kind: .Button, about: "+ beside a project", hides: true, labels: true }
         PartInfo { name: "remove", kind: .Button, about: "× beside a project", hides: true, labels: true }
         PartInfo { name: "usage", kind: .Button, about: "opens the usage panel", hides: true }
@@ -88,7 +89,7 @@ pub fn parts() -> Vec<PartInfo> {
 pub fn places() -> Vec<(str, Vec<str>)> {
     [
         ("window", ["sidebar", "main"])
-        ("sidebar", ["add", "projects", "usage"])
+        ("sidebar", ["add", "search", "projects", "usage"])
         ("main", ["header", "conversation", "unused", "status", "plan", "question", "composer"])
         ("header", ["title", "project", "space", "changes", "settle", "rename", "delete"])
         ("unused", ["space", "copy"])
