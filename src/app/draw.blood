@@ -206,6 +206,20 @@ fn usage_footer(s: State, mut v: ui.View<Msg>) {
     item(mut v, "usage", "${summary}${arrow}", t, s.usage_open, .Fill, t.padding, .Usage(!s.usage_open))
 }
 
+/// The line below a project's chats that opens its settled ones, and those.
+fn settled_list(s: State, project: str, fits: u64, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let i = s.settled.find_index({ x => x.0 == project }) ?? return
+    let count = s.settled[i].1
+    let on = s.settled_open == project
+    item(mut v, "settled ${project}", "${if on { "▾" } else { "▸" }} Settled (${count})", t, false, .Fill, t.padding * 2.0, .ShowSettled(project.clone()))
+    if !on { return }
+    for x in s.settled_rows {
+        item(mut v, "settled ${x.info.id}", "↩ ${fleet.store.short(x.info.title, fits)}", t, false, .Fill, t.padding * 3.0, .Restore(x.info.id.clone()))
+    }
+    if count > s.settled_rows.len() { item(mut v, "older", "${count - s.settled_rows.len()} older...", t, false, .Fill, t.padding * 3.0, .OlderSettled) }
+}
+
 fn sidebar(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let bg = v.style(ui.Style { bg: .Some(color(t.sidebar)), pad: ui.Insets.all(8.0), clip_children: true })
@@ -233,6 +247,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
                     let on = chat.id == s.lib.open
                     item_in(mut v, chat.id, "${mark}${fleet.store.short(name, fits)}", t, on, if on || unseen || asks { t.text } else { t.muted }, .Fill, t.padding * 2.0, .Open(chat.id.clone()))
                 }
+                settled_list(s, project.path, fits, mut v)
             }
         }
         usage_footer(s, mut v)
@@ -454,6 +469,25 @@ fn draft_key(d: Draft, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
     }
 }
 
+/// The number of changed lines, which opens the view of all changes and closes it again.
+fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let box = v.style(ui.Style {
+        bg: if s.changes_open { .Some(color(t.selected)) } else { .None }
+        hover_bg: .Some(color(t.hover)), radius: t.radius, pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 }
+    })
+    let muted = ink(mut v, t.muted, t.small_font_size + 1.0, false)
+    let plus = mono(mut v, t.added, t)
+    let minus = mono(mut v, t.removed, t)
+    v.row("changes", ui.Box { w: .Hug, h: .Fixed(t.sidebar_row_height), gap: 6.0, align: .Center, style: box }) { mut v =>
+        v.on_click(.ShowChanges(!s.changes_open))
+        // A narrow window has room for the numbers only.
+        if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 { v.text("label", "Changes", muted) }
+        v.text("added", "+${s.changes.added}", plus)
+        v.text("removed", "-${s.changes.removed}", minus)
+    }
+}
+
 /// The open chat's name with its actions, the rename box, or the question before deleting.
 fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
@@ -461,13 +495,15 @@ fn header(s: State, project: fleet.store.Project, info: fleet.store.ChatInfo, w:
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let place = if info.own_copy { " · ${fleet.store.branch_of(info.id)}" } else { "" }
     // Leaves room for the project name, the branch and the buttons.
-    let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 50.0 - place.len().to_f32(), 10.0).to_u64()
+    let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 70.0 - place.len().to_f32(), 10.0).to_u64()
     v.row("header", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 10.0, align: .Center }) { mut v =>
         match s.header {
             .Title => {
                 v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, fits) }, title)
                 v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", muted)
                 v.space()
+                if s.changes_open || s.changes.files > 0 { changes_button(s, w, mut v) }
+                if !info.title.is_empty() { item(mut v, "settle", "Settle", t, false, .Hug, t.padding, .Settle) }
                 item(mut v, "rename", "Rename", t, false, .Hug, t.padding, .AskRename)
                 item(mut v, "delete", "Delete", t, false, .Hug, t.padding, .AskDelete)
                 v.key(.F { n: 2u8 }, ui.Mods {}, .AskRename)
@@ -776,7 +812,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     let info = project.chats[c]
                     header(s, project, info, w, mut v)
                     let unused = s.chats[at].chat.messages.is_empty()
-                    conversation(s, s.chats[at].chat, w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
+                    conversation(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, w, if unused { std.num.max<f32>(h - t.sidebar_row_height - 8.0, t.line_height) } else { h }, mut v)
                     if unused {
                         v.row("unused", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
                             v.space()
@@ -790,12 +826,13 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                             else if s.chats[at].is_waiting() { "${info.agent.name()} is waiting for your answer." }
                             else if !s.chats[at].busy { "${info.agent.name()} left something running." } else { "${info.agent.name()} is working..." }, muted)
                         }
-                        if s.up > t.line_height * 2.0 { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
+                        if s.up > t.line_height * 2.0 && !s.changes_open { item(mut v, "latest", "↓ Latest", t, false, .Hug, t.padding, .JumpBottom) }
                     }
                     question_card(s, s.chats[at], info.agent.name(), w, ask_h, mut v)
                     composer(s, info, w, mut v)
                     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
                     if s.header is .Title && !s.chats[at].busy && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
+                    else if s.header is .Title && s.changes_open { v.key(.Escape, ui.Mods {}, .ShowChanges(false)) }
                 } else {
                     v.text("empty", if s.lib.projects.find_index({ p => !p.hidden }) is .None { "Add a project folder to begin." } else { "Pick a chat, or start one with + next to a project." }, title)
                     v.text("note", s.note, muted)

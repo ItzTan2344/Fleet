@@ -71,6 +71,15 @@ enum Msg {
     /// Leave the rename box or the delete question.
     Cancel
     RemoveProject(u64)
+    /// Put the open chat away.
+    Settle
+    /// Show or hide this project's settled chats in the sidebar.
+    ShowSettled(str)
+    OlderSettled
+    /// Bring this settled chat back and open it.
+    Restore(str)
+    /// Show all changes in the chat's folder, or the conversation again.
+    ShowChanges(bool)
 }
 
 /// A place in the conversation: a line, and how far across it. `draw` turns that into a character.
@@ -174,6 +183,17 @@ struct State {
     agents: u64 = 0
     /// Fleet's own program, which agents run for its tools. Empty offers them none.
     exe: str = ""
+    /// How many settled chats each project has, by its folder.
+    settled: Vec<(str, u64)> = []
+    /// The project whose settled chats are shown, and the newest of them, at most `settled_most`.
+    settled_open: str = ""
+    settled_rows: Vec<fleet.store.Settled> = []
+    settled_most: u64 = 0
+    /// What git says changed in the open chat's folder, and whether that is on screen instead of the conversation.
+    changes: Changes = Changes {}
+    changes_open: bool = false
+    /// Whether git has to be asked again.
+    changes_due: bool = false
     /// Stands in for the system clipboard in a headless run, which must not touch what the user copied.
     own_clipboard: Option<str> = .None
 }
@@ -212,7 +232,7 @@ fn State.any_unsaved(s: State) -> bool { s.chats.find_index({ c => c.unsaved }) 
 /// Forgets the chats that nobody needs in memory, except `id`.
 fn State.tidy(mut s: State, id: str) { s.chats.retain({ c => c.is_working() || c.unsaved || !c.asks.is_empty() || c.id == id }) }
 
-fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(s.up - dy, 0.0, most) }
+fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(std.num.min<f32>(s.up, most) - dy, 0.0, most) }
 
 fn State.wrap(s: State) -> u64 { wrap_for(s.settings.theme, s.width) }
 
@@ -246,7 +266,10 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
     s.up = 0.0
     s.picked = .None
     s.header = .Title
+    s.changes_due = true
+    if s.changes_open { show_changes(mut s, false); s.changes_due = true }
     if s.lib.open != id {
+        s.changes = Changes {}
         if !s.lib.open.is_empty() {
             let cur = s.draft.text()
             if !cur.is_empty() || !s.draft.files.is_empty() || !s.draft.chats.is_empty() {
@@ -299,8 +322,7 @@ fn delete_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std
     if run_at(runs, id) is .Some(r) { stop(mut s, mut runs, r) }
     s.chats.retain({ x => x.id != id })
     let _ = s.drafts.remove(id)
-    s.draft = Draft.new("")
-    s.picked = .None
+    leave_chat(mut s)
     s.note = ""
     try { fleet.store.delete_chat(s.dir, id)? } catch { e => s.note = "The chat is off the list, but its files could not be deleted: ${e}" }
     if !info.folder.is_empty() {
@@ -323,9 +345,7 @@ fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Proc
         let _ = s.drafts.remove(c.id)
         if s.lib.open == c.id {
             s.lib.open = ""
-            s.draft = Draft.new("")
-            s.picked = .None
-            s.header = .Title
+            leave_chat(mut s)
         }
     }
     let open = s.lib.open.clone()
@@ -484,9 +504,13 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let at = s.chat_at(id) ?? return "This chat is not open"
     let info = s.lib.projects[p].chats[c].clone()
-    if info.own_copy && info.folder.is_empty() {
+    // Settling a chat removes its copy but not its branch.
+    if info.own_copy && !(!info.folder.is_empty() && (std.sys.Fs.exists(info.folder) ?? false)) {
         // The message goes out once the copy is made, with any that follow until then.
-        let cmd = git(s.lib.projects[p].path, ["worktree", "add", "--quiet", "-b", fleet.store.branch_of(id), fleet.store.copy_path(s.dir, id)])
+        let branch = fleet.store.branch_of(id)
+        let copy = fleet.store.copy_path(s.dir, id)
+        let args: Vec<str> = if has_branch(s.lib.projects[p].path, branch) { ["worktree", "add", "--quiet", copy, branch] } else { ["worktree", "add", "--quiet", "-b", branch, copy] }
+        let cmd = git(s.lib.projects[p].path, args)
         if !s.chats[at].busy && !start_job(mut s, mut jobs, .Copy(id.clone()), cmd) { return s.note.clone() }
     } else {
         let why = deliver(mut s, mut runs, id, text, files, chats)
@@ -659,9 +683,9 @@ fn describe(name: str, input: str, folder: str) -> str {
 fn toggle(mut s: State, message: u64, view_h: f32) {
     let at = s.chat_at(s.lib.open) ?? return
     s.picked = .None
-    let before = s.chats[at].chat.lines.len().to_f32()
-    s.chats[at].chat.toggle(message)
-    let after = s.chats[at].chat.lines.len().to_f32()
+    let before = if s.changes_open { s.changes.view.lines.len() } else { s.chats[at].chat.lines.len() }.to_f32()
+    if s.changes_open { s.changes.view.toggle(message) } else { s.chats[at].chat.toggle(message) }
+    let after = if s.changes_open { s.changes.view.lines.len() } else { s.chats[at].chat.lines.len() }.to_f32()
     let row = s.settings.theme.line_height
     s.up = std.num.clamp<f32>(s.up + (after - before) * row, 0.0, std.num.max<f32>(after * row - view_h, 0.0))
 }
@@ -760,6 +784,7 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     s.chats[at].stopping = false
     s.chats[at].failed = false
     save_chat(mut s, at)
+    if id == s.lib.open { s.changes_due = true }
     if s.lib.find(id) is .Some((p, c)) {
         let info = s.lib.projects[p].chats[c].clone()
         if id != s.lib.open && !info.unseen {
@@ -799,6 +824,7 @@ fn poll_tasks(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.
         match req.kind {
             "delegate" => delegate_chat(mut s, mut runs, mut jobs, req)
             "cancel" => cancel_task(mut s, mut runs, req)
+            "settle" | "restore" | "delete_settled" => sort_chats(mut s, mut runs, mut jobs, req)
             _ => { let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: false, error: "Unknown request kind: ${req.kind}" }) }
         }
     }
@@ -943,6 +969,7 @@ fn load(mut s: State) needs { std.sys.Fs } {
     try { s.lib = fleet.store.load_library(s.dir)? } catch { e => trouble = "Could not read the saved chats: ${e}" }
     let id = s.lib.open.clone()
     if s.lib.find(id) is .Some(_) { open(mut s, id) }
+    refresh_settled(mut s)
     if !trouble.is_empty() { s.note = trouble }
 }
 
@@ -993,6 +1020,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             s.width = w
             s.picked = .None
             for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap_for(s.settings.theme, w)) }
+            s.changes.view.set_wrap(wrap_for(s.settings.theme, w))
         }
         .Wheel { dy, most } => scroll(mut s, dy, most)
         .JumpBottom => s.up = 0.0
@@ -1003,7 +1031,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         }
         .PickEnd => if s.picked is .Some(p) { s.picked = .Some(Picked { held: false, ..p }) }
         .Copy { from_line, from, to_line, to } => if s.chat_at(s.lib.open) is .Some(at) {
-            let text = s.chats[at].chat.excerpt(from_line, from, to_line, to)
+            let text = if s.changes_open { s.changes.view.excerpt(from_line, from, to_line, to) } else { s.chats[at].chat.excerpt(from_line, from, to_line, to) }
             to_clipboard(mut s, host, text)
         }
         .OpenLink(target) => {
@@ -1022,7 +1050,16 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Delete => delete_chat(mut s, mut runs, mut jobs)
         .Cancel => { s.header = .Title; s.picked = .None; cmds.focus(draft_id()) }
         .RemoveProject(p) => remove_project(mut s, mut runs, p)
+        .Settle => settle_open(mut s, mut runs, mut jobs)
+        .ShowSettled(project) => show_settled(mut s, project)
+        .OlderSettled => { s.settled_most += SETTLED_PAGE; refresh_settled(mut s) }
+        .Restore(id) => {
+            let (_, kept) = restore(mut s, jobs, [id.clone()])
+            if kept.is_empty() { open(mut s, id); cmds.focus(draft_id()) } else { s.note = kept[0].clone() }
+        }
+        .ShowChanges(on) => { show_changes(mut s, on); cmds.focus(draft_id()) }
     }
+    if s.changes_due { read_changes(mut s, mut jobs) }
     s.agents = runs.len_linear()
 }
 
@@ -1059,6 +1096,7 @@ pub fn main() -> u8 {
         let jobs = Vec.new_linear<Job>()
         defer jobs.drain_with({ move j => j.child.abort() })
         if s.draft.doc.len() > 0 { send(mut s, mut runs, mut jobs) }
+        if s.changes_due { read_changes(mut s, mut jobs) }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         r.font(FACE_ITALIC, ITALIC_FONT)

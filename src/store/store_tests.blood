@@ -55,3 +55,49 @@ test "colors and titles" {
     assert fleet.store.short("こんにちは世界", 9) == "こんに..."
     assert fleet.store.title_of("  fix it\nplease") == "fix it"
 }
+
+test "settled chats move into the database, can be listed and read there, and come back as they were" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        assert fleet.store.count_settled("d")? == []
+        let said: Vec<fleet.chat.Message> = [fleet.chat.Message { who: .You, text: "xin chào 'hi'" }, fleet.chat.Message { who: .Agent, text: "long " }]
+        for _ in 0..2000 { said[1].text.push("the same words again ") }
+        let chats: Vec<(str, fleet.store.ChatInfo)> = []
+        for i in 0..5 {
+            let info = fleet.store.ChatInfo { id: "c${i}", title: "Tàu '${i}'", agent: .Codex, model: "m", session: "s${i}", started: true }
+            fleet.store.save_chat("d", info.id, said)?
+            chats.push((if i == 4 { "C:\\Other" } else { "C:\\Fleet" }, info))
+        }
+        fleet.store.add_settled("d", chats, 50)?
+        for (_, info) in chats { fleet.store.drop_chat_file("d", info.id)? }
+        assert fleet.store.count_settled("d")? == [("C:\\Fleet", 4), ("C:\\Other", 1)]
+        let (first, all) = fleet.store.list_settled("d", fleet.store.SettledQuery { project: "fleet", limit: 2 })?
+        assert all == 4 && first[0].info.id == "c0" && first[1].info.id == "c1"
+        assert first[0].info == chats[0].1 && first[0].at == 50 && first[0].size < 1000
+        let (last, _) = fleet.store.list_settled("d", fleet.store.SettledQuery { project: "C:\\Fleet", exact: true, newest: true, limit: 1 })?
+        assert last[0].info.id == "c3"
+        assert fleet.store.list_settled("d", fleet.store.SettledQuery { title: "'2'" })?.1 == 1
+        // Settling the same chat again replaces it.
+        fleet.store.add_settled("d", [("C:\\Other", chats[4].1.clone())], 60)?
+        assert fleet.store.count_settled("d")? == [("C:\\Fleet", 4), ("C:\\Other", 1)]
+        assert fleet.store.unpack_settled("d", "gone")? is .None
+    }
+}
+
+test "a settled chat is unpacked whole, and only the dropped ones leave the database" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let said: Vec<fleet.chat.Message> = [fleet.chat.Message { who: .You, text: "keep me" }]
+        for id in ["a", "b", "c"] {
+            fleet.store.save_chat("d", id, said)?
+            fleet.store.add_settled("d", [("p", fleet.store.ChatInfo { id: id.clone(), title: id.clone(), model: "m" })], 1)?
+            fleet.store.drop_chat_file("d", id)?
+        }
+        assert fleet.store.load_chat("d", "a")? == []
+        assert (fleet.store.unpack_settled("d", "a")? ?? return).project == "p"
+        assert fleet.store.load_chat("d", "a")? == said
+        fleet.store.drop_settled("d", ["a", "c"], true)?
+        let (left, _) = fleet.store.list_settled("d", fleet.store.SettledQuery {})?
+        assert left.len() == 1 && left[0].info.id == "b"
+    }
+}

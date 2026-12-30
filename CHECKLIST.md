@@ -20,11 +20,12 @@ Size is a guess: **S** is one small change, **M** touches several parts, **L** i
       in the model name, and Codex takes it as a setting of its own.
 - [x] **Mark chats that finished while you were elsewhere** (S). Chats were opened about 11,000 times, so there is a lot of
       switching. A ✓ now marks a chat with a reply you have not seen.
-- [ ] **Put finished chats away** (M). 407 of the 428 chats ended up settled, many of them by T3 itself. In Fleet a chat
-      stays in the list until it is deleted.
-- [ ] **See all changes in one view** (M). Asked for by the user. As T3's "Changes vs origin/main": the number of added and
+- [x] **Put finished chats away** (M). 407 of the 428 chats ended up settled, many of them by T3 itself. "Settle" moves a
+      chat into a compressed database, below its project. Agents can settle, bring back and delete them when asked. Fleet
+      never settles a chat by itself.
+- [x] **See all changes in one view** (M). Asked for by the user. As T3's "Changes vs origin/main": the number of added and
       removed lines, and on click every changed file with its lines. It comes from git, so it also covers what shell
-      commands changed, and in a chat with an own copy it shows that copy. Now Fleet shows edits only step by step.
+      commands changed, and in a chat with an own copy it shows that copy.
 - [ ] **Search old chats** (M). Asked for by the user. Each chat is its own file, so search must not load them all into memory.
 - [ ] **Notifications** (M). Asked for by the user. Tell when a reply ends or an agent asks something while Fleet is not in front.
 - [ ] **Remember the window's size and place** (S). Nice to have. Now it always opens at the size in `settings.json`.

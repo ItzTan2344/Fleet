@@ -1,5 +1,5 @@
 /// Everything Fleet remembers, as plain JSON files in one folder:
-/// `settings.json`, `library.json` and `chats/<id>.json`.
+/// `settings.json`, `library.json` and `chats/<id>.json`. Settled chats are in `settled.db`, see `settled.blood`.
 namespace fleet.store
 
 @derive(Eq, Show, std.Json)
@@ -95,7 +95,7 @@ pub fn tasks_path(dir: str) -> str { "${dir}\\tasks" }
 @derive(Eq, Show, std.Json)
 pub struct TaskRequest {
     pub id: str
-    /// `"delegate"` or `"cancel"`.
+    /// `"delegate"` or `"cancel"`, or for chats in `ids`: `"settle"`, `"restore"` or `"delete_settled"`.
     pub kind: str
     /// The chat that made the request.
     pub from: str = ""
@@ -107,6 +107,7 @@ pub struct TaskRequest {
     pub title: str = ""
     /// For `"cancel"`, the delegated chat ID to stop.
     pub task_id: str = ""
+    pub ids: Vec<str> = []
 }
 
 @derive(Eq, Show, std.Json)

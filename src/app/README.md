@@ -24,6 +24,8 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | Text editing in the message box | `draft.blood` |
 | File and folder pickers, pasted files, links, git copies | `jobs.blood`. Slow programs run as a `Job`, and `poll_jobs` collects them. |
 | Files dropped on the window | `drop.blood` |
+| Settled chats | `settle`, `restore`, `delete_settled` in `settled.blood`; `settled_list` in `draw.blood` draws them, `src/store/settled.blood` keeps them |
+| The view of all changes | `changes.blood`; `changes_button` in `draw.blood` opens it, and `conversation` draws it |
 | Script commands for headless runs | `follow` in `headless.blood`, listed at the top of `scripts/drive.ps1` |
 
 **A new button or key takes:** a `Msg` case, its arm in `update`, the control in `draw.blood`, and lines in `tests/headless`.

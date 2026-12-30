@@ -2,7 +2,7 @@
 /// themselves, as `fleet.exe --tools --data DIR --chat ID`, and speak the Model Context Protocol over pipes.
 ///
 /// Read-only tools (`list_chats`, `read_chat`, `task_status`) read Fleet's JSON files directly.
-/// Delegation tools (`delegate_task`, `task_cancel`) exchange small JSON files in `<dir>/tasks/` with the running
+/// Tools that change something (`delegate_task`, `task_cancel`, `settle_chats`, `restore_chats`, `delete_settled_chats`) exchange small JSON files in `<dir>/tasks/` with the running
 /// Fleet process. `start_chat` still works through the agent's own output stream.
 namespace fleet.tools
 
@@ -48,12 +48,14 @@ pub fn antigravity_server(program: str, dir: str, chat_id: str, allow_delegate: 
     "{\"name\":\"fleet\",\"command\":${fleet.agent.quote(program)},\"args\":${args_json(dir, chat_id, allow_delegate)},\"env\":[]}"
 }
 
-const READ_TOOLS: str = r##"{"name":"list_chats","description":"Lists chats in Fleet. Defaults to the current project; pass project=\"all\" to list across all projects.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Filter by project path or folder name, or \"all\" for every project."},"query":{"type":"string","description":"Filter chats whose title contains this text."},"limit":{"type":"integer","description":"Maximum number of chats to return (default 20, max 100)."}}}},{"name":"read_chat","description":"Reads the transcript of another chat in Fleet by its chat_id (from list_chats, delegate_task, or an attached chat reference).","inputSchema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The ID of the chat to read."},"tail":{"type":"integer","description":"Return the last N messages (default 20, max 200)."},"include_tools":{"type":"boolean","description":"Include detailed tool outputs (default false)."}},"required":["chat_id"]}}"##
+const READ_TOOLS: str = r##"{"name":"list_chats","description":"Lists chats in Fleet. Defaults to the current project; pass project=\"all\" to list across all projects.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Filter by project path or folder name, or \"all\" for every project."},"query":{"type":"string","description":"Filter chats whose title contains this text."},"limit":{"type":"integer","description":"Maximum number of chats to return (default 20, max 100)."},"settled":{"type":"boolean","description":"List the settled chats instead: finished ones that were put away. The one settled first comes first."}}}},{"name":"read_chat","description":"Reads the transcript of another chat in Fleet, settled or not, by its chat_id (from list_chats, delegate_task, or an attached chat reference).","inputSchema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The ID of the chat to read."},"tail":{"type":"integer","description":"Return the last N messages (default 20, max 200)."},"include_tools":{"type":"boolean","description":"Include detailed tool outputs (default false)."}},"required":["chat_id"]}}"##
 
 const DELEGATE_TOOLS: str = r##",{"name":"delegate_task","description":"Delegates a task to a child coding agent in Fleet and gets its result back. The child sees nothing of this conversation, so task must include all context it needs. In mode=\"async\" (default), returns immediately with taskId and Fleet delivers the result back to you when the child finishes. In mode=\"wait\", waits up to timeout_ms (default 30000, max 45000) and returns the result directly if finished in time.","inputSchema":{"type":"object","properties":{"task":{"type":"string","description":"Clear task description for the child agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Agent to run (defaults to this chat's agent)."},"model":{"type":"string","description":"Optional model name."},"effort":{"type":"string","description":"Optional effort level (low, medium, high, max)."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch from the last commit."},"mode":{"type":"string","enum":["async","wait"],"description":"\"async\" (default) returns taskId immediately; \"wait\" waits for completion up to timeout_ms."},"timeout_ms":{"type":"integer","description":"Wait timeout in milliseconds when mode is \"wait\" (default 30000, max 45000)."},"title":{"type":"string","description":"Optional short title for the child chat."}},"required":["task"]}},{"name":"task_status","description":"Checks the status and final summary of a delegated task by its task_id. Do not poll in a loop; Fleet delivers async results automatically.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"task_cancel","description":"Stops a running delegated task by its task_id.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","description":"The taskId returned by delegate_task."}},"required":["task_id"]}},{"name":"start_chat","description":"Starts a new top-level chat in Fleet for the user, with another coding agent working on the same project. Use it only when the user asks for a new chat. Its reply is for the user and does not come back here; use delegate_task when you want the result back.","inputSchema":{"type":"object","properties":{"message":{"type":"string","description":"The first message to the new agent."},"agent":{"type":"string","enum":["Claude","Codex","Antigravity"],"description":"Left out: the same agent as this one."},"own_copy":{"type":"boolean","description":"Work in a separate git worktree on a new branch, from the last commit, instead of the project folder."}},"required":["message"]}}"##
 
+const SETTLE_TOOLS: str = r##",{"name":"settle_chats","description":"Settles chats: puts finished ones away, compressed, without deleting anything. They leave the chat list and can be brought back. Use it only when the user asks. A chat that is still working is left alone.","inputSchema":{"type":"object","properties":{"chat_ids":{"type":"array","items":{"type":"string"},"description":"IDs from list_chats."}},"required":["chat_ids"]}},{"name":"restore_chats","description":"Brings settled chats back to the chat list. Give chat_ids, or first.","inputSchema":{"type":"object","properties":{"chat_ids":{"type":"array","items":{"type":"string"},"description":"IDs from list_chats with settled=true."},"first":{"type":"integer","description":"Instead of chat_ids: this many, starting with the one settled first."},"project":{"type":"string","description":"With first: project path or folder name, or \"all\". Defaults to the current project."}}}},{"name":"delete_settled_chats","description":"Deletes settled chats for good and frees their disk space. This cannot be undone, so use it only when the user asks to delete, remove or clean up settled chats. It never touches chats that are not settled. Give chat_ids, or first.","inputSchema":{"type":"object","properties":{"chat_ids":{"type":"array","items":{"type":"string"},"description":"IDs from list_chats with settled=true."},"first":{"type":"integer","description":"Instead of chat_ids: this many, starting with the one settled first."},"project":{"type":"string","description":"With first: project path or folder name, or \"all\". Defaults to the current project."}}}}"##
+
 priv fn tools_list(allow_delegate: bool) -> str {
-    if allow_delegate { "{\"tools\":[${READ_TOOLS}${DELEGATE_TOOLS}]}" }
+    if allow_delegate { "{\"tools\":[${READ_TOOLS}${DELEGATE_TOOLS}${SETTLE_TOOLS}]}" }
     else { "{\"tools\":[${READ_TOOLS}]}" }
 }
 
@@ -64,6 +66,47 @@ priv fn said(text: str, failed: bool) -> str {
 const READ_CAP: u64 = 24000
 const REPLY_WAIT_MS: u64 = 5000
 
+/// The project a call means: the one it names, or else that of the chat it comes from. Empty stands for all.
+priv fn project_query(ctx: Ctx, args: std.json.Value) -> fleet.store.SettledQuery needs { std.sys.Fs } fails { std.sys.IoError } {
+    let named = fleet.agent.text_at(args, "project").trim().clone()
+    if std.text.lower(named) == "all" { return fleet.store.SettledQuery {} }
+    if !named.is_empty() { return fleet.store.SettledQuery { project: named } }
+    let lib = fleet.store.load_library(ctx.dir)?
+    if lib.find(ctx.chat_id) is .Some((p, _)) { return fleet.store.SettledQuery { project: lib.projects[p].path.clone(), exact: true } }
+    fleet.store.SettledQuery {}
+}
+
+priv fn list_settled(ctx: Ctx, args: std.json.Value, limit: u64) -> str needs { std.sys.Fs } {
+    let (found, all) = try {
+        fleet.store.list_settled(ctx.dir, fleet.store.SettledQuery { title: fleet.agent.text_at(args, "query").trim().clone(), limit, ..project_query(ctx, args)? })?
+    } catch { e => return said("Could not list the settled chats: ${e}", true) }
+    let rows: Vec<str> = []
+    for x in found {
+        let day = std.time.format_rfc3339(std.time.Timestamp { ns: x.at.to_i64() * 1000000000 })
+        rows.push("{\"id\":${fleet.agent.quote(x.info.id)},\"title\":${fleet.agent.quote(x.info.title)},\"project\":${fleet.agent.quote(x.project)},\"agent\":${fleet.agent.quote(x.info.agent.name())},\"settledAt\":${fleet.agent.quote(day)},\"bytes\":${x.size}}")
+    }
+    said("{\"total\":${all},\"settled\":[${std.text.join(rows, ",")}]}", false)
+}
+
+/// Has the running Fleet settle, restore or delete chats, so its window shows it at once.
+priv fn sort_chats(ctx: Ctx, args: std.json.Value, kind: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !ctx.allow_delegate { return said("Delegated chats cannot settle, restore or delete chats.", true) }
+    if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
+    let ids: Vec<str> = []
+    for x in fleet.agent.items(fleet.agent.at(args, "chat_ids")) { if x is .Str { value } { ids.push(value.trim().clone()) } }
+    let first = fleet.agent.u64_at(args, "first")
+    if ids.is_empty() && first > 0 && kind != "settle" {
+        let (found, _) = try { fleet.store.list_settled(ctx.dir, fleet.store.SettledQuery { limit: first, ..project_query(ctx, args)? })? } catch { e => return said("Could not list the settled chats: ${e}", true) }
+        for x in found { ids.push(x.info.id.clone()) }
+        if ids.is_empty() { return said("There are no settled chats here.", false) }
+    }
+    if ids.is_empty() { return said(if kind == "settle" { "chat_ids is required." } else { "Give chat_ids or first." }, true) }
+    let req_id = try { std.Uuid.v7()?.text() } catch { e => return said("Could not create request ID: ${e}", true) }
+    try { fleet.store.write_task_request(ctx.dir, fleet.store.TaskRequest { id: req_id.clone(), kind: kind.clone(), from: ctx.chat_id.clone(), ids })? } catch { e => return said("Could not reach Fleet: ${e}", true) }
+    let reply = wait_reply(ctx.dir, req_id) ?? return said("Fleet did not respond in time. It may still be at it, so look with list_chats before trying again.", true)
+    said(if reply.ok { reply.status } else { reply.error }, !reply.ok)
+}
+
 priv fn list_chats(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs } {
     if ctx.dir.is_empty() { return said("Fleet data directory is not configured.", true) }
     let lib = try { fleet.store.load_library(ctx.dir)? } catch { e => return said("Could not load chats: ${e}", true) }
@@ -73,6 +116,7 @@ priv fn list_chats(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs } {
     let query = std.text.lower(fleet.agent.text_at(args, "query").trim())
     let raw_limit = fleet.agent.u64_at(args, "limit")
     let limit = if raw_limit == 0 { 20 } else { std.num.clamp<u64>(raw_limit, 1, 100) }
+    if fleet.agent.is_true(args, "settled") { return list_settled(ctx, args, limit) }
     let rows: Vec<str> = []
     for p in 0..lib.projects.len() {
         let proj = lib.projects[p]
@@ -103,16 +147,19 @@ priv fn read_chat(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs } {
     let chat_id = fleet.agent.text_at(args, "chat_id").trim().clone()
     if chat_id.is_empty() { return said("chat_id is required.", true) }
     let lib = try { fleet.store.load_library(ctx.dir)? } catch { e => return said("Could not load chats: ${e}", true) }
-    let (p, c) = lib.find(chat_id) ?? return said("Chat not found: ${chat_id}", true)
-    let proj = lib.projects[p]
-    let info = proj.chats[c]
-    let msgs = try { fleet.store.load_chat(ctx.dir, chat_id)? } catch { e => return said("Could not read chat ${chat_id}: ${e}", true) }
+    let (path, info, msgs) = if lib.find(chat_id) is .Some((p, c)) {
+        (lib.projects[p].path.clone(), lib.projects[p].chats[c].clone(), try { fleet.store.load_chat(ctx.dir, chat_id)? } catch { e => return said("Could not read chat ${chat_id}: ${e}", true) })
+    } else {
+        let found = try { fleet.store.read_settled(ctx.dir, chat_id)? } catch { e => return said("Could not read chat ${chat_id}: ${e}", true) }
+        let (x, text) = found ?? return said("Chat not found: ${chat_id}", true)
+        (x.project, x.info, std.json.decode<Vec<fleet.chat.Message>>(text) ?? return said("Chat ${chat_id} is damaged.", true))
+    }
     let raw_tail = fleet.agent.u64_at(args, "tail")
     let tail = if raw_tail == 0 { 20 } else { std.num.clamp<u64>(raw_tail, 1, 200) }
     let include_tools = fleet.agent.is_true(args, "include_tools")
     let start: u64 = if msgs.len() > tail { msgs.len() - tail } else { 0 }
     let title = if info.title.is_empty() { "New chat" } else { info.title }
-    let out = "Chat: ${title} (${info.id})\nProject: ${proj.path}\nAgent: ${info.agent.name()} (${info.model})"
+    let out = "Chat: ${title} (${info.id})\nProject: ${path}\nAgent: ${info.agent.name()} (${info.model})"
     if info.own_copy { out.push("\nBranch: ${fleet.store.branch_of(info.id)}") }
     if msgs.is_empty() { out.push("\n\n(No messages yet.)"); return said(out, false) }
     if start > 0 { out.push("\nShowing messages ${start + 1}..${msgs.len()} of ${msgs.len()}. Pass a larger tail to read earlier messages.") }
@@ -262,6 +309,9 @@ priv fn call(ctx: Ctx, params: std.json.Value) -> str needs { std.sys.Fs, std.sy
         "task_status" => task_status(ctx, args)
         "task_cancel" => task_cancel(ctx, args)
         "start_chat" => start_chat_call(ctx, args)
+        "settle_chats" => sort_chats(ctx, args, "settle")
+        "restore_chats" => sort_chats(ctx, args, "restore")
+        "delete_settled_chats" => sort_chats(ctx, args, "delete_settled")
         _ => said("Fleet has no such tool.", true)
     }
 }

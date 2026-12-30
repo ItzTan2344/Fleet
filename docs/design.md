@@ -11,7 +11,7 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 ## Projects and saved chats
 
-- **Files, not a database.** `library.json` lists projects and chats, and each chat has its own file, so opening
+- **Files, not a database, for chats in use.** `library.json` lists projects and chats, and each chat has its own file, so opening
   Fleet reads one conversation. Writes replace the whole file at once. A damaged file is renamed, never overwritten.
 - **One Claude per chat, kept ready for a while.** Starting Claude takes about 4 s, and a running one answers in
   about 1.5 s. It stays for 5 idle minutes and then closes to free its memory. The next message resumes the
@@ -41,6 +41,11 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   the second press ends its process, and the next message resumes the session.
 - **Long output is cut** at 300 lines or 20,000 bytes per tool, to keep saved chats small.
 
+- **All changes in one view come from git,** so they include what shell commands did. The view compares the folder, with
+  uncommitted and new files, to where the work left `origin`'s main branch, or a local `main` or `master`, or else to the last
+  commit. New files are added to a copy of git's index, never the real one. Fleet asks git when a chat is opened, a reply ends
+  or the view opens, not on a timer. It reads at most 2 MB of changes, and forgets them when the view closes.
+
 ## Everyday comfort
 
 - **Only the formatting replies really use:** bold, italics, inline code, headings, lists, code blocks, tables and links.
@@ -56,6 +61,18 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   A project with a reply in progress cannot be removed.
 - **Deleting a chat is final** and also stops its Claude. The list is saved before the file goes, so a crash in
   between leaves an unused file, never a chat that cannot open.
+- **Settling puts a chat away without deleting it.** It leaves the list and its file for `settled.db`, so hundreds of old
+  chats cost no memory and no time at startup. One click brings a chat back and opens it, and the agent resumes its session.
+  Only chats at rest can be settled, and Fleet never does it by itself.
+- **`settled.db` is an ordinary SQLite file,** written by Blood's own `bsqlite`, so agents and other programs can use SQL on
+  it. The table `settled` has `id`, `project`, `title`, `agent`, `model`, `settled_at` (Unix seconds), `size`, `info` (the
+  chat's entry in `library.json`) and `messages_gz` (its old file, gzipped). Fleet opens it only for a moment at a time.
+- **Old chats shrink to about a quarter.** 1,000 chats of 123 KB took 30 MB. Gzip did as well as zstd here, and every language
+  can read it. Deleting settled chats also shrinks the file. Pasted pictures stay as they are until then.
+- **A crash can leave a chat twice, never nowhere.** The database is written before the list changes, and the old file goes last.
+  Where both have a chat, the list counts.
+- **Settling removes a chat's own copy of the project,** often the largest part, but keeps its branch. The next message makes the
+  copy again. Git refuses to remove one with uncommitted work, so that stays. Files git ignores go with the copy.
 - **Replies are saved every 2 seconds** while they arrive, so a crash loses at most the last moments. The chat then
   continues in the same Claude session.
 
@@ -119,6 +136,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   final reply back to the parent chat once the parent is idle; in `wait` mode, the tool waits up to 45 s and returns
   the result directly without double-delivering. `start_chat` still starts a top-level chat for the user whose reply
   does not return.
+- **Agents tidy up through the running Fleet.** `settle_chats`, `restore_chats` and `delete_settled_chats` go the same way as
+  delegation, so the window follows at once. `first: 100` means the 100 settled first, in the current project unless it says
+  `all`. Deleting works only on settled chats, and child chats have none of the three. `list_chats` with `settled: true` and
+  `read_chat` read the database directly.
 - **A chat started or delegated by an agent cannot delegate or start more,** so one misunderstanding cannot multiply
   into many paid chats. It can still list and read other chats.
 - **Users can attach another chat to a message** with `+ Chat` in the composer. Fleet sends the chat's title and ID in
