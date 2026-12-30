@@ -65,6 +65,27 @@ fn changes_read(mut s: State, whole: bool, said: str) {
     s.changes = next
 }
 
+/// Sends the merge request in this chat, leaving the user's draft in place.
+fn bring_back(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (p, c, at) = s.open_chat() ?? return
+    let project = s.lib.projects[p].path.clone()
+    let info = s.lib.projects[p].chats[c]
+    if !s.changes_open || !info.own_copy || s.chats[at].is_working() || s.chats[at].question().is_some() { return }
+    if info.folder.is_empty() || !(std.sys.Fs.exists(info.folder) ?? false) || !(std.sys.Fs.exists(project) ?? false) {
+        s.note = "The own copy or the project folder is missing."
+        return
+    }
+    let id = info.id.clone()
+    let branch = fleet.store.branch_of(id)
+    let text = "Bring this own copy’s work back to the original project.\n"
+    text.push("Source branch: ${branch}\nOwn copy: ${info.folder}\nOriginal project: ${project}\n\n")
+    text.push("Check that the original project is on a branch with a clean working tree and has no Git operation in progress. If it is not ready, report why and stop. In the own copy, verify the source branch and commit only changes belonging to this task. Merge that branch into the original project’s currently checked-out branch. If the merge conflicts, abort the merge and report the conflicting files. Report the outcome and keep the own copy and its branch. Do not push, switch the destination branch, or discard any existing work.")
+    let why = post(mut s, mut runs, mut jobs, id, text, [], [])
+    if !why.is_empty() { s.note = why; return }
+    show_changes(mut s, false)
+    s.changes_due = true
+}
+
 /// Reads the output of `READ_CHANGES`: the totals, and one message per file.
 fn parse_changes(said: str) -> (Changes, Vec<fleet.chat.Message>) {
     let out = Changes {}

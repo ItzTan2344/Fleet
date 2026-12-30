@@ -10,6 +10,7 @@ expect +1
 expect-not -0
 click Changes
 wait
+expect-not Bring back
 expect 1 file changed vs
 expect inner/litter.txt
 expect-not work in progress
@@ -31,12 +32,21 @@ click Own copy
 wait
 say where
 wait
-expect-not Changes
+expect Changes
+expect-not Bring back
 say litter
 wait
 click Changes
 wait
 expect inner/litter.txt
+shot bring-back.png
+type Draft to keep
+click Bring back
+wait
+expect Bring this own copy
+expect Original project
+expect Draft to keep
+expect-not Bring back
 
 # Outside git there is nothing to compare.
 project C:\Windows

@@ -133,6 +133,30 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
     }
 }
 
+/// Searches the user's and agent's text, using the already lowercased query.
+pub fn matches_message(m: Message, needle: str) -> bool {
+    (m.who is .You || m.who is .Agent) && std.text.lower(m.text).contains(needle)
+}
+
+/// Finds the displayed row where the first match in a message begins.
+pub fn Chat.match_line(c: Chat, message: u64, needle: str) -> Option<u64> {
+    let first = c.lines.find_index({ line => line.at == message && !(line.look is .Blank) }) ?? return .None
+    let rendered = ""
+    let starts: Vec<u64> = []
+    let i = first
+    while i < c.lines.len() && c.lines[i].at == message {
+        let line = c.lines[i]
+        if i > first && !line.joined { rendered.push("\n") }
+        starts.push(rendered.len())
+        rendered.push(std.text.lower(line.text))
+        i += 1
+    }
+    // A raw match can include Markdown that disappears in the rendered reply.
+    let byte = rendered.find(needle) ?? return .Some(first)
+    let row = starts.find_index({ start => start > byte }) ?? starts.len()
+    .Some(first + row - 1)
+}
+
 /// Adds one paragraph as lines of at most `max` characters. Lines after the first are indented by `hang` more.
 priv fn Chat.put(mut c: Chat, at: u64, look: Look, text: str, spans: Vec<Span>, max: u64, indent: u64, hang: u64) {
     let from: u64 = 0

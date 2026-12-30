@@ -5,12 +5,20 @@ say Archived topic
 wait
 say Found the Needle
 wait
+fill 80
+say Archived ending
+wait
+expect-not Found the Needle
 click Settle
 click New chat in
 say Active topic
 wait
 say Another needle
 wait
+fill 80
+say Active ending
+wait
+expect-not Another needle
 click New chat in
 say Other topic
 wait
@@ -27,14 +35,29 @@ expect Archived topic
 expect-not Renamed label ·
 shot search.png
 click Active topic ·
-expect You said: Another needle
+expect Another needle
+expect-not Active ending
+shot search-jump.png
 expect Search chats
+click Find in chat
+type question 2
+key Enter
+click Question 20
+expect-order Question 20 | Answer 21
+expect Latest
+key Escape
+key Ctrl+Shift+f
+type missing phrase
+key Enter
+expect No matches in this chat
+key Escape
 click Search chats
 type needle
 click Search
 wait
 click ↩ Archived topic
-expect You said: Found the Needle
+expect Found the Needle
+expect-not Archived ending
 expect-not Settled (1)
 
 click Search chats

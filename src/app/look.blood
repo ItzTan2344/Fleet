@@ -62,7 +62,9 @@ fn is_shown(s: State, name: str) -> bool {
     let (p, c, at) = s.open_chat() ?? return false
     let info = s.lib.projects[p].chats[c]
     match name {
-        "changes" => s.changes_open || s.changes.files > 0
+        "changes" => s.changes_open || s.changes.files > 0 || (info.own_copy && !info.folder.is_empty())
+        "bring_back" => s.changes_open && info.own_copy && !info.folder.is_empty() && !s.chats[at].is_working() && s.chats[at].question().is_none()
+        "find_in_chat" => !s.chats[at].chat.messages.is_empty() && t.has("window", "sidebar")
         "settle" => !info.title.is_empty()
         "retry" => info.failed && !s.chats[at].busy
         "copy" => s.chats[at].chat.messages.is_empty()
@@ -247,6 +249,8 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             }
         }
         "changes" => changes_button(s, w, mut v)
+        "bring_back" => button(mut v, "bring_back", Sign {}, "Bring back", true, t, false, wide, .BringBack)
+        "find_in_chat" => button(mut v, "find_in_chat", Sign { glyph: ICON_SEARCH }, "Find in chat", false, t, s.search.in_chat, wide, .FindInChat)
         "settle" => button(mut v, "settle", Sign { glyph: ICON_SETTLE }, "Settle", holder != "header" || w >= NARROW, t, false, wide, .Settle)
         "open" => {
             button(mut v, "open", Sign { glyph: ICON_OPEN }, "Open in", false, t, s.opener, wide, .Opener(!s.opener))

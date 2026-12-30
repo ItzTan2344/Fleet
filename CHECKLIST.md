@@ -93,12 +93,12 @@ Found on 2026-12-30 by reading the code and driving the app with stand-in agents
 
 **Do these first**
 
-- [ ] **Bring an own copy's work back** (M). Fleet only names the branch and leaves merging to the user or an agent, and 173 chats in
-      T3 used an own copy. A "Bring back" button in the Changes view could ask the chat's agent to commit, merge and report
-      conflicts, so Fleet needs no merge code.
+- [x] **Bring an own copy's work back** (M). Bring back in Changes asks the chat's agent to commit the work, merge it into
+      the original project and report any conflicts.
 - [x] **Keep unsent messages after closing** (S). They come back in their own chat, with what was attached.
 - [x] **Warn before closing while agents work** (S). Fleet asks first, and closes at once when nothing is running.
-- [ ] **Jump to the match from search** (M). A result opens its chat at the newest line. There is also no search within the open chat.
+- [x] **Jump to the match from search** (M). Message results jump to the match in active or settled chats. Find in chat
+      searches the open conversation with Ctrl+Shift+F.
 
 **Small comforts**
 

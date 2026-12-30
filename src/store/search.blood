@@ -8,6 +8,7 @@ pub struct SearchHit {
     pub id: str
     pub title: str
     pub project: str
+    pub message: Option<u64> = .None
 }
 
 @derive(std.Json)
@@ -17,16 +18,9 @@ pub struct SearchResults {
     pub incomplete: bool = false
 }
 
-priv fn matches_chat(messages: Vec<fleet.chat.Message>, query: str) -> bool {
-    for m in messages {
-        if (m.who is .You || m.who is .Agent) && std.text.lower(m.text).contains(query) { return true }
-    }
-    false
-}
-
-priv fn SearchResults.add(mut results: SearchResults, id: str, title: str, project: str) -> bool {
+pub fn SearchResults.add(mut results: SearchResults, move hit: SearchHit) -> bool {
     if results.hits.len() == SEARCH_LIMIT { results.more = true; return false }
-    results.hits.push(SearchHit { id: id.clone(), title: short(title, 100), project: short(name_of(project), 100) })
+    results.hits.push(move hit)
     true
 }
 
@@ -45,15 +39,17 @@ pub fn search(dir: str, query: str) -> SearchResults needs { std.sys.Fs } fails 
         for c in p.chats {
             let _ = active.insert(c.id.clone())
             if p.hidden || c.title.is_empty() { continue }
+            let hit = SearchHit { id: c.id.clone(), title: short(c.title, 100), project: short(name_of(p.path), 100) }
             if !std.text.lower(c.title).contains(needle) {
                 let path = chat_path(dir, c.id)
                 let messages = (try { std.json.decode<Vec<fleet.chat.Message>>(std.sys.Fs.read_text(path)?)? }).ok() ?? {
                     results.incomplete = true
                     continue
                 }
-                if !matches_chat(messages, needle) { continue }
+                hit.message = messages.find_index({ m => fleet.chat.matches_message(m, needle) })
+                if hit.message.is_none() { continue }
             }
-            if !results.add(c.id, c.title, p.path) { return results }
+            if !results.add(hit) { return results }
         }
     }
     if visible.len() == 0 || !std.sys.Fs.exists(db_path(dir))? { return results }
@@ -66,13 +62,15 @@ pub fn search(dir: str, query: str) -> SearchResults needs { std.sys.Fs } fails 
             let project = text_in(rows, r, 1)
             if !visible.contains(project) || active.contains(id) { continue }
             let title = text_in(rows, r, 2)
+            let hit = SearchHit { id: id.clone(), title: short(title, 100), project: short(name_of(project), 100) }
             if !std.text.lower(title).contains(needle) {
                 let found = (try read_settled(dir, id)).ok() ?? { results.incomplete = true; continue }
                 let (_, said) = found ?? { results.incomplete = true; continue }
                 let messages = std.json.decode<Vec<fleet.chat.Message>>(said) ?? { results.incomplete = true; continue }
-                if !matches_chat(messages, needle) { continue }
+                hit.message = messages.find_index({ m => fleet.chat.matches_message(m, needle) })
+                if hit.message.is_none() { continue }
             }
-            if !results.add(id, title, project) { break }
+            if !results.add(hit) { break }
         }
     }
     if scanned.is_err() { results.incomplete = true }

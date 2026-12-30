@@ -4,8 +4,10 @@ namespace fleet.app
 enum Msg {
     AddProject
     ShowSearch(bool)
+    FindInChat
     SearchQuery(str)
     RunSearch
+    SearchPick { id: str, message: Option<u64>, w: f32, h: f32 }
     NewChat(u64)
     Open(str)
     Agent(fleet.agent.Kind)
@@ -90,6 +92,7 @@ enum Msg {
     StayOpen
     /// Show all changes in the chat's folder, or the conversation again.
     ShowChanges(bool)
+    BringBack
     /// Open a pop-up beside the button that is here.
     PickerAt(Anchor)
     ChatPickerAt(Anchor)
@@ -1193,9 +1196,13 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
     if !(msg is .Tick | .Save | .Rest | .PickEnd) { s.copied = .None }
     match move msg {
         .ShowSearch(on) => {
-            if !on { s.search = Search {} }
+            if !on || s.search.in_chat { s.search = Search {} }
             s.search.open = on
             cmds.focus(if on { search_id() } else { draft_id() })
+        }
+        .FindInChat => if s.open_chat() is .Some(_) {
+            if !s.search.in_chat { s.search = Search { open: true, in_chat: true } }
+            cmds.focus(search_id())
         }
         .SearchQuery(text) => {
             s.search.query = move text
@@ -1203,6 +1210,18 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             s.search.error = false
         }
         .RunSearch => start_search(mut s, mut jobs)
+        .SearchPick { id, message, w, h } => {
+            let query = s.search.query.clone()
+            if !s.search.in_chat {
+                if s.lib.find(id).is_none() {
+                    let (_, kept) = restore(mut s, jobs, [id.clone()])
+                    if !kept.is_empty() { s.note = kept[0].clone(); return }
+                }
+                open(mut s, id)
+                cmds.focus(draft_id())
+            } else if s.changes_open { show_changes(mut s, false) }
+            if message is .Some(at) { jump_to_match(mut s, id, at, query, w, h) }
+        }
         .AddProject => pick_folder(mut s, mut jobs)
         .NewChat(p) => { new_chat(mut s, p); cmds.focus(draft_id()) }
         .Open(id) => { open(mut s, id); cmds.focus(draft_id()) }
@@ -1299,6 +1318,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .OpenFolder(how) => { s.opener = false; s.opening = .Some(how); cmds.focus(draft_id()) }
         .TryAgain => { try_again(mut s, mut runs, mut jobs); cmds.focus(draft_id()) }
         .CopyBlock(line) => copy_block(mut s, host, line)
+        .BringBack => { bring_back(mut s, mut runs, mut jobs); cmds.focus(draft_id()) }
     }
     for i in 0..s.chats.len() { if s.chats[i].busy && s.chats[i].since == 0 { s.chats[i].since = sec } }
     // Once everything has finished there is nothing left to ask.

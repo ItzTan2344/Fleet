@@ -55,6 +55,8 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "remove", kind: .Button, about: "takes a project off the list", hides: true, labels: true }
         PartInfo { name: "usage", kind: .Button, about: "opens the usage panel", hides: true }
         PartInfo { name: "changes", kind: .Button, about: "changed lines, opens the view of all changes", hides: true }
+        PartInfo { name: "bring_back", kind: .Button, about: "asks the agent to bring an own copy’s work back", hides: true, labels: true }
+        PartInfo { name: "find_in_chat", kind: .Button, about: "searches messages in the open chat", hides: true, labels: true }
         PartInfo { name: "settle", kind: .Button, about: "puts the chat away", hides: true, labels: true }
         PartInfo { name: "open", kind: .Button, about: "opens the chat's folder, also in the editor or a terminal", hides: true, labels: true }
         PartInfo { name: "rename", kind: .Button, about: "F2 does the same", hides: true, labels: true }
@@ -94,7 +96,7 @@ pub fn places() -> Vec<(str, Vec<str>)> {
         ("window", ["sidebar", "main"])
         ("sidebar", ["add", "search", "projects", "usage"])
         ("main", ["header", "conversation", "unused", "status", "plan", "question", "composer"])
-        ("header", ["title", "project", "space", "changes", "settle", "open", "rename", "delete"])
+        ("header", ["title", "project", "space", "find_in_chat", "changes", "bring_back", "settle", "open", "rename", "delete"])
         ("unused", ["space", "copy"])
         ("status", ["note", "retry", "latest"])
         ("composer", ["files", "draft", "tools"])
@@ -177,7 +179,7 @@ pub fn Theme.part(t: Theme, name: str) -> Part {
     let own = t.parts.lookup(name) ?? Part {}
     let group = match name {
         "chat_row" | "settled_row" | "choice_row" => "row"
-        "add" | "new" | "remove" | "usage" | "changes" | "settle" | "open" | "rename" | "delete" | "copy" | "retry" | "copy_text" | "latest" | "attach" | "attach_chat"
+        "add" | "new" | "remove" | "usage" | "changes" | "bring_back" | "find_in_chat" | "settle" | "open" | "rename" | "delete" | "copy" | "retry" | "copy_text" | "latest" | "attach" | "attach_chat"
             | "model" | "send" | "stop" | "file" | "save" | "cancel" | "yes" | "no" | "refresh" | "close" => "button"
         _ => return own
     }
