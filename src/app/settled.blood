@@ -1,0 +1,158 @@
+/// Putting finished chats away and getting them back. `src/store/settled.blood` keeps them.
+namespace fleet.app
+
+/// Settled chats shown at first, and added by each click on "older".
+const SETTLED_PAGE: u64 = 30
+
+/// Counts the settled chats again and reads the ones on screen.
+fn refresh_settled(mut s: State) needs { std.sys.Fs } {
+    try {
+        s.settled = fleet.store.count_settled(s.dir)?
+        s.settled_rows = if s.settled_open.is_empty() { [] } else {
+            fleet.store.list_settled(s.dir, fleet.store.SettledQuery { project: s.settled_open.clone(), exact: true, newest: true, limit: s.settled_most })?.0
+        }
+    } catch { e => s.note = "Could not read the settled chats: ${e}" }
+}
+
+/// Shows a project's settled chats in the sidebar, or hides them again when they are shown.
+fn show_settled(mut s: State, project: str) needs { std.sys.Fs } {
+    s.settled_open = if s.settled_open == project { "" } else { project.clone() }
+    s.settled_most = SETTLED_PAGE
+    refresh_settled(mut s)
+}
+
+/// Why a chat cannot be put away now, or nothing.
+fn unsettled(s: State, info: fleet.store.ChatInfo) -> str {
+    if info.title.is_empty() { return "It has no messages yet." }
+    if s.is_working(info.id) { return "${info.agent.name()} is still working in it." }
+    if s.chat_at(info.id) is .Some(at) && !s.chats[at].asks.is_empty() { return "${info.agent.name()} is waiting for an answer in it." }
+    if s.pending_results.find_index({ r => r.parent_id == info.id }) is .Some(_) { return "A result is on its way to it." }
+    for project in s.lib.projects { for c in project.chats {
+        if c.delegated && c.by == info.id && s.is_busy(c.id) { return "It waits for the result of \"${c.title}\"." }
+    } }
+    ""
+}
+
+/// Puts chats away. Returns how many, and what kept the others.
+fn settle(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, ids: Vec<str>) -> (u64, Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let kept: Vec<str> = []
+    let away: Vec<(str, fleet.store.ChatInfo)> = []
+    for id in ids {
+        let (p, c) = s.lib.find(id) ?? { kept.push("${id}: There is no such chat."); continue }
+        let info = s.lib.projects[p].chats[c].clone()
+        if away.find_index({ a => a.1.id == info.id }) is .Some(_) { continue }
+        let why = unsettled(s, info)
+        if !why.is_empty() { kept.push("${info.title} (${id}): ${why}"); continue }
+        if s.chat_at(id) is .Some(at) && s.chats[at].unsaved { save_chat(mut s, at) }
+        info.unseen = false
+        away.push((s.lib.projects[p].path.clone(), info))
+    }
+    if away.is_empty() { return (0, kept) }
+    let before = s.lib.clone()
+    // The database goes first and the old files last, so a crash in between leaves a chat twice, never nowhere.
+    try {
+        fleet.store.add_settled(s.dir, away, now_unix())?
+        for i in 0..s.lib.projects.len() { s.lib.projects[i].chats.retain({ c => away.find_index({ a => a.1.id == c.id }) is .None }) }
+        if s.lib.find(s.lib.open) is .None { s.lib.open = "" }
+        fleet.store.save_library(s.dir, s.lib)?
+    } catch { e => {
+        s.lib = before
+        kept.push("Could not settle: ${e}")
+        return (0, kept)
+    } }
+    if s.lib.open != before.open { leave_chat(mut s) }
+    for (project, info) in away {
+        if run_at(runs, info.id) is .Some(r) { stop(mut s, mut runs, r) }
+        s.chats.retain({ x => x.id != info.id })
+        let _ = s.drafts.remove(info.id)
+        // One that stays only wastes space: the list decides which copy counts.
+        let _ = try fleet.store.drop_chat_file(s.dir, info.id)
+        if !info.folder.is_empty() {
+            let copy = fleet.store.copy_path(s.dir, info.id)
+            if std.sys.Fs.exists(copy) ?? false { let _ = start_job(mut s, mut jobs, .Tidy(copy.clone()), git(project, ["worktree", "remove", copy])) }
+        }
+    }
+    refresh_settled(mut s)
+    (away.len(), kept)
+}
+
+/// Clears what belonged to the chat that was on screen.
+fn leave_chat(mut s: State) {
+    s.draft = Draft.new("")
+    s.picked = .None
+    s.header = .Title
+    s.changes = Changes {}
+    s.changes_open = false
+}
+
+/// Settles the open chat.
+fn settle_open(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let id = s.lib.open.clone()
+    s.note = ""
+    let (_, kept) = settle(mut s, mut runs, mut jobs, [id])
+    if !kept.is_empty() { s.note = kept[0].clone() }
+}
+
+/// Puts settled chats back on the list, on top of their project. Returns how many, and what kept the others.
+fn restore(mut s: State, jobs: Vec<Job>, ids: Vec<str>) -> (u64, Vec<str>) needs { std.sys.Fs } {
+    let kept: Vec<str> = []
+    let back: Vec<str> = []
+    let before = s.lib.clone()
+    for id in ids {
+        let copy = fleet.store.copy_path(s.dir, id)
+        if jobs.find_index({ j => if j.task is .Tidy(going) { going == copy } else { false } }) is .Some(_) { kept.push("${id}: It is still being put away. Try again in a moment."); continue }
+        // Left on the list by a crash. That one counts.
+        if s.lib.find(id) is .Some(_) { back.push(id.clone()); continue }
+        let found = try { fleet.store.unpack_settled(s.dir, id)? } catch { e => { kept.push("${id}: ${e}"); continue } }
+        let chat = found ?? { kept.push("${id}: There is no such settled chat."); continue }
+        let p = s.lib.add_project(chat.project)
+        let chats = s.lib.projects[p].chats
+        let top: u64 = if !chats.is_empty() && chats[0].title.is_empty() { 1 } else { 0 }
+        s.lib.projects[p].chats.insert(top, chat.info) ?? continue
+        back.push(id.clone())
+    }
+    if back.is_empty() { return (0, kept) }
+    try { fleet.store.save_library(s.dir, s.lib)? } catch { e => {
+        s.lib = before
+        kept.push("Could not bring back: ${e}")
+        return (0, kept)
+    } }
+    try { fleet.store.drop_settled(s.dir, back, false)? } catch { e => s.note = "Could not take the chat out of the settled ones: ${e}" }
+    refresh_settled(mut s)
+    (back.len(), kept)
+}
+
+/// Deletes settled chats for good, with their files, and their branches as far as these are merged.
+fn delete_settled(mut s: State, mut jobs: Vec<Job>, ids: Vec<str>) -> (u64, Vec<str>) needs { std.sys.Process, std.sys.Fs } {
+    let kept: Vec<str> = []
+    let gone = try { fleet.store.pick_settled(s.dir, ids)? } catch { e => return (0, ["${e}"]) }
+    for id in ids {
+        if gone.find_index({ x => x.info.id == id }) is .None { kept.push("${id}: There is no such settled chat.") }
+        // A chat on the list was brought back. Its files must stay.
+        else if s.lib.find(id) is .Some(_) { kept.push("${id}: This chat is not settled.") }
+    }
+    gone.retain({ x => s.lib.find(x.info.id) is .None })
+    try { fleet.store.drop_settled(s.dir, [x.info.id.clone() for x in gone], true)? } catch { e => { kept.push("Could not delete: ${e}"); return (0, kept) } }
+    for x in gone {
+        try { fleet.store.delete_chat(s.dir, x.info.id)? } catch { e => kept.push("${x.info.title}: deleted, but its files could not be: ${e}") }
+        if x.info.folder.is_empty() { continue }
+        let copy = fleet.store.copy_path(s.dir, x.info.id)
+        // Settling usually took the copy already, and then only the branch is left.
+        let args: Vec<str> = if std.sys.Fs.exists(copy) ?? false { ["worktree", "remove", copy.clone()] } else { ["worktree", "prune"] }
+        let _ = start_job(mut s, mut jobs, .Drop { project: x.project.clone(), copy, branch: fleet.store.branch_of(x.info.id) }, git(x.project, args))
+    }
+    refresh_settled(mut s)
+    (gone.len(), kept)
+}
+
+/// Does what an agent asked for with one of the tools for settled chats, and answers it.
+fn sort_chats(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, req: fleet.store.TaskRequest) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let (n, kept) = match req.kind {
+        "settle" => settle(mut s, mut runs, mut jobs, req.ids)
+        "restore" => restore(mut s, jobs, req.ids)
+        _ => delete_settled(mut s, mut jobs, req.ids)
+    }
+    let said = "Done: ${n}."
+    if !kept.is_empty() { said.push("\nNot done: ${kept.len()}.\n${std.text.join(kept, "\n")}") }
+    let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: said })
+}

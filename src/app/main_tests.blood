@@ -337,6 +337,48 @@ test "switching chats keeps each chat's unsent draft and updates the window titl
     }
 }
 
+test "settling moves a chat at rest into the database, and restoring brings it back on top" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.chats[0].chat.ask("keep this", [])
+        save_chat(mut s, 0)
+        let runs = Vec.new_linear<Run>()
+        defer runs.drain_with({ move run => run.child.abort() })
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with({ move j => j.child.abort() })
+        s.chats[0].busy = true
+        let (none, why) = settle(mut s, mut runs, mut jobs, ["a", "gone"])
+        assert none == 0 && why.len() == 2 && s.lib.find("a") is .Some(_)
+        s.chats[0].busy = false
+        // Not saved yet, so settling has to do that first.
+        s.chats[0].chat.say("and this")
+        s.chats[0].unsaved = true
+        assert settle(mut s, mut runs, mut jobs, ["a", "a"]).0 == 1
+        assert s.lib.open == "" && s.chats.is_empty() && s.settled == [("C:\\code\\Fleet", 1)]
+        assert fleet.store.load_library("d")?.find("a") is .None && !std.sys.Fs.exists("d/chats/a.json")?
+        // Deleting never touches a chat on the list.
+        assert delete_settled(mut s, mut jobs, ["b"]).0 == 0 && s.lib.find("b") is .Some(_)
+        assert restore(mut s, jobs, ["a"]).0 == 1
+        assert s.lib.find("a") == .Some((0, 0)) && s.settled.is_empty()
+        let back = fleet.store.load_chat("d", "a")?
+        assert back.len() == 2 && back[1].text == "and this"
+        // For good this time.
+        assert settle(mut s, mut runs, mut jobs, ["a"]).0 == 1 && delete_settled(mut s, mut jobs, ["a"]).0 == 1
+        assert s.settled.is_empty() && fleet.store.read_settled("d", "a")? is .None
+    }
+}
+
+test "changes are read per file, with odd lines, binary files and a cut end" {
+    let (none, _) = parse_changes("")
+    assert none.base == "" && none.files == 0
+    let (c, files) = parse_changes("origin/main\n2\t1\tsrc/a b.txt\n-\t-\tx.png\n1\t0\tlate.txt\n\ndiff --git a/src/a b.txt b/src/a b.txt\nindex 1..2 100644\n--- a/src/a b.txt\n+++ b/src/a b.txt\n@@ -1,2 +1,3 @@\n--- old\n+diff --git a/fake b/fake\n+\tnew\r\n\ndiff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ")
+    assert c.base == "origin/main" && c.files == 3 && c.added == 3 && c.removed == 1
+    assert files[0].text == "src/a b.txt" && files[0].detail == "@@ -1,2 +1,3 @@\n--- old\n+diff --git a/fake b/fake\n+    new"
+    assert files[1].detail == "Binary files a/x.png and b/x.png differ"
+    assert files[2].detail == "Too much to show here."
+}
+
 test "a Plan event replaces the chat's to-do list and saves it" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d/chats")?

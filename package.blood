@@ -16,5 +16,6 @@ Package {
         Dep { name: "ui.doc", source: .Blood }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "image", source: .Blood }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]
 }

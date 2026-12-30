@@ -12,6 +12,10 @@ enum Task {
     Copy(str)
     /// Removes a deleted chat's copy.
     Drop { project: str, copy: str, branch: str }
+    /// Removes the copy of a chat that was put away. Its branch stays.
+    Tidy(str)
+    /// Asks git what changed in this chat's folder, with the changes themselves when `whole`.
+    Changes { id: str, whole: bool }
     /// Shows what a link leads to.
     Link
     /// Reads an agent's account usage from its own CLI.
@@ -56,6 +60,13 @@ fn place_in_git(folder: str) -> Option<str> needs { std.sys.Process } {
     cmd.timeout_ns = 5000000000
     let out = std.sys.Process.run(cmd) ?? return .None
     .Some(out.stdout.split("\n")[0].trim().replace("/", "\\"))
+}
+
+fn has_branch(folder: str, branch: str) -> bool needs { std.sys.Process } {
+    let cmd = git(folder, ["rev-parse", "--verify", "--quiet", "refs/heads/${branch}"])
+    cmd.timeout_ns = 5000000000
+    let _ = std.sys.Process.run(cmd) ?? return false
+    true
 }
 
 /// Starts a program and remembers what it is for. Returns whether that worked.
@@ -146,7 +157,8 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
         if running { i += 1; continue }
         let Job { task, child, buf } = jobs.remove(i) ?? return
         s.jobs -= 1
-        let said = (std.text.from_utf8_slice(buf.view_of()) ?? "").trim().clone()
+        // A changed file can hold any bytes.
+        let said = buf.into_str_lossy().trim().clone()
         let ok = try { child.close_exit()? is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
         match task {
             .Folder => if !said.is_empty() { add_folder(mut s, said) }
@@ -154,6 +166,8 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
                 s.note = if ok { "" } else { "Could not attach: ${said}" }
                 if ok { for path in said.lines() { if !path.is_empty() { attach(mut s, path) } } }
             }
+            .Tidy(copy) => if !ok { s.note = "The chat is settled, but its copy stays in ${copy}. ${said}" }
+            .Changes { id, whole } => if s.lib.open == id { changes_read(mut s, whole, if ok { said } else { "" }) }
             // Explorer reports a failure even when it worked.
             .Link => ()
             .Usage(kind) => {

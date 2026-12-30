@@ -135,6 +135,8 @@ fn chat_view_height(s: State, vp_h: f32) -> f32 {
 /// Resolved paths of every `.Image` line currently visible in the open chat.
 fn visible_image_paths(s: State) -> Vec<str> {
     let out: Vec<str> = []
+    // The view of all changes covers the conversation and has no pictures.
+    if s.changes_open { return out }
     let (p, c) = s.lib.find(s.lib.open) ?? return out
     let at = s.chat_at(s.lib.open) ?? return out
     let t = s.settings.theme

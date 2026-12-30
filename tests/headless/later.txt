@@ -12,7 +12,7 @@ project docs
 say later
 wait 10
 expect-not The work is done.
-sleep 4
+sleep 7
 expect The work is done.
 click please finish later
 sleep 0.3

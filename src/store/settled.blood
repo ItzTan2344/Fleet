@@ -1,0 +1,181 @@
+/// Settled chats: put away, not deleted. They leave `library.json` and `chats/` for one SQLite file, `settled.db`,
+/// where each conversation is the gzipped text of its old file. Any SQLite program can read and change it.
+namespace fleet.store
+
+/// A settled chat as listed, without its conversation.
+@derive(Eq, Show)
+pub struct Settled {
+    /// The project's folder.
+    pub project: str
+    pub info: ChatInfo
+    /// Unix seconds.
+    pub at: u64
+    /// Bytes its conversation takes in the database.
+    pub size: u64
+}
+
+/// Which settled chats to list. Without `newest`, the one settled first comes first.
+pub struct SettledQuery {
+    /// Part of the project's path, or empty for every project.
+    pub project: str = ""
+    /// Whether `project` has to be the whole path.
+    pub exact: bool = false
+    /// Text the title contains.
+    pub title: str = ""
+    pub newest: bool = false
+    pub limit: u64 = 100
+}
+
+const TABLE: str = "CREATE TABLE IF NOT EXISTS settled (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, project TEXT NOT NULL, title TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL, settled_at INTEGER NOT NULL, size INTEGER NOT NULL, info TEXT NOT NULL, messages_gz BLOB NOT NULL)"
+
+/// The most a conversation may unpack to, so a damaged file cannot fill the memory.
+const UNPACKED_MOST: u64 = 1000000000
+
+priv fn db_path(dir: str) -> str { "${dir}/settled.db" }
+
+priv fn trouble(dir: str, e: bsqlite.Error) -> std.sys.IoError {
+    std.sys.io(if e is .Busy { .WouldBlock } else { .Invalid }, "${db_path(dir)} (${bsqlite.error_text(e)})")
+}
+
+priv fn text(s: str) -> bsqlite.OwnedVal { .Text(std.bytes.of_str(s)) }
+
+priv fn text_in(rows: bsqlite.RowSet, row: u64, column: u64) -> str {
+    match rows.cell(row, column) {
+        .Some(.Text(bytes)) => std.text.from_utf8_slice(bytes) ?? ""
+        _ => ""
+    }
+}
+
+priv fn number_in(rows: bsqlite.RowSet, row: u64, column: u64) -> u64 {
+    match rows.cell(row, column) {
+        .Some(.Int(n)) if n > 0 => n.to_u64()
+        _ => 0
+    }
+}
+
+/// The database, open only for as long as one call needs it: a chat is settled rarely, and an agent may want the file.
+priv fn opened(dir: str, write: bool) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = if write { bsqlite.Database.open_rw(db_path(dir))? } else { bsqlite.Database.open(db_path(dir))? }
+    db.set_busy_timeout(std.time.millis(2000))
+    db
+}
+
+/// Copies chats, given with their projects' folders, into the database, all or none. Their files stay until `drop_chat_file`.
+pub fn add_settled(dir: str, chats: Vec<(str, ChatInfo)>, now: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let packed: Vec<Vec<u8>> = []
+    for (_, info) in chats {
+        let path = chat_path(dir, info.id)
+        packed.push(std.compress.gzip.compress(if std.sys.Fs.exists(path)? { std.sys.Fs.read(path)? } else { std.bytes.of_str("[]") }))
+    }
+    try {
+        let db = opened(dir, true)?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec(TABLE)?
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        for i in 0..chats.len() {
+            let (project, info) = chats[i]
+            let row: Vec<bsqlite.OwnedVal> = [
+                text(info.id), text(project), text(info.title), text(info.agent.name()), text(info.model)
+                .Int(now.to_i64()), .Int(packed[i].len().to_i64()), text(std.json.encode(info)), .Blob(packed[i].clone())
+            ]
+            let _ = db.exec_params("INSERT OR REPLACE INTO settled (id, project, title, agent, model, settled_at, size, info, messages_gz) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)?
+        }
+        let _ = db.exec("COMMIT")?
+    } catch { e => fail trouble(dir, e) }
+}
+
+/// Removes the file of a chat that is safe in the database.
+pub fn drop_chat_file(dir: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(chat_path(dir, id))? { std.sys.Fs.remove(chat_path(dir, id))? }
+}
+
+priv fn settled_in(rows: bsqlite.RowSet) -> Vec<Settled> {
+    let out: Vec<Settled> = []
+    for r in 0..rows.len() {
+        // The columns win over `info`, so a title or project changed with SQL counts.
+        let info = std.json.decode<ChatInfo>(text_in(rows, r, 4)) ?? continue
+        info.id = text_in(rows, r, 0)
+        info.title = text_in(rows, r, 2)
+        out.push(Settled { project: text_in(rows, r, 1), info, at: number_in(rows, r, 3), size: number_in(rows, r, 5) })
+    }
+    out
+}
+
+/// Settled chats without their conversations, and how many match in all.
+pub fn list_settled(dir: str, q: SettledQuery) -> (Vec<Settled>, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(db_path(dir))? { return ([], 0) }
+    let filter = "FROM settled WHERE ${if q.exact { "project = ?1" } else { "instr(lower(project), lower(?1)) > 0" }} AND instr(lower(title), lower(?2)) > 0"
+    let given: Vec<bsqlite.OwnedVal> = [text(q.project), text(q.title)]
+    try {
+        let db = opened(dir, false)?
+        defer bsqlite.Database.close(move db)
+        let rows = db.query_params("SELECT id, project, title, settled_at, info, size ${filter} ORDER BY seq ${if q.newest { "DESC" } else { "ASC" }} LIMIT ${q.limit}", given)?
+        let all = db.query_params("SELECT count(*) ${filter}", given)?
+        (settled_in(rows), number_in(all, 0, 0))
+    } catch { e => fail trouble(dir, e) }
+}
+
+/// How many settled chats each project has.
+pub fn count_settled(dir: str) -> Vec<(str, u64)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(db_path(dir))? { return [] }
+    try {
+        let db = opened(dir, false)?
+        defer bsqlite.Database.close(move db)
+        let rows = db.query("SELECT project, count(*) FROM settled GROUP BY project")?
+        [(text_in(rows, r, 0), number_in(rows, r, 1)) for r in 0..rows.len()]
+    } catch { e => fail trouble(dir, e) }
+}
+
+/// The settled chats with these IDs, as far as they exist, without their conversations.
+pub fn pick_settled(dir: str, ids: Vec<str>) -> Vec<Settled> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(db_path(dir))? { return [] }
+    try {
+        let db = opened(dir, false)?
+        defer bsqlite.Database.close(move db)
+        let out: Vec<Settled> = []
+        for id in ids {
+            let given: Vec<bsqlite.OwnedVal> = [text(id)]
+            for found in settled_in(db.query_params("SELECT id, project, title, settled_at, info, size FROM settled WHERE id = ?", given)?) { out.push(found.clone()) }
+        }
+        out
+    } catch { e => fail trouble(dir, e) }
+}
+
+/// One settled chat with its conversation as it was saved, or `.None` when there is none by this ID.
+pub fn read_settled(dir: str, id: str) -> Option<(Settled, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(db_path(dir))? { return .None }
+    let (found, packed) = try {
+        let db = opened(dir, false)?
+        defer bsqlite.Database.close(move db)
+        let given: Vec<bsqlite.OwnedVal> = [text(id)]
+        let rows = db.query_params("SELECT id, project, title, settled_at, info, size, messages_gz FROM settled WHERE id = ?", given)?
+        let packed: Vec<u8> = match rows.cell(0, 6) { .Some(.Blob(bytes)) => bytes.clone(), _ => [] }
+        (settled_in(rows), packed)
+    } catch { e => fail trouble(dir, e) }
+    if found.is_empty() { return .None }
+    let said = std.compress.gzip.decompress(packed, UNPACKED_MOST) ?? fail std.sys.io(.Invalid, "${db_path(dir)} (chat ${id})")
+    .Some((found[0].clone(), std.text.from_utf8(said) ?? fail std.sys.io(.Invalid, "${db_path(dir)} (chat ${id})")))
+}
+
+/// Puts a settled chat's conversation back in its own file. It stays in the database until `drop_settled`.
+pub fn unpack_settled(dir: str, id: str) -> Option<Settled> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (found, said) = read_settled(dir, id)? ?? return .None
+    std.sys.Fs.write_atomic(chat_path(dir, id), said)?
+    .Some(found)
+}
+
+/// Takes chats out of the database. `shrink` also gives the space back to the disk.
+pub fn drop_settled(dir: str, ids: Vec<str>, shrink: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if ids.is_empty() || !std.sys.Fs.exists(db_path(dir))? { return }
+    try {
+        let db = opened(dir, true)?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        for id in ids {
+            let given: Vec<bsqlite.OwnedVal> = [text(id)]
+            let _ = db.exec_params("DELETE FROM settled WHERE id = ?", given)?
+        }
+        let _ = db.exec("COMMIT")?
+        if shrink { let _ = db.exec("VACUUM")? }
+    } catch { e => fail trouble(dir, e) }
+}

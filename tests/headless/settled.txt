@@ -1,0 +1,77 @@
+# Finished chats are put away in a database, by hand or by an agent, and come back whole.
+repo box
+project-in-data box\inner
+expect-not Settle
+say first chat
+wait
+click +
+say second chat
+wait
+click Settle
+expect Settled (1)
+expect-not second chat
+expect Pick a chat
+click Settled (1)
+expect ↩ second chat
+shot settled.png
+
+# One click brings it back, with its messages, and the agent continues.
+click ↩ second chat
+expect You said: second chat
+expect-not Settled (
+say more of it
+wait
+expect You said: more of it
+
+# A chat that is still working stays.
+click +
+say slow one
+click Settle
+expect still working in it
+click Stop
+wait
+
+# An agent puts all others away, reads and finds them, and deletes the oldest.
+click +
+say settleothers
+wait
+expect Done: 3.
+expect Settled (3)
+say call list_chats {"settled":true,"query":"first"}
+wait
+expect "total":1
+say call restore_chats {"first":1}
+wait
+expect Done: 1.
+expect Settled (2)
+say call delete_settled_chats {"first":100}
+wait
+expect Done: 2.
+expect-not Settled (
+say call delete_settled_chats {"first":100}
+wait
+expect There are no settled chats here.
+
+# An own copy leaves the disk when its chat is settled, and is made again for the next message, with its commits.
+click +
+click Own copy
+say commit
+wait
+expect-file worktrees
+click Settle
+wait
+expect-missing worktrees
+expect Settled (1)
+click ↩ commit
+say where
+wait
+expect \worktrees\
+expect-file worktrees
+
+# Unsaved work in a copy stays where it is.
+say litter
+wait
+click Settle
+wait
+expect its copy stays in
+expect-file worktrees

@@ -1,0 +1,43 @@
+# All changes in the project's folder, as git sees them, also those no tool reported.
+repo box
+project-in-data box\inner
+wait
+expect-not Changes
+say litter
+wait
+expect Changes
+expect +1
+click Changes
+wait
+expect 1 file changed vs
+expect inner/litter.txt
+expect-not work in progress
+click inner/litter.txt
+expect +work in progress
+shot changes.png
+
+# It keeps up with the agent, and what was unfolded stays so.
+say commit
+wait
+expect +work in progress
+key Escape
+expect You said: commit
+expect-not +work in progress
+
+# A chat with an own copy shows that copy.
+click +
+click Own copy
+wait
+say where
+wait
+expect-not Changes
+say litter
+wait
+click Changes
+wait
+expect inner/litter.txt
+
+# Outside git there is nothing to compare.
+project C:\Windows
+wait
+expect-not Changes

@@ -11,6 +11,14 @@ expect Screenshot
 expect-images 2
 shot images.png
 
+# The view of all changes covers the pictures, so they are released until it closes.
+click Changes
+wait
+expect reply.png
+expect-images 0
+key Escape
+expect-images 2
+
 # Scrolling the pictures off screen releases their GPU textures.
 fill 40
 expect-images 0

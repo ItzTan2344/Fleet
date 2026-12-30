@@ -3,9 +3,9 @@
 ///
 /// A word in the message picks what happens: `tools` runs a command and edits a file, `slow` waits to be stopped,
 /// `stream` writes for ten seconds, `fail` ends in an error, `crash` ends the program, `where` names the folder it works
-/// in, `helper` has a helper agent run a command, `later` leaves work running and goes on by itself two seconds after the
+/// in, `helper` has a helper agent run a command, `later` leaves work running and goes on by itself five seconds after the
 /// reply, `litter` leaves a file there, `commit` commits in it, and `delegate TEXT` asks Fleet to start another chat with TEXT, when Fleet offers
-/// that. A message starting with `question` asks the user two things and says what came back. `effort` names the effort it was given. Anything else is repeated back.
+/// that. `call TOOL JSON` uses one of Fleet's tools, and `settleothers` settles every listed chat but its own. A message starting with `question` asks the user two things and says what came back. `effort` names the effort it was given. Anything else is repeated back.
 namespace fleet.fake
 
 /// Which program this stands in for, going by how Fleet starts it.
@@ -288,6 +288,26 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
         put(end_line(k, id, "done"))?
         return true
     }
+    // `call TOOL ARGUMENTS`, and `settleothers` for every listed chat but this one.
+    if !mcp_cmd.is_empty() && (text.starts_with("call ") || text == "settleothers") {
+        let said = text.clone()
+        if text == "settleothers" {
+            let list = std.json.decode_value_bytes(call_mcp(mcp_cmd, mcp_args, "list_chats", "{}"), 100) ?? .Null
+            let here = fleet.agent.text_at(list, "currentChatId")
+            let ids: Vec<str> = []
+            for c in fleet.agent.items(fleet.agent.at(list, "chats")) { if fleet.agent.text_at(c, "id") != here { ids.push(fleet.agent.quote(fleet.agent.text_at(c, "id"))) } }
+            said = "call settle_chats {\"chat_ids\":[${std.text.join(ids, ",")}]}"
+        }
+        let rest = said["call ".len()..said.len()].clone()
+        let cut = rest.find(" ") ?? rest.len()
+        let args = if cut < rest.len() { rest[cut + 1..rest.len()].clone() } else { "{}" }
+        put(mcp_tool_line(k, "cm", rest[0..cut].clone(), args))?
+        let res = call_mcp(mcp_cmd, mcp_args, rest[0..cut].clone(), args)
+        put(mcp_done_line(k, "cm", res))?
+        put(text_line(k, "Fleet says: ${res}"))?
+        put(end_line(k, id, "done"))?
+        return true
+    }
     if !mcp_cmd.is_empty() && text.contains("listchats") {
         put(mcp_tool_line(k, "lc", "list_chats", "{}"))?
         let res = call_mcp(mcp_cmd, mcp_args, "list_chats", "{}")
@@ -340,7 +360,7 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
     } else {
         put(end_line(k, id, "done"))?
     }
-    if text.contains("later") { std.sys.Clock.sleep(std.time.millis(2000)); put(later_lines(k))? }
+    if text.contains("later") { std.sys.Clock.sleep(std.time.millis(5000)); put(later_lines(k))? }
     true
 }
 
