@@ -139,3 +139,19 @@ The whole of `check.ps1`, counting every process under it. Here 1.5 GB is 1,536 
 One run each. With about 8 tests or more, Blood compiles them as one program. Not worth using: six tests at a time
 (from nothing 1.6 GB and 150 s), `BLOOD_TEST_COHORT=0` (2.4 GB and 75 s). No help: fewer workers,
 `BLOOD_QUERY_CACHE_MB`, `BLOOD_TEST_CC=clang`, `BLOOD_TEST_VM=1`.
+
+## Blood 0.0.27 against 0.0.26, 2026-12-30
+
+Compiler memory for the same steps on the same code. One run each, except the 0.0.27 rows marked twice.
+
+| | 0.0.26 | 0.0.27 |
+|---|---|---|
+| Tests, from nothing (twice) | 1,958 MB, 22 s | 1,985-1,993 MB, 24 s |
+| Tests, nothing changed | 643 MB, 4 s | 536 MB, 4 s |
+| Tests, after an edit to a test file | 1,743 MB, 8 s | 1,767 MB, 8 s |
+| Tests, after an edit to `src/store/store.blood`, first time | 2,090 MB, 20 s | 1,965 MB, 19 s |
+| Release build of the app, first time (twice) | 1,987 MB, 20 s | 1,710 MB, 20 s |
+| Release build of the app, after an edit (twice) | 680 MB, 3 s | 501-508 MB, 3 s |
+
+The first builds after the update took up to three times as long, while Blood compiled its own libraries again.
+Starting from a copied store still works: 557 MB for the tests in a new checkout.

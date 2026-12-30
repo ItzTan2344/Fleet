@@ -15,7 +15,7 @@ Inspired by [T3 Code](https://github.com/pingdotgg/t3code). Unofficial, and it s
 
 ## Build
 
-Needs Blood 0.0.26, LLVM/Clang 16+, Visual Studio C++ Build Tools, and at least one of the `claude`, `codex` and `agy` commands
+Needs Blood 0.0.27, LLVM/Clang 16+, Visual Studio C++ Build Tools, and at least one of the `claude`, `codex` and `agy` commands
 signed in. Fleet runs those programs as they are and never handles their logins.
 
 ```powershell
