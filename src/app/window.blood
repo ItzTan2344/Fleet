@@ -73,10 +73,10 @@ priv fn launch(file: str, args: str, folder: str, shown: bool) -> bool needs { D
 
 const TRAY_CLICK: u32 = 0x8002
 
-/// NOTIFYICONDATAW through dwInfoFlags (version 2 on Win64).
+/// NOTIFYICONDATAW on Win64.
 @repr(C)
 pub struct TrayIcon {
-    size: u32 = 952
+    size: u32 = 976
     window: u64
     id: u32 = 1
     flags: u32 = 0
@@ -88,22 +88,29 @@ pub struct TrayIcon {
     body: [u16; 256] = [0; 256]
     timeout: u32 = 0
     title: [u16; 64] = [0; 64]
-    info: u32 = 1
+    info: u32 = 0
+    guid: [u8; 16] = [0; 16]
+    balloon_icon: u64 = 0
 }
 
-fn notify(window: u64, notice: str) needs { DropSys } {
-    let data = TrayIcon { window, flags: 16 }
+fn notify(window: u64, notice: str) -> bool needs { DropSys } {
+    let app_icon = DropSys.icon(DropSys.module(0), 1)
+    let data = TrayIcon { window, flags: 16, balloon_icon: app_icon }
+    // NIIF_USER | NIIF_LARGE_ICON displays the embedded app icon at banner size.
+    if app_icon != 0 { data.info = 0x24 }
     let title = std.sys.utf8_to_utf16_nul("Fleet")
     let body = std.sys.utf8_to_utf16_nul(notice)
     for i in 0..title.len() { data.title[i] = title[i] }
-    for i in 0..body.len() { data.body[i] = body[i] }
-    // Update an existing icon, or add it with the first notification.
-    if DropSys.tray(1, data) == 0 {
-        data.flags = 19
-        data.icon = DropSys.icon(DropSys.module(0), 1)
-        if data.icon == 0 { data.icon = DropSys.icon(0, 32512) }
-        let _ = DropSys.tray(0, data)
-    }
+    let end = std.num.min(body.len() - 1, 255)
+    if end > 0 && std.utf16.is_high_surrogate(body[end - 1]) { end -= 1 }
+    for i in 0..end { data.body[i] = body[i] }
+    if DropSys.tray(1, data) != 0 { return true }
+    // Register the icon before asking the shell to display the banner.
+    let icon = TrayIcon { window, flags: 7, icon: if app_icon != 0 { app_icon } else { DropSys.icon(0, 32512) } }
+    for i in 0..title.len() { icon.tip[i] = title[i] }
+    if DropSys.tray(0, icon) == 0 { return false }
+    let _ = DropSys.tray(1, data)
+    true
 }
 
 fn remove_icon(window: u64) needs { DropSys } {
