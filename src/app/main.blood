@@ -249,6 +249,10 @@ struct State {
     height: f32 = 0.0
     /// Visible-only GPU image cache keyed by resolved local file path.
     images: Map<str, CachedImage> = Map.new()
+    /// Incremented whenever an image's cached natural dimensions change.
+    images_rev: u64 = 0
+    /// Prefix sums of line heights for the active conversation.
+    heights: HeightCache = HeightCache {}
     /// A tiny texture in the color of the main panel, and that color. See `backdrop.blood`.
     fill: ui.ImageId = ui.ImageId.none()
     fill_color: str = ""
@@ -904,9 +908,11 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
     let t = s.settings.theme
     let folder = if s.lib.find(s.lib.open) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
     let w = chat_width(t, content_width(s, if s.width > 0.0 { s.width } else { s.settings.window_width }))
-    let before = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
+    sync_heights(mut s)
+    let before = if s.changes_open { chat_total_height(s, s.changes.view, folder, w, t) } else { chat_total_height(s, s.chats[at].chat, folder, w, t) }
     if s.changes_open { s.changes.view.toggle(message) } else { s.chats[at].chat.toggle(message) }
-    let total = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
+    sync_heights(mut s)
+    let total = if s.changes_open { chat_total_height(s, s.changes.view, folder, w, t) } else { chat_total_height(s, s.chats[at].chat, folder, w, t) }
     s.jumps += 1
     s.up = std.num.clamp<f32>(s.up + total - before, 0.0, std.num.max<f32>(total - view_h, 0.0))
 }
@@ -1494,6 +1500,7 @@ pub fn main() -> u8 {
         if !s.dir.contains(":") { s.dir = "${provide { std.sys.FsSys } { std.sys.cwd() ?? "." }}\\${s.dir}" }
         try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => s.note = "Could not create ${s.dir}: ${e}" }
         load(mut s)
+        sync_heights(mut s)
         s.now_sec = now_unix()
         let runs = Vec.new_linear<Run>()
         defer runs.drain_with({ move run => run.child.abort() })
@@ -1526,6 +1533,7 @@ pub fn main() -> u8 {
             sh.every("rest", std.time.millis(30000), .Rest)
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
             update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
+            sync_heights(mut s)
             if s.opening is .Some(_) { provide { DropSys } { open_folder(mut s) } }
         }) {
             if s.quit { break }
@@ -1549,7 +1557,10 @@ pub fn main() -> u8 {
                 }
                 let paths = dropped(host)
                 if !paths.is_empty() {
-                    let _ = r.send(mut s, ui.app.MAIN, .Dropped(paths), { mut s, move msg, mut cmds => update(mut s, mut runs, mut jobs, host, move msg, mut cmds) })
+                    let _ = r.send(mut s, ui.app.MAIN, .Dropped(paths), { mut s, move msg, mut cmds =>
+                        update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
+                        sync_heights(mut s)
+                    })
                 }
             }
             if r.find_slot(ui.app.MAIN) is .Some(ix) {

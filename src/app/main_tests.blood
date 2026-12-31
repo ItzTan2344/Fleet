@@ -684,6 +684,61 @@ test "a card is as high as its lines and the room at its ends, and two messages 
     }
 }
 
+test "height cache matches uncached heights across scrolling, streaming cards, toggle, and images" {
+    provide { std.sys.MemFs } {
+        let s = sample()
+        let t = s.settings.theme
+        let w = chat_width(t, content_width(s, s.settings.window_width))
+        let folder = folder_of(s.lib.projects[0], s.lib.projects[0].chats[0])
+        let at = s.chat_at(s.lib.open) ?? { assert false; return }
+        s.chats[at].chat.ask("first message\nsecond line", [])
+        s.chats[at].chat.say("# Heading\n\nSome text\n\n```blood\nline 1\n")
+        s.chats[at].chat.tool("t1", "Read file", "detail line 1\ndetail line 2\ndetail line 3")
+        s.chats[at].chat.say("![shot](pic.png)\n\nClosing paragraph.")
+
+        // Compare primed cache against uncached computation across scroll offsets.
+        let uncached = State { ..s.clone() }
+        sync_heights(mut s)
+        assert s.heights.valid
+        let total = chat_total_height(s, s.chats[at].chat, folder, w, t)
+        assert (total - chat_total_height(uncached, uncached.chats[at].chat, folder, w, t)).abs() < 0.01
+        for i in 0..s.chats[at].chat.lines.len() {
+            assert cached_row_height(s, s.chats[at].chat, i, folder, w, t) == row_height(uncached, uncached.chats[at].chat, i, folder, w, t)
+            assert (chat_height_from(s, s.chats[at].chat, i, folder, w, t) - chat_height_from(uncached, uncached.chats[at].chat, i, folder, w, t)).abs() < 0.01
+        }
+        for y in [0.0f32, 1.0, 25.0, 60.5, 120.0, total - 40.0, total] {
+            let (gf, ge, gy) = visible_window(s, s.chats[at].chat, folder, w, 90.0, total, y, t)
+            let (wf, we, wy) = visible_window(uncached, uncached.chats[at].chat, folder, w, 90.0, total, y, t)
+            assert gf == wf && ge == we && (gy - wy).abs() < 0.01
+        }
+
+        // Incremental streaming inside a code block changes the previous last line's bottom card padding.
+        s.chats[at].chat.say("\n```\ncode a")
+        sync_heights(mut s)
+        s.chats[at].chat.say("\ncode b\n```")
+        sync_heights(mut s)
+        let fresh = State { heights: HeightCache {}, ..s.clone() }
+        assert (chat_total_height(s, s.chats[at].chat, folder, w, t) - chat_total_height(fresh, fresh.chats[at].chat, folder, w, t)).abs() < 0.01
+        for i in 0..s.chats[at].chat.lines.len() {
+            assert cached_row_height(s, s.chats[at].chat, i, folder, w, t) == row_height(fresh, fresh.chats[at].chat, i, folder, w, t)
+        }
+
+        // Toggling a tool updates cached heights.
+        let tool_msg = s.chats[at].chat.messages.find_index({ m => m.who is .Tool }) ?? { assert false; return }
+        toggle(mut s, tool_msg, 300.0)
+        let after_toggle = State { heights: HeightCache {}, ..s.clone() }
+        assert (chat_total_height(s, s.chats[at].chat, folder, w, t) - chat_total_height(after_toggle, after_toggle.chats[at].chat, folder, w, t)).abs() < 0.01
+
+        // Updating image dimensions bumps images_rev and invalidates the cache.
+        let img_path = resolve_image_path("pic.png", folder) ?? { assert false; return }
+        s.images.insert(img_path, CachedImage { w: 400u32, h: 200u32 })
+        s.images_rev += 1
+        sync_heights(mut s)
+        let after_img = State { heights: HeightCache {}, ..s.clone() }
+        assert (chat_total_height(s, s.chats[at].chat, folder, w, t) - chat_total_height(after_img, after_img.chats[at].chat, folder, w, t)).abs() < 0.01
+    }
+}
+
 test "marks in a label become icons, and the words stay" {
     assert unmarked("✓ Fix it") == (ICON_CHECK, "Fix it", "")
     assert unmarked("Opus 5.6 · medium ▾") == ("", "Opus 5.6 · medium", ICON_DOWN)

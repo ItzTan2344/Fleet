@@ -12,6 +12,8 @@ struct Changes {
     removed: u64 = 0
     /// One message per file, drawn like the tools of a chat. Only kept while the view is open.
     view: fleet.chat.Chat = fleet.chat.Chat.new([], 92)
+    /// Incremented whenever `view` is replaced.
+    rev: u64 = 0
 }
 
 /// The most of a diff that is read.
@@ -48,6 +50,7 @@ fn show_changes(mut s: State, on: bool) {
     // The view starts at the top, the conversation at its end.
     s.up = if on { 1000000000.0 } else { 0.0 }
     s.changes.view = fleet.chat.Chat.new(if on { [fleet.chat.Message { who: .Notice, text: "Reading the changes..." }] } else { [] }, s.wrap())
+    s.changes.rev += 1
     s.changes_due = on
 }
 
@@ -72,6 +75,7 @@ fn changes_read(mut s: State, whole: bool, said: str) {
         if !next.only.is_empty() && shown.len() == 1 { shown.push(fleet.chat.Message { who: .Notice, text: "This file no longer appears in the changes." }) }
         next.view = fleet.chat.Chat.new(shown, s.wrap())
     }
+    next.rev = s.changes.rev + 1
     s.changes = next
 }
 

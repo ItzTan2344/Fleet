@@ -24,9 +24,9 @@ fn is_backed(s: State, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     if s.file_view.is_open() { return false }
     if s.fill.is_none() || s.fill_color != main_panel(s.settings.theme).background || !backdrop_fits(s.settings.theme) { return false }
     let (p, c, at) = s.open_chat() ?? return false
-    let chat = if s.changes_open { s.changes.view } else { s.chats[at].chat }
     let t = s.settings.theme
-    let total = chat_total_height(s, chat, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]), w, t)
+    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    let total = if s.changes_open { chat_total_height(s, s.changes.view, folder, w, t) } else { chat_total_height(s, s.chats[at].chat, folder, w, t) }
     let most = std.num.max<f32>(total - chat_view_height(s, h), 0.0)
     (glide(s, most, mut v) - std.num.min<f32>(s.up, most)).abs() > LANDING
 }

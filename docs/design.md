@@ -135,6 +135,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   and a headless run still tell the states apart. `unmarked` in `draw.blood` splits them.
 - **Cards in the chat are drawn line by line.** Your message, a code block, a table and a tool's output each share one background,
   rounded at its first and last line. `row_height` in `images.blood` is the only place that knows how high a line is.
+  `HeightCache` in `images.blood` caches `f64` prefix sums of `row_height` for the active conversation (updated incrementally from
+  the earliest modified line while streaming), so total height is O(1) and `visible_window` uses O(log N) binary search instead of
+  scanning every line on each frame. Hot-path readers pass `s.chats[at].chat`, `s.changes.view`, and `s.file_view.view` directly as
+  borrowed arguments rather than through `if` expressions that clone the whole `Chat`.
 - **Nothing moves by itself.** A running agent is a still dot, because an animation would redraw the window all the time.
 - **The chat glides after the wheel.** One notch goes about as far as in a browser and takes a fifth of a second. Frames are
   drawn only until it lands. Opening a chat or a tool's details and new text in a reply do not glide. Windows' "animation effects" setting

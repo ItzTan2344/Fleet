@@ -491,7 +491,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let bounds: Vec<(u64, f32, f32)> = []
     let cursor_y = first_y - y
     for i in first..end {
-        let rh = row_height(s, chat, i, folder, w, t)
+        let rh = cached_row_height(s, chat, i, folder, w, t)
         bounds.push((i, cursor_y, cursor_y + rh))
         cursor_y += rh
     }
@@ -499,7 +499,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
-            let rh = row_height(s, chat, i, folder, w, t)
+            let rh = bounds[i - first].2 - bounds[i - first].1
             let card = card_of(chat, i)
             let row_style = if card > 0 {
                 // The lines of a card share one background, with round corners at its ends.
