@@ -55,3 +55,5 @@ wait
 expect a.txt
 click Close panel
 expect-not Resize sidebar
+type still focused
+expect still focused

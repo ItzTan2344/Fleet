@@ -290,7 +290,8 @@ fn project_panel(s: State, mut v: ui.View<Msg>) {
     let end = std.num.min<u64>(p.at + PAGE_SIZE, count)
     let grip = docked(s, v.vp().w)
     if grip { panel_grip(s, width, mut v) }
-    v.col("project-panel", ui.Box { w: .Fixed(if grip { width - GRIP - gap_of(t, "window") } else { width }), h: .Fill, gap: t.padding, style: bg }) { mut v =>
+    else { v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(t.input_border)) }) }) }
+    v.col("project-panel", ui.Box { w: .Fixed(if grip { width - GRIP - gap_of(t, "window") } else { width - 1.0 }), h: .Fill, gap: t.padding, style: bg }) { mut v =>
         v.row("tabs", ui.Box { align: .Center }) { mut v =>
             button_as(mut v, "browse", "browse", Sign {}, "Files", true, t, !p.changes, if p.changes { fleet.store.Part {} } else { tab }, .Hug, .Panel(true, false))
             button_as(mut v, "review", "review", Sign {}, "Changes", true, t, p.changes, if p.changes { tab } else { fleet.store.Part {} }, .Hug, .Panel(true, true))
@@ -300,7 +301,8 @@ fn project_panel(s: State, mut v: ui.View<Msg>) {
         }
         if p.changes {
             let label = if s.changes_due || count != s.changes.files { "Reading changes..." } else if s.changes.base.is_empty() { "No Git comparison" } else { "${count} changed vs ${s.changes.base}" }
-            v.text("base", fleet.store.short(label, 34), muted)
+            let base_room = std.num.max<f32>((width - 40.0) / (t.small_font_size * CHAR_WIDTH), 12.0).to_u64()
+            v.text("base", fleet.store.short(label, base_room), muted)
         } else {
             v.text("hint", if s.mention.loading { "Loading files..." } else if count == 0 { "No files here" } else { "Select a file to view" }, muted)
         }
@@ -325,7 +327,8 @@ fn project_panel(s: State, mut v: ui.View<Msg>) {
                 if dir != previous {
                     v.row("group-${i}", ui.Box { h: .Fixed(row), gap: 6.0, align: .Center }) { mut v =>
                         icon(mut v, "folder", ICON_FOLDER, t.muted, t.small_font_size)
-                        v.text("path", if dir.is_empty() { "." } else { fleet.store.short(dir, 30) }, muted)
+                        let dir_room = std.num.max<f32>((width - 64.0) / (t.small_font_size * CHAR_WIDTH), 10.0).to_u64()
+                        v.text("path", if dir.is_empty() { "." } else { fleet.store.short(dir, dir_room) }, muted)
                     }
                     previous = dir
                 }
@@ -352,4 +355,5 @@ fn project_panel(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
+    if !grip { v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } } }
 }

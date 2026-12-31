@@ -102,7 +102,7 @@ fn search_sidebar(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
                 let settled = s.lib.find(hit.id).is_none()
                 let label = if settled { "↩ ${hit.title}" } else { hit.title.clone() }
                 let project = fleet.store.short(hit.project, 12)
-                let title = fleet.store.short(label, std.num.max<u64>(6, fits - std.num.min(fits, project.len())))
+                let title = fleet.store.short(label, std.num.max<u64>(6, fits - std.num.min(fits, project.len() + 3)))
                 row_item(mut v, if settled { "settled_row" } else { "chat_row" }, hit.id, "${title} · ${project}", t, hit.id == s.lib.open, t.padding,
                     msg)
             }

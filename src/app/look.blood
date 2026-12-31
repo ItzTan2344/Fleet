@@ -251,7 +251,8 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             let size = t.part("title").font_size ?? t.font_size
             let place = if info.own_copy { fleet.store.branch_of(info.id).len().to_f32() + 3.0 } else { 0.0 }
             // Leaves room for the project name, the branch and the buttons.
-            let room = if holder == "sidebar" { t.sidebar_width / (size * CHAR_WIDTH) - 4.0 } else { w / (size * CHAR_WIDTH) - 74.0 - place }
+            let header_w = std.num.max<f32>(content_width(s, v.vp().w) - side_width(t) - pads(t, "main").0 * 2.0, w)
+            let room = if holder == "sidebar" { t.sidebar_width / (size * CHAR_WIDTH) - 4.0 } else { header_w / (size * CHAR_WIDTH) - 74.0 - place }
             v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, std.num.max<f32>(room, 10.0).to_u64()) }, text_ink(mut v, t, "title", t.text, t.font_size, "semibold"))
         }
         "project" => {

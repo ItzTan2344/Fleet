@@ -187,7 +187,7 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
         v.on_click(move msg)
         // Before the children, or it would name the last of them.
         v.describe_label(if own { p.label } else { label })
-        if bare { let id = v.scope_id(); lone_icon(mut v, sign_of, hex, size, label, high, HINT_ABOVE.find_index({ n => n == part }) is .Some(_), part == "copy_text", v.is_hovered(id), t); return }
+        if bare { let id = v.scope_id(); lone_icon(mut v, sign_of, hex, size, label, high, HINT_ABOVE.find_index({ n => n == part }) is .Some(_), HINT_LEFT.find_index({ n => n == part }) is .Some(_), v.is_hovered(id), t); return }
         if words { sign(mut v, sign_of, hex, size + 1.0) }
         if !signed { state_mark(mut v, lead, hex, size, t) }
         if !shown.is_empty() { v.text("label", shown, text) }
@@ -201,6 +201,9 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
 
 /// Buttons at the bottom of the window, where a hint below would fall off.
 const HINT_ABOVE: [str; 4] = ["attach", "attach_chat", "send", "stop"]
+
+/// Buttons at the right edge of a column or window, where a centered hint would clip on the right.
+const HINT_LEFT: [str; 12] = ["copy_text", "delete", "rename", "new", "remove", "dismiss", "reload", "refresh", "close", "send", "stop", "next"]
 
 /// The inside of a button that is only an icon, with its words as a hint under the pointer.
 fn lone_icon(mut v: ui.View<Msg>, s: Sign, hex: str, size: f32, hint: str, high: f32, above: bool, left: bool, hovered: bool, t: fleet.store.Theme) {
@@ -627,7 +630,23 @@ fn draft_box(s: State, ask: str, mut v: ui.View<Msg>) {
             let b = std.num.clamp<u64>(d.sel.end(), from, to)
             let mark: Option<(f32, f32)> = if b > a && d.composing.is_empty() { .Some((reach(mut v, line, a - from), reach(mut v, line, b - from))) } else { .None }
             let bar: Option<f32> = if d.focused && i == caret_row { .Some(if text.is_empty() { 0.0 } else { reach(mut v, line, caret - from) }) } else { .None }
-            v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v => text_line(mut v, line, row, mark, bar, t) }
+            if text.is_empty() {
+                v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v =>
+                    v.stack("line", ui.Box { h: .Fixed(row) }) { mut v =>
+                        v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: if d.focused { 4.0 } else { 0.0 }, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                            v.text("t", ask, hint)
+                        }
+                        if d.focused {
+                            let caret_ink = v.style(ui.Style { bg: .Some(color(t.text)) })
+                            v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                                v.rect("bar", ui.Box { w: .Fixed(1.5), h: .Fixed(t.font_size * 1.3), style: caret_ink })
+                            }
+                        }
+                    }
+                }
+            } else {
+                v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v => text_line(mut v, line, row, mark, bar, t) }
+            }
         }
     }
     v.describe_label(ask)
@@ -1174,8 +1193,12 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
     let muted = ink(mut v, t.muted, t.small_font_size, false)
     let w = chat_width(t, content_width(s, v.vp().w))
     let pw = std.num.clamp<f32>(w, 240.0, 420.0)
-    let left = std.num.max<f32>(std.num.min<f32>(side_width(t) + pads(t, "window").0 + pads(t, "main").0, v.vp().w - pw - 8.0), 8.0)
-    let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
+    let main_x = pads(t, "window").0 + if t.has("window", "sidebar") { t.sidebar_width + gap_of(t, "window") } else { 0.0 }
+    let main_inner = std.num.max<f32>(content_width(s, v.vp().w) - side_width(t) - pads(t, "main").0 * 2.0, w)
+    let composer_x = main_x + pads(t, "main").0 + (main_inner - w) / 2.0
+    let left = std.num.max<f32>(std.num.min<f32>(composer_x, v.vp().w - pw - 8.0), 8.0)
+    let files_h = if !s.draft.files.is_empty() || !s.draft.chats.is_empty() { t.height_of("file") + gap_of(t, "composer") } else { 0.0 }
+    let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + files_h + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
     let rows = std.num.max<u64>(s.mention.shown.len(), 1)
     let list_h = std.num.min<f32>(rows.to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
     // Drawn without `overlay: true` so the message box keeps taking typed characters and navigation keys.
@@ -1216,7 +1239,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             if docked(s, v.vp().w) { project_panel(s, mut v) }
         }
         if s.panel.open && !docked(s, v.vp().w) {
-            let over = v.style(ui.Style { overlay: true })
+            let over = v.style(ui.Style { overlay: true, bg: .Some(color("#000000").with_alpha(0.45)) })
             v.row("drawer", ui.Box { h: .Fill, justify: .End, style: over }) { mut v =>
                 v.on_click(.Panel(false, false))
                 v.key(.Escape, ui.Mods {}, .Panel(false, false))
