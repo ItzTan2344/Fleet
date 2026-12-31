@@ -22,6 +22,10 @@ linear struct App {
     s: State
     runs: Vec<Run>
     jobs: Vec<Job>
+    /// Queued folder paths for the next `AddProject` button click in headless runs.
+    next_folders: Vec<str> = []
+    /// Queued file lists for the next `Attach` button click in headless runs.
+    next_files: Vec<Vec<str>> = []
 }
 
 /// The offscreen surface.
@@ -98,7 +102,64 @@ fn screen(g: Stage) -> str {
     out
 }
 
-fn shot(g: Stage, path: str) needs { ui.WindowHost, std.sys.Fs } fails { Stuck } {
+fn screen_json(g: Stage) -> str {
+    let rows: Vec<str> = []
+    for e in seen(g) {
+        rows.push("{\"role\":${fleet.agent.quote(e.role)},\"text\":${fleet.agent.quote(e.text)},\"x\":${e.x.to_i64()},\"y\":${e.y.to_i64()},\"w\":${e.w.to_i64()},\"h\":${e.h.to_i64()}}")
+    }
+    "[${std.text.join(rows, ",")}]\n"
+}
+
+fn quote_list(items: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for item in items { parts.push(fleet.agent.quote(item)) }
+    "[${std.text.join(parts, ",")}]"
+}
+
+fn state_json(a: App) -> str {
+    let s = a.s
+    let open_project = ""
+    let open_title = ""
+    let open_agent = ""
+    let open_model = ""
+    let open_effort = ""
+    let open_folder = ""
+    if s.lib.find(s.lib.open) is .Some((p, c)) {
+        let proj = s.lib.projects[p]
+        let info = proj.chats[c]
+        open_project = proj.path.clone()
+        open_title = info.title.clone()
+        open_agent = info.agent.name().clone()
+        open_model = info.model.clone()
+        open_effort = info.effort.clone()
+        open_folder = folder_of(proj, info)
+    }
+    let projects: Vec<str> = []
+    for p in 0..s.lib.projects.len() {
+        let proj = s.lib.projects[p]
+        let chats: Vec<str> = []
+        for c in 0..proj.chats.len() {
+            let info = proj.chats[c]
+            chats.push("{\"id\":${fleet.agent.quote(info.id)},\"title\":${fleet.agent.quote(info.title)},\"agent\":${fleet.agent.quote(info.agent.name())},\"model\":${fleet.agent.quote(info.model)},\"busy\":${s.is_busy(info.id)}}")
+        }
+        projects.push("{\"path\":${fleet.agent.quote(proj.path)},\"name\":${fleet.agent.quote(proj.name())},\"chats\":[${std.text.join(chats, ",")}]}")
+    }
+    let clip = s.own_clipboard ?? ""
+    let out = "{\"width\":${s.settings.window_width.to_i64()},\"height\":${s.settings.window_height.to_i64()},\"dir\":${fleet.agent.quote(s.dir)},\"note\":${fleet.agent.quote(s.note)},\"lookNote\":${fleet.agent.quote(s.look_note)},\"busy\":${s.any_busy()},\"jobs\":${s.jobs},\"agents\":${s.agents},\"closing\":${s.closing},\"quit\":${s.quit},\"openChatId\":${fleet.agent.quote(s.lib.open)},\"openProject\":${fleet.agent.quote(open_project)},\"openTitle\":${fleet.agent.quote(open_title)},\"openAgent\":${fleet.agent.quote(open_agent)},\"openModel\":${fleet.agent.quote(open_model)},\"openEffort\":${fleet.agent.quote(open_effort)},\"openFolder\":${fleet.agent.quote(open_folder)},\"draft\":{\"text\":${fleet.agent.quote(s.draft.text())},\"files\":${quote_list(s.draft.files)},\"chats\":${quote_list(s.draft.chats)},\"composing\":${fleet.agent.quote(s.draft.composing)},\"focused\":${s.draft.focused}},\"clipboard\":${fleet.agent.quote(clip)},\"clipboardFiles\":${quote_list(s.own_clipboard_files)},\"notices\":${quote_list(s.notices)},\"opened\":${quote_list(s.opened)},\"loadedImages\":${loaded_image_count(s)},\"ui\":{\"picker\":${s.picker},\"chatPicker\":${s.chat_picker},\"opener\":${s.opener},\"usageOpen\":${s.usage_open},\"changesOpen\":${s.changes_open},\"panelOpen\":${s.panel.open},\"searchOpen\":${s.search.open},\"fileViewOpen\":${s.file_view.is_open()}},\"projects\":[${std.text.join(projects, ",")}]}\n"
+    out
+}
+
+fn transcript_json(a: App) -> str {
+    let at = a.s.chat_at(a.s.lib.open) ?? return "[]\n"
+    let rows: Vec<str> = []
+    for m in a.s.chats[at].chat.messages {
+        let who = match m.who { .You => "user", .Agent => "assistant", .Tool => "tool", .Notice => "notice" }
+        rows.push("{\"who\":${fleet.agent.quote(who)},\"text\":${fleet.agent.quote(m.text)},\"detail\":${fleet.agent.quote(m.detail)},\"files\":${quote_list(m.files)},\"chats\":${quote_list(m.chats)}}")
+    }
+    "[${std.text.join(rows, ",")}]\n"
+}
+
+fn shot_rect(g: Stage, path: str, rx: u32, ry: u32, rw: u32, rh: u32) needs { ui.WindowHost, std.sys.Fs } fails { Stuck } {
     let size = g.sh.pixel_size()
     let total = size.byte_len()
     let raw = std.buf.filled<u8>(total, 0)
@@ -107,16 +168,64 @@ fn shot(g: Stage, path: str) needs { ui.WindowHost, std.sys.Fs } fails { Stuck }
         g.sh.read_pixels(mut dst)
     }
     if total == 0 || got != total { fail stuck("No picture came back") }
+    if rx >= size.w || ry >= size.h || rw == 0 || rh == 0 { fail stuck("Empty capture region") }
+    let x1 = std.num.min<u32>(size.w, rx + rw)
+    let y1 = std.num.min<u32>(size.h, ry + rh)
+    if x1 <= rx || y1 <= ry { fail stuck("Empty capture region") }
+    let cw = x1 - rx
+    let ch = y1 - ry
     // Blue and red are swapped on the way to a PNG.
-    let pixels = Vec.with_capacity<u8>(total)
-    for i in 0..total / 4 {
-        pixels.push(raw.get(i * 4 + 2))
-        pixels.push(raw.get(i * 4 + 1))
-        pixels.push(raw.get(i * 4))
-        pixels.push(255)
+    let pixels = Vec.with_capacity<u8>((cw * ch * 4).to_u64())
+    for y in ry..y1 {
+        for x in rx..x1 {
+            let i = (y.to_u64() * size.w.to_u64() + x.to_u64()) * 4
+            pixels.push(raw.get(i + 2))
+            pixels.push(raw.get(i + 1))
+            pixels.push(raw.get(i))
+            pixels.push(255)
+        }
     }
-    let png = try { image.png_encode(image.Image { w: size.w, h: size.h, pixels })? } catch { e => fail stuck("Could not make a PNG: ${e}") }
+    let png = try { image.png_encode(image.Image { w: cw, h: ch, pixels })? } catch { e => fail stuck("Could not make a PNG: ${e}") }
     try { std.sys.Fs.write(path, png)? } catch { e => fail stuck("Could not write ${path}: ${e}") }
+}
+
+fn shot(g: Stage, path: str) needs { ui.WindowHost, std.sys.Fs } fails { Stuck } {
+    let size = g.sh.pixel_size()
+    shot_rect(g, path, 0, 0, size.w, size.h)?
+}
+
+fn resize_stage(mut a: App, mut g: Stage, w: f32, h: f32) needs { std.sys.Host, ui.WindowHost } fails { Stuck } {
+    if w < 100.0 || h < 100.0 { fail stuck("Window size must be at least 100 x 100") }
+    // Release old GPU textures before replacing the offscreen surface.
+    a.s.images = Map.new()
+    a.s.fill = ui.ImageId.none()
+    a.s.fill_color = ""
+    g.sh.close()
+    let sh = ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { fail stuck("Could not resize offscreen surface to ${w.to_i64()} x ${h.to_i64()}") }
+    let _ = sh.font(FACE_ITALIC, ITALIC_FONT, 0u8)
+    let _ = sh.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT, 0u8)
+    let _ = sh.font(FACE_ICON, icon_font(), 0u8)
+    g.sh = sh
+    a.s.settings.window_width = w
+    a.s.settings.window_height = h
+    feed(mut a, mut g, .Resize { width: w, height: h })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut a.s, mut a.runs, mut a.jobs, 0, .Resized(w, h), mut cmds)
+    paint(mut a.s, mut g)
+}
+
+fn split_paths(base: str, rest: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in rest.split(" | ") {
+        let p = part.trim()
+        if !p.is_empty() { out.push(whole(base, p)) }
+    }
+    out
+}
+
+fn write_out(text: str) needs { std.sys.Stdio } fails { Stuck } {
+    try { std.sys.Stdio.write_out(text)? } catch { e => fail stuck("Could not print: ${e}") }
 }
 
 /// Hands one input to the app, as the window would.
@@ -130,13 +239,31 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
             .Draw => { draw(a.s, mut g.w.draft); next = steps.after_draw(mut g.w) }
             .On { msg } => {
                 let cmds = ui.dispatch_prepare(mut g.w)
-                if msg is .AddProject { a.s.note = "A headless run cannot open the folder picker. Use: project FOLDER" }
-                else if msg is .Attach { a.s.note = "A headless run cannot open the file picker. Use: attach FILE" }
-                else if msg is .OpenLink(target) { a.s.note = "A headless run does not open links: ${target}" }
-                else if msg is .OpenFolder(_) {
+                if msg is .AddProject {
+                    if (try a.next_folders.remove(0)).ok() is .Some(path) {
+                        add_folder(mut a.s, path)
+                        cmds.focus(draft_id())
+                    } else { a.s.note = "A headless run cannot open the folder picker. Use: project FOLDER" }
+                }
+                else if msg is .Attach {
+                    if (try a.next_files.remove(0)).ok() is .Some(paths) {
+                        for path in paths { attach(mut a.s, path) }
+                        cmds.focus(draft_id())
+                    } else { a.s.note = "A headless run cannot open the file picker. Use: attach FILE" }
+                }
+                else if msg is .OpenLink(target) {
+                    a.s.opened.push("link:${target}")
+                    a.s.note = "A headless run does not open links: ${target}"
+                }
+                else if msg is .OpenFolder(how) {
+                    let kind = match how { .Explorer => "Explorer", .Editor => "Editor", .Terminal => "Terminal" }
                     update(mut a.s, mut a.runs, mut a.jobs, 0, move msg, mut cmds)
                     a.s.opening = .None
-                    if a.s.lib.find(a.s.lib.open) is .Some((p, c)) { a.s.note = "A headless run does not open ${folder_of(a.s.lib.projects[p], a.s.lib.projects[p].chats[c])}" }
+                    if a.s.lib.find(a.s.lib.open) is .Some((p, c)) {
+                        let folder = folder_of(a.s.lib.projects[p], a.s.lib.projects[p].chats[c])
+                        a.s.opened.push("folder:${kind}:${folder}")
+                        a.s.note = "A headless run does not open ${folder}"
+                    }
                 }
                 else { update(mut a.s, mut a.runs, mut a.jobs, 0, move msg, mut cmds) }
                 ui.dispatch_enqueue(mut g.w, move cmds)
@@ -244,13 +371,15 @@ fn restart(mut a: App) needs { std.sys.Host } {
     save_all(mut a.s)
     while a.runs.len_linear() > 0 { stop(mut a.s, mut a.runs, 0) }
     loop { let j = a.jobs.pop_linear() ?? break; j.child.abort() }
-    a.s = State { dir: a.s.dir.clone(), own_clipboard: a.s.own_clipboard.clone(), exe: a.s.exe.clone() }
+    a.s = State { dir: a.s.dir.clone(), own_clipboard: a.s.own_clipboard.clone(), own_clipboard_files: a.s.own_clipboard_files.clone(), exe: a.s.exe.clone() }
     load(mut a.s)
     refresh_usage(mut a.s, mut a.jobs, true)
 }
 
 /// Runs one line of a script.
-fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHost } fails { Stuck } {
+fn follow(mut a: App, mut g: Stage, raw_line: str) needs { std.sys.Host, ui.WindowHost } fails { Stuck } {
+    // Strip UTF-8 BOM if a Windows tool wrote one at the start of a script.
+    let line = if raw_line.len() >= 3 && raw_line.byte(0) == 0xef && raw_line.byte(1) == 0xbb && raw_line.byte(2) == 0xbf { raw_line[3..raw_line.len()].clone() } else { raw_line.clone() }
     let cut = line.find(" ") ?? line.len()
     let rest = line[cut..line.len()].trim().clone()
     match line[0..cut] {
@@ -278,13 +407,64 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
                 }
             } catch { _ => fail stuck("Could not make a git project in ${path}") }
         }
-        "attach" => { attach(mut a.s, whole(a.root, rest)); paint(mut a.s, mut g) }
-        "drop" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .Dropped([whole(a.root, rest)]), mut cmds); paint(mut a.s, mut g) }
+        "attach" => { for path in split_paths(a.root, rest) { attach(mut a.s, path) }; paint(mut a.s, mut g) }
+        "attach-in-data" => { for path in split_paths(a.s.dir, rest) { attach(mut a.s, path) }; paint(mut a.s, mut g) }
+        "drop" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .Dropped(split_paths(a.root, rest)), mut cmds); paint(mut a.s, mut g) }
+        "drop-in-data" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .Dropped(split_paths(a.s.dir, rest)), mut cmds); paint(mut a.s, mut g) }
+        "next-folder" | "next-folder-in-data" => {
+            let path = whole(if line.starts_with("next-folder-in-data") { a.s.dir } else { a.root }, rest)
+            a.next_folders.push(path)
+        }
+        "next-files" | "next-files-in-data" => {
+            let paths = split_paths(if line.starts_with("next-files-in-data") { a.s.dir } else { a.root }, rest)
+            if paths.is_empty() { fail stuck("next-files needs at least one path") }
+            a.next_files.push(paths)
+        }
+        "clipboard" => {
+            a.s.own_clipboard = .Some(rest.replace("\\n", "\n"))
+            a.s.own_clipboard_files.clear()
+        }
+        "clipboard-files" | "clipboard-files-in-data" => {
+            let paths = split_paths(if line.starts_with("clipboard-files-in-data") { a.s.dir } else { a.root }, rest)
+            a.s.own_clipboard = .Some("")
+            a.s.own_clipboard_files = paths
+        }
         "look" => {
             try { std.sys.Fs.write_atomic(fleet.store.look_path(a.s.dir), rest)? } catch { e => fail stuck("Could not write the look: ${e}") }
             // As the next message a second later would.
             refresh_look(mut a.s)
             paint(mut a.s, mut g)
+        }
+        "settings" => {
+            let prev_w = a.s.settings.window_width
+            let prev_h = a.s.settings.window_height
+            try { std.sys.Fs.write_atomic("${a.s.dir}/settings.json", rest)? } catch { e => fail stuck("Could not write settings: ${e}") }
+            refresh_look(mut a.s)
+            if a.s.settings.window_width != prev_w || a.s.settings.window_height != prev_h {
+                resize_stage(mut a, mut g, a.s.settings.window_width, a.s.settings.window_height)?
+            } else {
+                paint(mut a.s, mut g)
+            }
+        }
+        "open" => {
+            if a.s.lib.find(rest) is .None { fail stuck("Chat not found: ${rest}") }
+            open(mut a.s, rest)
+            paint(mut a.s, mut g)
+            feed(mut a, mut g, .Focus { id: draft_id() })
+        }
+        "draft" => {
+            let files = a.s.draft.files.clone()
+            let chats = a.s.draft.chats.clone()
+            let focused = a.s.draft.focused
+            a.s.draft = Draft.new(rest.replace("\\n", "\n"))
+            a.s.draft.files = files
+            a.s.draft.chats = chats
+            a.s.draft.focused = focused
+            paint(mut a.s, mut g)
+        }
+        "resize" => {
+            let n = numbers(rest, 2)?
+            resize_stage(mut a, mut g, n[0], n[1])?
         }
         "expect-order" => {
             let all = seen(g)
@@ -297,7 +477,15 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
         }
         "close" => { let cmds = ui.Cmds.new<Msg>(); update(mut a.s, mut a.runs, mut a.jobs, 0, .AskClose, mut cmds); paint(mut a.s, mut g) }
         "type" => feed(mut a, mut g, .Commit { text: rest })
+        "compose" => feed(mut a, mut g, .Preedit { text: rest })
+        "commit" => feed(mut a, mut g, .Commit { text: rest, composed: true })
         "key" => { let (key, mods) = key_of(rest)?; feed(mut a, mut g, .Key { key, mods }) }
+        "hover" => {
+            let all = seen(g)
+            let e = all[find(all, rest) ?? fail stuck("Not on screen: ${rest}")].clone()
+            feed(mut a, mut g, .Move { x: e.x + e.w / 2.0, y: e.y + e.h / 2.0 })
+        }
+        "move" => { let n = numbers(rest, 2)?; feed(mut a, mut g, .Move { x: n[0], y: n[1] }) }
         "click" => {
             let all = seen(g)
             let e = all[find(all, rest) ?? fail stuck("Not on screen: ${rest}")].clone()
@@ -306,13 +494,38 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             press(mut a, mut g, x, y, x, y)
         }
         "click-at" => { let n = numbers(rest, 2)?; press(mut a, mut g, n[0], n[1], n[0], n[1]) }
+        "double-click" => {
+            let all = seen(g)
+            let e = all[find(all, rest) ?? fail stuck("Not on screen: ${rest}")].clone()
+            let x = e.x + e.w / 2.0
+            let y = e.y + e.h / 2.0
+            press(mut a, mut g, x, y, x, y)
+            press(mut a, mut g, x, y, x, y)
+        }
+        "double-click-at" => {
+            let n = numbers(rest, 2)?
+            press(mut a, mut g, n[0], n[1], n[0], n[1])
+            press(mut a, mut g, n[0], n[1], n[0], n[1])
+        }
         "drag" => { let n = numbers(rest, 4)?; press(mut a, mut g, n[0], n[1], n[2], n[3]) }
-        "wheel" => { let n = numbers(rest, 3)?; feed(mut a, mut g, .Wheel { x: n[0], y: n[1], dy: n[2] }) }
+        "wheel" => {
+            let parts: Vec<f32> = []
+            for part in rest.split(" ") {
+                if !part.is_empty() { parts.push((std.num.parse_f64(part) ?? fail stuck("Not a number: ${part}")).to_f32()) }
+            }
+            if parts.len() != 3 && parts.len() != 4 { fail stuck("Expected 3 or 4 numbers, got: ${rest}") }
+            let dx = if parts.len() == 4 { parts[3] } else { 0.0f32 }
+            feed(mut a, mut g, .Wheel { x: parts[0], y: parts[1], dy: parts[2], dx })
+        }
         "wait" => { let most = if rest.is_empty() { 60.0f32 } else { numbers(rest, 1)?[0] }; pass(mut a, mut g, most, true)? }
         "sleep" => { let n = numbers(rest, 1)?; pass(mut a, mut g, n[0], false)? }
         "expect-notice" => {
             let got = a.s.notices.remove(0) ?? fail stuck("Missing notification: ${rest}")
             if got != rest { fail stuck("Expected ${rest}, got ${got}") }
+        }
+        "expect-opened" => {
+            let at = a.s.opened.find_index({ o => o.contains(rest) }) ?? fail stuck("Not opened: ${rest} (opened: ${std.text.join(a.s.opened, ", ")})")
+            let _ = try a.s.opened.remove(at)
         }
         "expect" => if !shows(g, rest) { fail stuck("Not on screen: ${rest}") }
         "expect-not" => if shows(g, rest) { fail stuck("Still on screen: ${rest}") }
@@ -346,7 +559,6 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             let png = try { image.png_encode(image.Image { w: pw, h: ph, pixels })? } catch { e => fail stuck("Could not encode PNG: ${e}") }
             try { std.sys.Fs.write(path, png)? } catch { e => fail stuck("Could not write ${path}: ${e}") }
         }
-        "attach-in-data" => { attach(mut a.s, whole(a.s.dir, rest)); paint(mut a.s, mut g) }
         "fill" => {
             let n = numbers(rest, 1)?
             let at = a.s.chat_at(a.s.lib.open) ?? fail stuck("No chat is open")
@@ -356,26 +568,107 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             }
             paint(mut a.s, mut g)
         }
-        "show" => try { std.sys.Stdio.write_out(screen(g))? } catch { e => fail stuck("Could not print: ${e}") }
+        "show" => write_out(screen(g))?
+        "show-json" => write_out(screen_json(g))?
+        "state" => write_out(state_json(a))?
+        "transcript" => write_out(transcript_json(a))?
+        "read-clipboard" => write_out("${a.s.own_clipboard ?? ""}\n")?
+        "read-look" => {
+            let text = std.sys.Fs.read_text(fleet.store.look_path(a.s.dir)) ?? "{}"
+            write_out("${text.trim()}\n")?
+        }
+        "read-settings" => {
+            let text = std.sys.Fs.read_text("${a.s.dir}/settings.json") ?? "{}"
+            write_out("${text.trim()}\n")?
+        }
         "timing" => {
-            try { std.sys.Stdio.write_out("${rest}: input ${spread(g.inputs)}, draw ${spread(g.draws)}, present ${spread(g.presents)}\n")? } catch { e => fail stuck("Could not print: ${e}") }
+            write_out("${rest}: input ${spread(g.inputs)}, draw ${spread(g.draws)}, present ${spread(g.presents)}\n")?
             g.inputs = []
             g.draws = []
             g.presents = []
         }
         "shot" => shot(g, whole(a.s.dir, rest))?
+        "shot-region" => {
+            let parts: Vec<str> = []
+            for p in rest.split(" ") { if !p.is_empty() { parts.push(p.clone()) } }
+            if parts.len() < 5 { fail stuck("usage: shot-region X Y W H FILE.png") }
+            let rx = (std.num.parse_u64(parts[0]) ?? fail stuck("Not a number: ${parts[0]}")).to_u32()
+            let ry = (std.num.parse_u64(parts[1]) ?? fail stuck("Not a number: ${parts[1]}")).to_u32()
+            let rw = (std.num.parse_u64(parts[2]) ?? fail stuck("Not a number: ${parts[2]}")).to_u32()
+            let rh = (std.num.parse_u64(parts[3]) ?? fail stuck("Not a number: ${parts[3]}")).to_u32()
+            let path = std.text.join(parts[4..parts.len()].to_vec(), " ")
+            shot_rect(g, whole(a.s.dir, path), rx, ry, rw, rh)?
+        }
+        "shot-element" => {
+            let sp = rest.find(" ") ?? fail stuck("usage: shot-element FILE.png TEXT")
+            let path = rest[0..sp].trim().clone()
+            let label = rest[sp..rest.len()].trim().clone()
+            if path.is_empty() || label.is_empty() { fail stuck("usage: shot-element FILE.png TEXT") }
+            let all = seen(g)
+            let e = all[find(all, label) ?? fail stuck("Not on screen: ${label}")].clone()
+            let pad = 4.0f32
+            let rx = std.num.max<f32>(0.0, e.x - pad).to_u32()
+            let ry = std.num.max<f32>(0.0, e.y - pad).to_u32()
+            let rw = std.num.max<f32>(1.0, e.w + pad * 2.0).to_u32()
+            let rh = std.num.max<f32>(1.0, e.h + pad * 2.0).to_u32()
+            shot_rect(g, whole(a.s.dir, path), rx, ry, rw, rh)?
+        }
         _ => fail stuck("Unknown command: ${line}")
     }
 }
 
+/// Interactive line-by-line command loop on stdin. Prints `{"ok":true}` or `{"ok":false,"error":...}` after each command.
+fn run_repl(mut a: App, mut g: Stage) -> u8 needs { std.sys.Host, ui.WindowHost } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let got = std.sys.Stdio.read_in(mut buf) ?? 0
+        if got == 0 {
+            let rem = (std.text.from_utf8_slice(buf.view_of()) ?? "").trim().clone()
+            if !rem.is_empty() && !rem.starts_with("#") && rem != "quit" && rem != "exit" {
+                let res = try { follow(mut a, mut g, rem)?; "{\"ok\":true}\n" } catch { e => "{\"ok\":false,\"error\":${fleet.agent.quote(e.why)}}\n" }
+                let _ = try std.sys.Stdio.write_out(res)
+                if a.s.quit { restart(mut a); paint(mut a.s, mut g) }
+            }
+            return 0
+        }
+        let all = std.mem.replace(mut buf, std.bytes.Bytes.new())
+        let bytes = all.view_of()
+        let from: u64 = 0
+        for n in 0..bytes.len() {
+            if bytes[n] == '\n' {
+                let line = (std.text.from_utf8_slice(bytes[from..n]) ?? "").trim().clone()
+                from = n + 1
+                if line.is_empty() || line.starts_with("#") { continue }
+                if line == "quit" || line == "exit" {
+                    let _ = try std.sys.Stdio.write_out("{\"ok\":true}\n")
+                    return 0
+                }
+                let res = try { follow(mut a, mut g, line)?; "{\"ok\":true}\n" } catch { e => "{\"ok\":false,\"error\":${fleet.agent.quote(e.why)}}\n" }
+                if (try std.sys.Stdio.write_out(res)).is_err() { return 1 }
+                if a.s.quit { restart(mut a); paint(mut a.s, mut g) }
+            }
+        }
+        buf.push_bytes(bytes[from..bytes.len()])
+    }
+    0
+}
+
 /// `headless ROOT DATA SCRIPT`: finds projects in the folder ROOT, keeps everything in DATA and follows the file SCRIPT.
+/// Pass `-` for SCRIPT to read a batch script from stdin, or `--repl` for an interactive line-by-line session.
 /// Ends with 1 when a line fails, after printing that line and what was on screen.
 pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == SEARCH_FLAG { return search_worker(args) }
     if args.contains(fleet.tools.FLAG) { return fleet.tools.serve() }
-    if args.len() != 3 { std.sys.Stdio.eprintln("usage: headless ROOT DATA SCRIPT"); return 2 }
-    let script = try { std.sys.Fs.read_text(args[2])? } catch { _ => { std.sys.Stdio.eprintln("Could not read ${args[2]}"); return 2 } }
+    if args.len() != 3 { std.sys.Stdio.eprintln("usage: headless ROOT DATA SCRIPT|-|--repl"); return 2 }
+    let repl = args[2] == "--repl"
+    let script = if repl { "" }
+        else if args[2] == "-" {
+            try { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()? } catch { _ => { std.sys.Stdio.eprintln("Could not read script from stdin"); return 2 } }
+        }
+        else {
+            try { std.sys.Fs.read_text(args[2])? } catch { _ => { std.sys.Stdio.eprintln("Could not read ${args[2]}"); return 2 } }
+        }
     let s = State { dir: args[1].clone(), own_clipboard: .Some(""), exe: std.os.self_path() ?? "" }
     try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => { std.sys.Stdio.eprintln("Could not create ${s.dir}: ${e}"); return 2 } }
     load(mut s)
@@ -392,6 +685,11 @@ pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     let _ = g.sh.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT, 0u8)
     let _ = g.sh.font(FACE_ICON, icon_font(), 0u8)
     paint(mut a.s, mut g)
+    if repl {
+        let code = run_repl(mut a, mut g)
+        save_all(mut a.s)
+        return code
+    }
     let lines = script.lines()
     for i in 0..lines.len() {
         let line = lines[i].trim().clone()
