@@ -223,3 +223,8 @@ at all it is 2 to 3%, so that is the floor on this machine. Idle CPU stays at 0%
 |---|---|---|
 | Windows app, idle with a saved Read receipt, 10 seconds | 96 MB | 0.0% of one core |
 | Headless receipt script | 72 MB peak | 0.2 s |
+
+## Windows notifications, 2026-12-31
+
+The Windows app with a saved chat and no agent running used 96 MB of private working set and 0.0% of one core
+over 10 seconds. Separate runs showed all three banners with the test thread title.

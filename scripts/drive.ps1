@@ -19,7 +19,7 @@ One command per line, # starts a comment:
   sleep SECONDS
   close                   close the window. If that ends Fleet, it starts again with the same data
   expect TEXT | expect-not TEXT | expect-clipboard TEXT | expect-images N     \n in the clipboard text is a line break
-  expect-notice TEXT      consume the next notification before the foreground check
+  expect-notice TEXT      consume the next notification before it is sent to Windows
   expect-file FOLDER | expect-missing FOLDER     whether a folder in the data folder holds anything
   make-png PATH W H | attach-in-data PATH        create a test PNG in the data folder, or attach a file from it
   fill COUNT              put sample messages in the open chat

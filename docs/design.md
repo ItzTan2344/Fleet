@@ -56,9 +56,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   Find in chat or Ctrl+Shift+F searches the open conversation and lists one result per matching message in the same sidebar.
   The look can move, rename or hide the search buttons. The shortcuts work in a visible sidebar.
 
-- **Background notifications.** Windows shows a notification when an agent asks a question or finishes a reply
-  while another window is in front. Only the event appears, keeping chat text off the desktop. Clicking brings
-  Fleet forward. The temporary notification icon goes away when Fleet returns to the foreground.
+- **Windows notifications.** Fleet sends a banner when a reply completes, fails, or needs input, including while Fleet
+  is in front. The banner shows the Fleet icon, thread title and status, and uses the Windows notification sound.
+  Clicking brings Fleet forward. The tray icon stays available until Fleet closes.
 - **Window placement.** The first launch uses the size in `settings.json`. On close, Fleet saves the normal
   rectangle and maximized state in `window.json` in the same data folder. Windows adjusts for disconnected
   displays. Closing while minimized never starts the next window minimized.
