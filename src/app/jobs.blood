@@ -91,9 +91,9 @@ fn refresh_antigravity_usage(mut s: State, mut jobs: Vec<Job>) needs { std.sys.P
     if jobs.find_index({ j => j.task is .Usage(.Antigravity) }) is .Some(_) { return }
     let cmd = std.sys.command("agy")
     cmd.stderr = .MergeStdout
-    cmd.timeout_ns = 10000000000
+    cmd.timeout_ns = 30000000000
     for a in ["usage", "--json"] { std.sys.arg(mut cmd, a) }
-    let _ = start_job(mut s, mut jobs, .Usage(.Antigravity), cmd)
+    if start_job(mut s, mut jobs, .Usage(.Antigravity), cmd) { s.usage_refreshing = true }
 }
 
 fn pick_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
@@ -188,12 +188,10 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
             // Explorer reports a failure even when it worked.
             .Link => ()
             .Usage(kind) => {
-                let limits = if ok { fleet.antigravity.parse_usage(said) } else { [] }
-                let first_line = if said.is_empty() { "" } else { said.lines()[0].trim().clone() }
+                if kind is .Antigravity { s.usage_refreshing = false }
+                let limits = fleet.antigravity.parse_usage(said)
                 let note = if !limits.is_empty() { "" }
-                    else if !first_line.is_empty() { fleet.store.short(first_line, 80) }
-                    else if ok { "No usage reported" }
-                    else { "Could not read usage" }
+                    else { fleet.store.short(fleet.antigravity.usage_note(said, ok), 80) }
                 s.lib.set_usage(kind, limits, note)
                 save_library(mut s)
             }

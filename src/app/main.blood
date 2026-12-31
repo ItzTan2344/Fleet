@@ -225,6 +225,8 @@ struct State {
     pending_results: Vec<PendingResult> = []
     /// Whether the usage panel at the bottom of the sidebar is open.
     usage_open: bool = false
+    /// Whether an Antigravity usage refresh command is currently running.
+    usage_refreshing: bool = false
     /// Current wall-clock time in Unix seconds, for usage reset countdowns.
     now_sec: u64 = 0
     /// Whether the mouse is dragging the effort bar.
