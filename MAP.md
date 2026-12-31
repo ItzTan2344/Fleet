@@ -57,6 +57,7 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 - [x] Links in replies
 - [x] Own app icon
 - [x] Drop files on the window
+- [x] Sent and Read receipts for messages, including follow-ups
 - [ ] Modern folder and file pickers, waiting for [a fix in Blood](https://github.com/anomalyco/blood/issues/214)
 
 ## Not planned

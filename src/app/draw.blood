@@ -390,7 +390,7 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
         .You => "your_message"
         .Code | .TableHead | .TableRule | .Table => "code"
         .Heading => "heading"
-        .Detail | .Added | .Removed | .Notice => ""
+        .Detail | .Added | .Removed | .Notice | .Receipt => ""
         _ => "agent_message"
     }).color
     let ink = color(if own.is_empty() { hex } else { own })
@@ -522,6 +522,14 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
                         if m.added > 0 { v.text("added", "+${m.added}", plus) }
                         if m.removed > 0 { v.text("removed", "-${m.removed}", minus) }
                         if !m.detail.is_empty() { icon(mut v, "more", if m.open { ICON_DOWN } else { ICON_RIGHT }, t.muted, t.small_font_size - 3.0) }
+                    }
+                    .Receipt => {
+                        let read = chat.messages[line.at].receipt is .Read
+                        let part = if read { "read_receipt" } else { "sent_receipt" }
+                        let label = t.part(part).label
+                        let style = text_ink(mut v, t, part, t.muted, t.small_font_size, "regular")
+                        v.space()
+                        v.text("receipt", if !label.is_empty() { label } else if read { "Read" } else { "Sent" }, style)
                     }
                     .Notice => {
                         v.rect("left", ui.Box { h: .Fixed(1.0), style: notice_rule })

@@ -11,7 +11,7 @@ test "sees the end of a turn wherever the type key is" {
 }
 
 test "message text is escaped onto one line" {
-    let m = fleet.claude.message("a\n\"b\"")
+    let m = fleet.claude.message("a\n\"b\"", "")
     assert m.lines().len() == 1
     assert m.contains("a\\n\\\"b\\\"")
 }

@@ -79,7 +79,7 @@ fn image_box(w: u32, h: u32, max_w: f32) -> (f32, f32) {
 /// Which card a conversation line is part of, 0 for none: your message, code, a table, or what a tool did.
 fn card_of(chat: fleet.chat.Chat, i: u64) -> u64 {
     match chat.lines[i].look {
-        .You => 1
+        .You | .Receipt => 1
         .Image => if chat.messages[chat.lines[i].at].who is .You { 1 } else { 0 }
         .Code => 2
         .TableHead | .TableRule | .Table => 3

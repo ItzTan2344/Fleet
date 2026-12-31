@@ -626,7 +626,7 @@ fn with_files(text: str, files: Vec<str>, chats: Vec<str>) -> str {
 }
 
 /// Hands a message to the chat's agent, starting that first when needed. Returns what went wrong, or nothing.
-fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, receipts: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let info = s.lib.projects[p].chats[c].clone()
     let effort = info.agent.effort_for(info.model, info.effort)
@@ -650,7 +650,7 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
     }
     let r = run_at(runs, id) ?? return "The agent is gone"
     let out = if fresh { runs[r].link.hello() } else { "" }
-    out.push(runs[r].link.send(with_files(text, files, chats)))
+    out.push(runs[r].link.send(text, receipts))
     try { runs[r].child.write_all(out)? } catch { e => {
         // `pump` ends a reply that was running, with what had still arrived.
         if !s.is_busy(id) { stop(mut s, mut runs, r) }
@@ -674,10 +674,11 @@ fn chat_labels(lib: fleet.store.Library, ids: Vec<str>) -> Vec<str> {
 }
 
 /// Adds a message to a chat and sends it, also while the agent is replying. Returns what went wrong, or nothing.
-fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let at = s.chat_at(id) ?? return "This chat is not open"
     let info = s.lib.projects[p].chats[c].clone()
+    let receipt = try { std.Uuid.v4()?.text() } catch { e => return "Could not prepare the message: ${e}" }
     // Settling a chat removes its copy but not its branch.
     if info.own_copy && !(!info.folder.is_empty() && (std.sys.Fs.exists(info.folder) ?? false)) {
         // The message goes out once the copy is made, with any that follow until then.
@@ -687,12 +688,12 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
         let cmd = git(s.lib.projects[p].path, args)
         if !s.chats[at].busy && !start_job(mut s, mut jobs, .Copy(id.clone()), cmd) { return s.note.clone() }
     } else {
-        let why = deliver(mut s, mut runs, id, text, files, chats)
+        let why = deliver(mut s, mut runs, id, with_files(text, files, chats), [receipt.clone()])
         if !why.is_empty() { return why }
     }
     s.note = ""
     // Antigravity sends whole paragraphs and does not mark where one begins.
-    if s.chats[at].busy && !(info.agent is .Antigravity) { s.chats[at].chat.ask_into(text, files, chats) } else { s.chats[at].chat.ask_with_chats(text, files, chats) }
+    if s.chats[at].busy && !(info.agent is .Antigravity) { s.chats[at].chat.ask_into(text, files, chats, .Sent(receipt)) } else { s.chats[at].chat.ask_with_chats(text, files, chats, .Sent(receipt)) }
     s.chats[at].busy = true
     s.chats[at].failed = false
     save_chat(mut s, at)
@@ -707,7 +708,7 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
 
 /// Answers the question on screen. Once all that were asked together have an answer, they go to the agent.
 /// Returns what went wrong, or nothing.
-fn answer(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, chosen: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn answer(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, chosen: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let at = s.chat_at(id) ?? return "This chat is not open"
     let ask = s.chats[at].asks[0].clone()
     let answers = s.chats[at].answers.clone()
@@ -734,7 +735,7 @@ fn answer(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, chosen:
     ""
 }
 
-fn choose(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, i: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn choose(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, i: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let id = s.lib.open.clone()
     let at = s.chat_at(id) ?? return
     let q = s.chats[at].question() ?? return
@@ -753,7 +754,7 @@ fn now_unix() -> u64 needs { std.sys.Clock } {
     if sec > 0 { sec.to_u64() } else { 0 }
 }
 
-fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let id = s.lib.open.clone()
     let text = s.draft.text().trim().clone()
     let files = s.draft.files.clone()
@@ -801,7 +802,7 @@ fn last_said(said: Vec<fleet.chat.Message>) -> (str, Vec<str>, Vec<str>) {
 }
 
 /// Sends the last message again after its reply failed. The failed attempt stays in the chat.
-fn try_again(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn try_again(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let id = s.lib.open.clone()
     let at = s.chat_at(id) ?? return
     if s.chats[at].busy { return }
@@ -944,6 +945,12 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             false
         }
         .Text(text) => { s.chats[at].chat.say(text); false }
+        .Read(ids) => {
+            for m in mut s.chats[at].chat.messages {
+                if m.receipt is .Sent(id) && ids.contains(id) { m.receipt = .Read }
+            }
+            false
+        }
         .Tool { id: tool, name, input } => {
             let text = s.step(id, name, input)
             s.chats[at].chat.tool(tool, text, input)
@@ -1141,7 +1148,7 @@ fn cancel_task(mut s: State, mut runs: Vec<Run>, req: fleet.store.TaskRequest) n
 }
 
 /// Delivers completed delegated task results to their parent chats once those parents are idle.
-fn flush_results(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn flush_results(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     if s.pending_results.is_empty() { return }
     let pending = std.mem.replace(mut s.pending_results, [])
     let keep: Vec<PendingResult> = []
@@ -1185,7 +1192,7 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
                     if event is .Failed(_) && !runs[i].link.ready { ended = true }
                     if event is .Start { message, agent, own_copy } { start_chat(mut s, mut runs, mut jobs, id, message, agent, own_copy) }
                     // The chat may have left memory since its last reply.
-                    if event is .Resumed | .HelperTool { .. } { let _ = bring(mut s, id) }
+                    if event is .Resumed | .HelperTool { .. } | .Read(_) { let _ = bring(mut s, id) }
                     let done = event is .Done
                     if apply(mut s, id, event) { finish(mut s, id) }
                     if done && runs[i].link.kind is .Codex && s.lib.usage_of(.Codex) is .None {

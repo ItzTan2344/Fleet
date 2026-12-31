@@ -1,0 +1,20 @@
+# A follow-up stays Sent while Claude has yet to acknowledge it.
+project src
+say slow
+sleep 0.5
+expect Read
+say receipt delay
+expect Sent
+wait 10
+expect You said: receipt delay
+expect-not Sent
+expect-order receipt delay | You said: receipt delay
+close
+expect Read
+
+# A lost process leaves the message unconfirmed.
+project docs
+say exit before receipt
+wait 10
+expect Sent
+expect-not Read

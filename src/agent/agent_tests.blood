@@ -7,7 +7,7 @@ fn link(kind: fleet.agent.Kind, session: str) -> fleet.agent.Link {
 test "Codex: the first message waits for the thread, and a reply can then be stopped" {
     let l = link(.Codex, "")
     assert l.hello().contains("\"id\":1,\"method\":\"initialize\"")
-    assert l.send("say \"hi\"") == "" && l.interrupt() == ""
+    assert l.send("say \"hi\"", []) == "" && l.interrupt() == ""
     let opening = l.read(r##"{"id":1,"result":{"userAgent":"x"}}"##).reply
     assert opening.lines().len() == 2 && opening.contains("\"thread/start\"") && opening.contains("\"cwd\":\"C:\\\\code\"")
     assert opening.contains("danger-full-access") && opening.contains("\"approvalPolicy\":\"never\"")
@@ -21,7 +21,7 @@ test "Codex: the first message waits for the thread, and a reply can then be sto
     assert l.read(r##"{"method":"item/agentMessage/delta","params":{"threadId":"t1","delta":"hé\n"}}"##).events == [.Started("t1"), .Text("hé\n")]
     assert l.read(r##"{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}"##).events == [.Done]
     // The answer to a stop that came too late does not touch the next reply.
-    let _ = l.send("more")
+    let _ = l.send("more", [])
     assert l.read(r##"{"id":5,"error":{"message":"no active turn to interrupt"}}"##).events == []
     assert l.read(r##"{"id":6,"error":{"message":"No such model"}}"##).events == [.Failed("No such model")]
 }
@@ -38,7 +38,7 @@ test "Codex: commands, edits and failures" {
     let _ = l.hello()
     let _ = l.read(r##"{"id":1,"result":{}}"##)
     let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##)
-    let _ = l.send("hi")
+    let _ = l.send("hi", [])
     let _ = l.read(r##"{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"ok"}}"##)
     assert l.read(r##"{"method":"item/started","params":{"threadId":"t","item":{"type":"commandExecution","id":"c","command":"\"C:\\powershell.exe\" -Command 'cat a.txt'","commandActions":[{"type":"unknown","command":"cat a.txt"}]}}}"##).events
         == [.Tool { id: "c", name: "Run", input: "cat a.txt" }]
@@ -55,7 +55,7 @@ test "Codex: commands, edits and failures" {
 test "Antigravity: opens a session, sets the model, sends, and ends" {
     let l = link(.Antigravity, "")
     assert l.hello().contains("\"protocolVersion\":1")
-    assert l.send("hi") == ""
+    assert l.send("hi", []) == ""
     assert l.read(r##"{"jsonrpc":"2.0","id":1,"result":{}}"##).reply.contains("\"session/new\"")
     let model = l.read(r##"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}"##).reply
     assert model.contains("\"session/set_config_option\"") && model.contains("\"value\":\"m\"")
@@ -63,7 +63,7 @@ test "Antigravity: opens a session, sets the model, sends, and ends" {
     assert l.read(r##"{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"yo"}}}}"##).events == [.Started("s"), .Text("yo")]
     assert l.interrupt().contains("\"session/cancel\"")
     assert l.read(r##"{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}"##).events == [.Done]
-    let _ = l.send("more")
+    let _ = l.send("more", [])
     assert l.read(r##"{"jsonrpc":"2.0","id":5,"result":{"stopReason":"max_tokens"}}"##).events == [.Failed("Antigravity stopped early: max tokens")]
 }
 
@@ -71,7 +71,7 @@ test "the chosen effort reaches Codex with each message, and Antigravity once it
     let c = link(.Codex, "")
     c.effort = "low"
     let _ = c.hello()
-    let _ = c.send("hi")
+    let _ = c.send("hi", [])
     let _ = c.read(r##"{"id":1,"result":{}}"##)
     assert c.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##).reply.contains("\"effort\":\"low\"")
 
@@ -79,7 +79,7 @@ test "the chosen effort reaches Codex with each message, and Antigravity once it
         let l = link(.Antigravity, "s")
         l.effort = "low"
         let _ = l.hello()
-        let _ = l.send("hi")
+        let _ = l.send("hi", [])
         let _ = l.read(r##"{"id":1,"result":{}}"##)
         let _ = l.read(r##"{"id":2,"result":{}}"##)
         let options = if levels { r##"{"id":"model"},{"id":"thought_level"}"## } else { r##"{"id":"model"}"## }
@@ -106,7 +106,7 @@ test "Codex: a helper's steps belong to the tool that runs it" {
     let _ = l.hello()
     let _ = l.read(r##"{"id":1,"result":{}}"##)
     let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##)
-    let _ = l.send("hi")
+    let _ = l.send("hi", [])
     assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"subAgentActivity","id":"h","kind":"started","agentThreadId":"t2","agentPath":"/root/look_around"}}}"##).events.contains(.Tool { id: "h", name: "Subagent", input: "look_around" })
     assert l.read(r##"{"method":"item/started","params":{"threadId":"t2","item":{"type":"commandExecution","id":"c","command":"dir","commandActions":[]}}}"##).events
         == [.HelperTool { by: "h", id: "c", name: "Run", input: "dir" }]
@@ -123,7 +123,7 @@ test "work that goes on after a reply is a reply of its own" {
     let _ = l.read(r##"{"id":1,"result":{}}"##)
     let _ = l.read(r##"{"id":2,"result":{}}"##)
     let _ = l.read(r##"{"id":3,"result":{}}"##)
-    let _ = l.send("hi")
+    let _ = l.send("hi", [])
     let _ = l.read(r##"{"id":4,"result":{"stopReason":"end_turn"}}"##)
     assert l.confirms()
     let used = update(r##""sessionUpdate":"usage_update","used":1,"size":2"##)
@@ -136,7 +136,7 @@ test "work that goes on after a reply is a reply of its own" {
     assert l.confirms()
     let c = link(.Claude, "")
     let _ = c.hello()
-    let _ = c.send("hi")
+    let _ = c.send("hi", [])
     assert c.read(r##"{"type":"result","is_error":false}"##).events == [.Done]
     assert c.read(r##"{"type":"stream_event","event":{"content_block":{"type":"text","text":""},"type":"content_block_start"}}"##).events[0] is .Resumed
     assert c.read(r##"{"type":"result","is_error":false}"##).events == [.Done]
@@ -153,7 +153,7 @@ test "Codex: compaction, context fullness and rate limits" {
     let _ = l.hello()
     let _ = l.read(r##"{"id":1,"result":{}}"##)
     let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##)
-    let _ = l.send("hi")
+    let _ = l.send("hi", [])
     let _ = l.read(r##"{"method":"turn/started","params":{"threadId":"t","turn":{"id":"u1"}}}"##)
     assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"contextCompaction","id":"c1"}}}"##).events
         == [.Started("t"), .Compacted { before: 0, after: 0 }]
@@ -177,7 +177,7 @@ test "Antigravity: detects shortened memory from a sharp drop, and parses usage 
     let _ = l.read(r##"{"id":1,"result":{}}"##)
     let _ = l.read(r##"{"id":2,"result":{}}"##)
     let _ = l.read(r##"{"id":3,"result":{}}"##)
-    let _ = l.send("hi")
+    let _ = l.send("hi", [])
     assert l.read(update(r##""sessionUpdate":"usage_update","used":50000,"size":1000000"##)).events
         == [.Started("s"), .Context { used: 50000, window: 1000000 }]
     assert l.read(update(r##""sessionUpdate":"usage_update","used":15000,"size":1000000"##)).events
@@ -201,7 +201,7 @@ test "Antigravity: detects shortened memory from a sharp drop, and parses usage 
 
 test "Claude: a question reaches the user, and the answer goes back with the questions" {
     let l = link(.Claude, "s1")
-    let _ = l.send("ask me")
+    let _ = l.send("ask me", [])
     let line = r##"{"type":"control_request","request_id":"a-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which color?","header":"Color","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Calm"}],"multiSelect":true}]},"tool_use_id":"q","requires_user_interaction":true}}"##
     let heard = l.read(line)
     assert heard.reply == ""
@@ -219,12 +219,12 @@ test "Claude: a question reaches the user, and the answer goes back with the que
 test "Codex: messages sent early go out together, and later ones reach the running reply" {
     let l = link(.Codex, "")
     let _ = l.hello()
-    assert l.send("one") == "" && l.send("two") == ""
+    assert l.send("one", []) == "" && l.send("two", []) == ""
     let _ = l.read(r##"{"id":1,"result":{}}"##)
     let begun = l.read(r##"{"id":2,"result":{"thread":{"id":"t1"}}}"##).reply
     assert begun.contains("\"turn/start\"") && begun.contains("one\\n\\ntwo")
     // Not named yet, so the message waits for the name.
-    assert l.send("three") == ""
+    assert l.send("three", []) == ""
     let steer = l.read(r##"{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u1"}}}"##).reply
     assert steer.contains("\"turn/steer\"") && steer.contains("\"expectedTurnId\":\"u1\"") && steer.contains("three")
     // Too late: the reply ended first, so the message starts the next one.
@@ -282,4 +282,48 @@ test "all three agents report their to-do list as Plan events" {
 
     let a_steps = agy.read(r##"{"method":"session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"tool_call","toolCallId":"u1","name":"update_steps","rawInput":{"steps":[{"title":"Inspect","status":"done"},{"title":"Edit","status":"in_progress"},{"title":"Test","status":"pending"}]}}}}"##).events
     assert a_steps == [.Plan(want)]
+}
+
+test "Read receipt waits for Codex to record the follow-up and survives a retry" {
+    let l = link(.Codex, "")
+    let _ = l.hello()
+    let _ = l.send("same", ["first"])
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t1"}}}"##)
+    let _ = l.read(r##"{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u1"}}}"##)
+    let item = r##"{"method":"item/completed","params":{"threadId":"t1","item":{"type":"userMessage","content":[{"type":"text","text":"same"}]}}}"##
+    assert l.read(item).events == [.Read(["first"])]
+    assert l.send("same", ["second"]).contains("turn/steer")
+    assert l.read(r##"{"id":4,"result":{"turnId":"u1"}}"##).events.is_empty()
+    assert l.read(item.replace("t1", "helper")).events.is_empty()
+    assert l.read(item).events == [.Read(["second"])]
+    assert l.send("same", ["third"]).contains("turn/steer")
+    assert l.read(r##"{"id":5,"error":{"message":"no active turn to steer"}}"##).events.is_empty()
+    assert l.read(item).events.is_empty()
+    let next = l.read(r##"{"method":"turn/completed","params":{"threadId":"t1","turn":{"status":"completed"}}}"##)
+    assert next.reply.contains("turn/start")
+    assert l.read(item).events == [.Read(["third"])]
+}
+
+test "Read receipt matches the Claude replay UUID" {
+    let l = link(.Claude, "chat")
+    let _ = l.hello()
+    assert l.send("same", ["first"]).contains("first")
+    assert l.send("same", ["second"]).contains("second")
+    assert l.read(r##"{"type":"user","uuid":"first"}"##).events.is_empty()
+    assert l.read(r##"{"type":"user","isReplay":true,"uuid":"second"}"##).events == [.Read(["second"])]
+    assert l.read(r##"{"type":"user","isReplay":true,"uuid":"second"}"##).events.is_empty()
+    assert l.read(r##"{"type":"user","isReplay":true,"uuid":"first"}"##).events == [.Read(["first"])]
+}
+
+test "Read receipt waits for Antigravity to complete the current prompt" {
+    let l = link(.Antigravity, "")
+    let _ = l.hello()
+    let _ = l.send("first", ["first"])
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{"sessionId":"a1"}}"##)
+    assert l.read(r##"{"id":3,"result":{}}"##).reply.contains("session/prompt")
+    assert l.send("follow-up", ["second"]).contains("session/prompt")
+    assert l.read(r##"{"id":4,"result":{"stopReason":"end_turn"}}"##).events.is_empty()
+    assert l.read(r##"{"id":5,"result":{"stopReason":"end_turn"}}"##).events == [.Read(["second"]), .Done]
 }
