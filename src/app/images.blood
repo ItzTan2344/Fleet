@@ -156,7 +156,7 @@ fn visible_image_paths(s: State) -> Vec<str> {
     let t = s.settings.theme
     let vp_w = if s.width > 0.0 { s.width } else { s.settings.window_width }
     let vp_h = if s.height > 0.0 { s.height } else { s.settings.window_height }
-    let w = chat_width(t, vp_w)
+    let w = chat_width(t, content_width(s, vp_w))
     let h = chat_view_height(s, vp_h)
     let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
     let chat = s.chats[at].chat

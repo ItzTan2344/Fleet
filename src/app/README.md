@@ -33,6 +33,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | The backgrounds of the window and the main column | `draw` and `main_column` in `draw.blood`; while the conversation glides, `backdrop.blood` |
 | Where the big parts sit | `draw`, and `chat_view_height` in `look.blood` when the height around the chat changes |
 | Text editing in the message box | `draft.blood` |
+| Files and Changes sidebar | `panel.blood` for navigation and drawing, `main.blood` for input |
 | Mentioning project files with `@` | `mention.blood` (`sync_mention`, `pick_mention`, `mention_picker` in `draw.blood`) |
 | File and folder pickers, pasted files, links, git copies | `jobs.blood`. Slow programs run as a `Job`, and `poll_jobs` collects them. |
 | Window placement and Windows notifications | `window.blood`, native messages in `drop.blood` |

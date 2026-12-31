@@ -107,7 +107,7 @@ fn clear_mention(mut s: State) {
 }
 
 fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
-    let (p, c) = s.lib.find(s.lib.open) ?? { clear_mention(mut s); return }
+    if s.lib.find(s.lib.open).is_none() { clear_mention(mut s); return }
     let (text, caret) = s.draft.shown()
     let (start, query) = mention_token(text, caret) ?? {
         s.mention.open = false
@@ -128,17 +128,26 @@ fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.s
     }
     s.picker = false
     s.chat_picker = false
+    load_files(mut s, mut jobs)
+    filter_files(mut s)
+}
+
+fn load_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
+    let (p, c) = s.lib.find(s.lib.open) ?? return
     let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
     if s.mention.folder != folder {
         s.mention.folder = folder.clone()
         s.mention.files = []
         s.mention.loading = true
-        let cmd = git(folder, ["ls-files", "--cached", "--others", "--exclude-standard"])
+        let cmd = git(folder, ["-c", "core.quotePath=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         if !start_job(mut s, mut jobs, .MentionFiles(folder.clone()), cmd) {
             s.mention.loading = false
             s.mention.files = walk_files(folder)
         }
     }
+}
+
+fn filter_files(mut s: State) {
     s.mention.shown = rank_mentions(s.mention.files, s.mention.query)
     if s.mention.shown.is_empty() { s.mention.at = 0 }
     else if s.mention.at >= s.mention.shown.len() { s.mention.at = s.mention.shown.len() - 1 }
@@ -149,17 +158,16 @@ fn mention_loaded(mut s: State, folder: str, ok: bool, said: str) needs { std.sy
     s.mention.loading = false
     if ok {
         let files: Vec<str> = []
-        for line in said.lines() {
-            let clean = line.trim().replace("\\", "/")
+        for line in said.split("\x00") {
+            let clean = line.replace("\\", "/")
             if !clean.is_empty() { files.push(clean) }
         }
         s.mention.files = files
     } else {
         s.mention.files = walk_files(folder)
     }
-    s.mention.shown = rank_mentions(s.mention.files, s.mention.query)
-    if s.mention.shown.is_empty() { s.mention.at = 0 }
-    else if s.mention.at >= s.mention.shown.len() { s.mention.at = s.mention.shown.len() - 1 }
+    filter_files(mut s)
+    if s.panel.open && !s.panel.changes { list_folder(mut s) }
 }
 
 fn move_mention(mut s: State, down: bool) {
