@@ -134,8 +134,8 @@ fn pick_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
 /// Attaches the files or the picture on the clipboard.
 fn paste_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
     if is_attaching(jobs) || s.chat_at(s.lib.open) is .None { return }
-    let to = fleet.store.files_path(s.dir, s.lib.open).replace("'", "''")
-    if start_job(mut s, mut jobs, .Attach(s.lib.open.clone()), windows("$$to = '${to}'; ${READ_CLIPBOARD}")) { s.note = "Reading the clipboard..." }
+    let b64 = std.enc.base64_str(std.bytes.of_str(fleet.store.files_path(s.dir, s.lib.open)), .Standard)
+    if start_job(mut s, mut jobs, .Attach(s.lib.open.clone()), windows("$$to = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}')); ${READ_CLIPBOARD}")) { s.note = "Reading the clipboard..." }
 }
 
 fn attach(mut s: State, path: str) { if !s.draft.files.contains(path) { s.draft.files.push(path.clone()) } }
@@ -253,7 +253,7 @@ fn copy_made(mut s: State, mut runs: Vec<Run>, id: str, trouble: str) needs { st
         if id == s.lib.open { clear_mention(mut s); s.changes_due = true }
         s.lib.projects[p].chats[c].folder = if place.is_empty() { copy } else { "${copy}\\${place}" }
         save_library(mut s)
-        if !s.chats[at].stopping {
+        if s.chats[at].busy && !s.chats[at].stopping {
             // More may have been sent while the copy was being made.
             let said = s.chats[at].chat.messages
             let from = said.len()
@@ -267,6 +267,7 @@ fn copy_made(mut s: State, mut runs: Vec<Run>, id: str, trouble: str) needs { st
             if why.is_empty() { return }
         }
     }
+    if !s.chats[at].busy { return }
     let _ = apply(mut s, id, .Failed(why))
     finish(mut s, id)
 }

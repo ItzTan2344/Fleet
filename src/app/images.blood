@@ -54,7 +54,7 @@ fn resolve_image_path(raw: str, folder: str) -> Option<str> {
     let t = raw.trim()
     if !fleet.chat.is_local_image(t) { return .None }
     let p = t.clone()
-    if p.len() >= 8 && (p.starts_with("file:///") || p.starts_with("FILE:///")) {
+    if std.text.ascii_lower_str(p).starts_with("file:///") {
         let rest = p[8..p.len()].clone()
         p = decode_pct(rest)
     }

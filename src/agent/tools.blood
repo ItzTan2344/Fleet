@@ -340,15 +340,18 @@ priv fn open_page(ctx: Ctx, args: std.json.Value) -> str needs { std.sys.Fs, std
         try { std.sys.write_text(full, html)? } catch { e => return said("Could not save page: ${e}", true) }
         full
     } else if !raw_path.is_empty() {
+        if raw_path.contains("://") { return said("open_page only opens local .html or .htm files on this computer.", true) }
         let p = raw_path.replace("/", "\\")
+        if p.starts_with("\\") { return said("open_page only opens local .html or .htm files on this computer.", true) }
         let whole = p.len() > 3 && p.byte(1) == ':' && p.byte(2) == '\\'
-        if !whole && !p.starts_with("\\") && !ctx.chat_id.is_empty() {
-            if (fleet.store.load_library(ctx.dir) ?? fleet.store.Library {}).find(ctx.chat_id) is .Some((pi, ci)) {
-                let lib = fleet.store.load_library(ctx.dir) ?? fleet.store.Library {}
+        if !whole && !ctx.chat_id.is_empty() {
+            let lib = fleet.store.load_library(ctx.dir) ?? fleet.store.Library {}
+            if lib.find(ctx.chat_id) is .Some((pi, ci)) {
                 let base = if !lib.projects[pi].chats[ci].folder.is_empty() { lib.projects[pi].chats[ci].folder } else { lib.projects[pi].path }
                 p = "${base}\\${p}".replace("\\.\\", "\\")
             }
         }
+        if p.starts_with("\\") { return said("open_page only opens local .html or .htm files on this computer.", true) }
         let lo = std.text.lower(p)
         if !lo.ends_with(".html") && !lo.ends_with(".htm") { return said("open_page only opens .html or .htm files.", true) }
         if !(std.sys.Fs.exists(p) ?? false) { return said("File not found: ${p}", true) }

@@ -80,7 +80,7 @@ fn layout_file_view(mut f: FileView, wrap: u64) {
     f.rev += 1
     if !f.is_open() { f.view = fleet.chat.Chat.new([], wrap); return }
     if f.image {
-        f.view = fleet.chat.Chat.new([fleet.chat.Message { who: .Agent, text: "![${base_name(f.path)}](${f.path})" }], wrap)
+        f.view = fleet.chat.Chat.image(f.path, base_name(f.path), wrap)
         return
     }
     if !f.notice.is_empty() {

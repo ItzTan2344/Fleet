@@ -107,6 +107,14 @@ pub fn Chat.set_wrap(mut c: Chat, wrap: u64) {
     if wrap != c.wrap { c.wrap = wrap; c.lay_out() }
 }
 
+/// A single-image view that bypasses markdown parsing so filenames with brackets or parentheses stay intact.
+pub fn Chat.image(path: str, label: str, wrap: u64) -> Chat {
+    let c = Chat.new([], wrap)
+    c.lines.push(Line { look: .Image, text: label.clone(), at: 0, path: path.clone() })
+    c.touch(0)
+    c
+}
+
 priv fn Chat.lay_out(mut c: Chat) {
     c.lines = []
     c.touch(0)
@@ -378,9 +386,13 @@ pub fn is_local_image(target: str) -> bool {
     let t = target.trim()
     if t.is_empty() { return false }
     let low = lower_ascii(t)
-    if low.starts_with("http://") || low.starts_with("https://") { return false }
-    if t.starts_with("\\\\") || t.starts_with("//") { return false }
-    if low.starts_with("file://") && !low.starts_with("file:///") { return false }
+    if low.starts_with("file:///") {
+        let rest = t[8..t.len()]
+        if rest.is_empty() || rest.starts_with("/") || rest.starts_with("\\") { return false }
+        return is_image_ext(rest)
+    }
+    if low.contains("://") { return false }
+    if t.replace("/", "\\").starts_with("\\\\") { return false }
     is_image_ext(t)
 }
 
@@ -723,7 +735,16 @@ priv fn Chat.flow(mut c: Chat, at: u64, text: str) {
             if !you && !c.fenced {
                 if !c.table.is_empty() {
                     if is_table_row(c.tail) { c.table.push(c.tail.clone()) }
-                    else { c.table = []; c.prev_tail = c.tail.clone(); c.prev_at = c.tail_at }
+                    else {
+                        c.table = []
+                        if is_fence(c.tail) {
+                            c.fenced = !c.fenced
+                            c.prev_tail = ""
+                        } else {
+                            c.prev_tail = c.tail.clone()
+                            c.prev_at = c.tail_at
+                        }
+                    }
                 } else if is_fence(c.tail) {
                     c.fenced = !c.fenced
                     c.prev_tail = ""

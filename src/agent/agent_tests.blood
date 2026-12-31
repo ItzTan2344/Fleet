@@ -327,3 +327,18 @@ test "Read receipt waits for Antigravity to complete the current prompt" {
     assert l.read(r##"{"id":4,"result":{"stopReason":"end_turn"}}"##).events.is_empty()
     assert l.read(r##"{"id":5,"result":{"stopReason":"end_turn"}}"##).events == [.Read(["second"]), .Done]
 }
+
+test "Codex title update after turn completion does not resume or deadlock follow-up messages" {
+    let l = link(.Codex, "")
+    let _ = l.hello()
+    let _ = l.read(r##"{"id":1,"result":{}}"##)
+    let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t1"}}}"##)
+    assert l.send("hi", ["r1"]).contains("\"method\":\"turn/start\"")
+    let _ = l.read(r##"{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u1"}}}"##)
+    let _ = l.read(r##"{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}"##)
+    let h = l.read(r##"{"method":"thread/name/updated","params":{"threadId":"t1","threadName":"Greeting"}}"##)
+    assert h.events == [.Title("Greeting")]
+    let next = l.send("follow-up", ["r2"])
+    assert next.contains("\"method\":\"turn/start\"")
+    assert !next.contains("\"method\":\"turn/steer\"")
+}

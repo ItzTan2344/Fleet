@@ -305,6 +305,7 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
         if e is .Done | .Failed(_) {
             l.replying = false
             l.alone = false
+            l.turn = ""
             l.asks = Map.new()
             if l.kind is .Codex { l.sent = Map.new() }
             // A message that came too late for this reply starts the next one.
@@ -317,7 +318,7 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
     }
     if l.replying || !l.ready { return heard }
     // A tool that ends, a helper at work, or a status report does not mean that the agent itself goes on.
-    if heard.events.find_index({ e => !(e is .Read(_) | .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Unask(_)) }) is .None { return heard }
+    if heard.events.find_index({ e => !(e is .Read(_) | .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Title(_) | .Unask(_)) }) is .None { return heard }
     l.replying = true
     l.alone = true
     // Its text is not part of what the last reply said.

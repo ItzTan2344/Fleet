@@ -182,7 +182,7 @@ pub fn Theme.part(t: Theme, name: str) -> Part {
     let own = t.parts.lookup(name) ?? Part {}
     let group = match name {
         "chat_row" | "settled_row" | "choice_row" => "row"
-        "add" | "new" | "remove" | "usage" | "explore" | "changes" | "bring_back" | "find_in_chat" | "settle" | "open" | "rename" | "delete" | "copy" | "retry" | "copy_text" | "latest" | "attach" | "attach_chat"
+        "add" | "new" | "search" | "remove" | "usage" | "explore" | "changes" | "bring_back" | "find_in_chat" | "settle" | "open" | "rename" | "delete" | "copy" | "retry" | "copy_text" | "latest" | "attach" | "attach_chat"
             | "model" | "send" | "stop" | "file" | "save" | "cancel" | "yes" | "no" | "refresh" | "close" => "button"
         _ => return own
     }
@@ -290,8 +290,21 @@ priv fn check_layout(t: Theme) -> Vec<str> {
     for n in NEEDED {
         if !found.contains(n) { out.push("layout: \"${n}\" has to stay on screen") }
     }
-    // A bar with a needed piece in it has to stay too.
-    for place in open { if t.part(place).hidden { for n in t.pieces(place) { if NEEDED.find_index({ x => x == n }) is .Some(_) { out.push("parts.${place}: cannot be hidden while it holds \"${n}\"") } } } }
+    // A bar or column with a needed piece anywhere inside it has to stay too.
+    for place in open {
+        if !t.part(place).hidden { continue }
+        let walk: Vec<str> = [place.clone()]
+        let seen: Vec<str> = [place.clone()]
+        let wi: u64 = 0
+        while wi < walk.len() {
+            let cur = walk[wi].clone()
+            wi += 1
+            for n in t.pieces(cur) {
+                if NEEDED.find_index({ x => x == n }) is .Some(_) { out.push("parts.${place}: cannot be hidden while it holds \"${n}\"") }
+                if (is_column(n) || t.is_bar(n)) && !seen.contains(n) { seen.push(n.clone()); walk.push(n.clone()) }
+            }
+        }
+    }
     out
 }
 

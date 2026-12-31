@@ -271,3 +271,24 @@ test "attached pictures and local markdown images become Image lines, while web 
     assert c.lines.find_index({ l => l.look is .Image && l.text == "Chart" }) is .Some(_)
     assert c.lines.find_index({ l => l.look is .Image && l.text == "b.webp" }) is .Some(_)
 }
+
+test "fenced code block right after a GFM table toggles code mode, and is_local_image rejects mixed-slash UNC and non-file schemes" {
+    let c = fleet.chat.Chat.new([fleet.chat.Message {
+        who: .Agent,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |\n```\ncode\n```\nnormal text"
+    }], 80)
+    let code_look = fleet.chat.Look.Notice
+    let normal_look = fleet.chat.Look.Notice
+    for line in c.lines {
+        if line.text == "code" { code_look = line.look }
+        if line.text == "normal text" { normal_look = line.look }
+    }
+    assert code_look is .Code
+    assert normal_look is .Agent
+
+    assert !fleet.chat.is_local_image("\\/server\\share\\a.png")
+    assert !fleet.chat.is_local_image("/\\server\\share\\a.png")
+    assert !fleet.chat.is_local_image("file:////server/share/a.png")
+    assert !fleet.chat.is_local_image("ftp://host/a.png")
+    assert fleet.chat.is_local_image("File:///C:/a.png")
+}
