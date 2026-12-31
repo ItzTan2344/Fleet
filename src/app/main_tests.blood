@@ -385,6 +385,17 @@ test "a link leads to a page or a file on this computer, and to nothing else" {
     assert !opens_in_browser("C:\\code\\script.ps1") && !opens_in_browser("C:\\code\\app.exe") && !opens_in_browser("C:\\code\\notes.md")
 }
 
+test "project panel groups folders once and keeps nested files out of the root" {
+    let s = State {}
+    s.mention.files = ["a.txt", "src/b.txt", "src/lib/c.txt", "src/a.txt"]
+    list_folder(mut s)
+    assert s.panel.names == ["src/", "a.txt"]
+    s.panel.dir = "src/"
+    s.panel.at = PAGE_SIZE
+    list_folder(mut s)
+    assert s.panel.at == 0 && s.panel.names == ["lib/", "a.txt", "b.txt"]
+}
+
 test "mentioning files with @ finds tokens, ranks matches, walks non-git folders, and attaches picked files" {
     provide { std.sys.MemFs } {
         assert mention_token("@", 1) == .Some((0, ""))

@@ -39,7 +39,7 @@ priv fn block(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, sty
 fn backdrop(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let p = main_panel(t)
-    let (w, h) = (v.vp().w, v.vp().h)
+    let (w, h) = (content_width(s, v.vp().w), v.vp().h)
     let (px, py) = pads(t, "window")
     // The panel, and what is in it from top to bottom.
     let x = side_width(t) - px

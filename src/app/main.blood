@@ -92,6 +92,11 @@ enum Msg {
     StayOpen
     /// Show all changes in the chat's folder, or the conversation again.
     ShowChanges(bool)
+    Panel(bool, bool)
+    Browse(str)
+    Page(u64)
+    Inspect(str)
+    RefreshPanel
     BringBack
     /// Open a pop-up beside the button that is here.
     PickerAt(Anchor)
@@ -256,6 +261,7 @@ struct State {
     settled_open: str = ""
     settled_rows: Vec<fleet.store.Settled> = []
     settled_most: u64 = 0
+    panel: ProjectPanel = ProjectPanel {}
     /// What git says changed in the open chat's folder, and whether that is on screen instead of the conversation.
     changes: Changes = Changes {}
     changes_open: bool = false
@@ -354,7 +360,7 @@ const PAUSE: u64 = 40000000
 
 fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(std.num.min<f32>(s.up, most) - dy, 0.0, most) }
 
-fn State.wrap(s: State) -> u64 { wrap_for(s.settings.theme, s.width) }
+fn State.wrap(s: State) -> u64 { wrap_for(s.settings.theme, content_width(s, s.width)) }
 
 fn save_library(mut s: State) needs { std.sys.Fs } {
     try { fleet.store.save_library(s.dir, s.lib)? } catch { e => s.note = "Could not save: ${e}" }
@@ -424,6 +430,7 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
     if s.changes_open { show_changes(mut s, false); s.changes_due = true }
     if s.lib.open != id {
         s.changes = Changes {}
+        close_panel(mut s)
         if !s.lib.open.is_empty() {
             let cur = s.draft.text()
             if !cur.is_empty() || !s.draft.files.is_empty() || !s.draft.chats.is_empty() {
@@ -890,7 +897,7 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
     s.picked = .None
     let t = s.settings.theme
     let folder = if s.lib.find(s.lib.open) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
-    let w = chat_width(t, if s.width > 0.0 { s.width } else { s.settings.window_width })
+    let w = chat_width(t, content_width(s, if s.width > 0.0 { s.width } else { s.settings.window_width }))
     let before = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
     if s.changes_open { s.changes.view.toggle(message) } else { s.chats[at].chat.toggle(message) }
     let total = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
@@ -1028,7 +1035,10 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     s.chats[at].stopping = false
     s.chats[at].failed = false
     save_chat(mut s, at)
-    if id == s.lib.open { s.changes_due = true }
+    if id == s.lib.open {
+        s.changes_due = true
+        if !s.mention.open { clear_mention(mut s) }
+    }
     if s.lib.find(id) is .Some((p, c)) {
         let info = s.lib.projects[p].chats[c].clone()
         let failed = was_failed && !was_stopping
@@ -1383,6 +1393,35 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .AskClose => if s.unfinished().is_empty() { s.quit = true } else { s.closing = true; s.picker = false; s.chat_picker = false; s.opener = false }
         .Close => s.quit = true
         .StayOpen => { s.closing = false; cmds.focus(draft_id()) }
+        .Panel(on, changes) => {
+            if !on { close_panel(mut s) }
+            else {
+                let opening = !s.panel.open
+                s.panel = ProjectPanel { open: true, changes }
+                if changes { s.changes_due = true }
+                else { s.changes.rows = []; load_files(mut s, mut jobs); list_folder(mut s) }
+                if opening { s.picked = .None; rewrap(mut s) }
+            }
+        }
+        .RefreshPanel => {
+            if s.panel.changes { s.changes_due = true }
+            else if !s.mention.loading { s.mention.folder = ""; load_files(mut s, mut jobs); list_folder(mut s) }
+        }
+        .Page(at) => s.panel.at = at
+        .Browse(path) => {
+            if path.is_empty() || path.ends_with("/") { s.panel.dir = path.clone(); list_folder(mut s) }
+            else if !s.mention.folder.is_empty() {
+                attach(mut s, "${s.mention.folder}\\${path.replace("/", "\\")}")
+                if !docked(s, s.width) { close_panel(mut s) }
+                cmds.focus(draft_id())
+            }
+        }
+        .Inspect(path) => {
+            if !docked(s, s.width) { close_panel(mut s) }
+            show_changes(mut s, true)
+            s.changes.only = path.clone()
+            cmds.focus(draft_id())
+        }
         .ShowChanges(on) => { show_changes(mut s, on); cmds.focus(draft_id()) }
         .OpenerAt(at) => { s.anchor = at; s.opener = true; s.mention.open = false }
         .Opener(on) => { s.opener = on; if !on { cmds.focus(draft_id()) } }
@@ -1394,6 +1433,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
     for i in 0..s.chats.len() { if s.chats[i].busy && s.chats[i].since == 0 { s.chats[i].since = sec } }
     // Once everything has finished there is nothing left to ask.
     if s.closing && s.unfinished().is_empty() { s.closing = false }
+    if s.panel.open && !s.panel.changes && s.mention.folder.is_empty() { load_files(mut s, mut jobs); list_folder(mut s) }
     if s.changes_due { read_changes(mut s, mut jobs) }
     s.agents = runs.len_linear()
 }

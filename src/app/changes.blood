@@ -5,6 +5,8 @@ namespace fleet.app
 struct Changes {
     /// The branch or commit it is compared with, empty until git has answered or when there is no git project.
     base: str = ""
+    rows: Vec<ChangeRow> = []
+    only: str = ""
     files: u64 = 0
     added: u64 = 0
     removed: u64 = 0
@@ -18,7 +20,7 @@ const DIFF_MOST: u64 = 2000000
 /// Prints the base, the line counts of every changed file, and with an argument also the changes themselves.
 /// Compares with where the work left the main branch. New files are added to a copy of git's index, so the real one stays
 /// as it is. Git brings the shell this runs in.
-const READ_CHANGES: str = r##"!f() { exec 2>/dev/null; for r in "$(git rev-parse --abbrev-ref origin/HEAD)" origin/main origin/master main master; do git rev-parse -q --verify "$r^{commit}" >&2 && b=$r && break; done; m=$(git merge-base HEAD "$b") || m=$(git rev-parse -q --verify HEAD) || m=$(git hash-object -t tree /dev/null); i=$(mktemp); cp "$(git rev-parse --git-path index)" "$i" || rm -f "$i"; export GIT_INDEX_FILE="$i"; git add -N .; echo "${b:-the last commit}"; git diff --numstat "$m"; echo; [ -n "$1" ] && git diff --no-color --no-ext-diff --no-textconv "$m" | head -c "$1"; rm -f "$i"; }; f"##
+const READ_CHANGES: str = r##"!f() { exec 2>/dev/null; git rev-parse --show-toplevel >/dev/null || return 1; for r in "$(git rev-parse --abbrev-ref origin/HEAD)" origin/main origin/master main master; do git rev-parse -q --verify "$r^{commit}" >&2 && b=$r && break; done; m=$(git merge-base HEAD "$b") || m=$(git rev-parse -q --verify HEAD) || m=$(git hash-object -t tree /dev/null); i=$(mktemp); cp "$(git rev-parse --git-path index)" "$i" || rm -f "$i"; export GIT_INDEX_FILE="$i"; git add -N .; echo "${b:-the last commit}"; git diff --numstat "$m"; echo; [ -n "$1" ] && git diff --no-color --no-ext-diff --no-textconv "$m" | head -c "$1"; rm -f "$i"; }; f"##
 
 /// Asks git for the changes, unless it is already at it. Then `changes_due` stays set for another round.
 fn read_changes(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
@@ -26,18 +28,19 @@ fn read_changes(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.s
     s.changes_due = false
     let (p, c) = s.lib.find(s.lib.open) ?? return
     let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
-    if !(std.sys.Fs.exists(folder) ?? false) { return }
+    if !(std.sys.Fs.exists(folder) ?? false) { changes_read(mut s, true, ""); return }
     let args: Vec<str> = ["-c", "core.quotePath=false", "-c", "alias.fleet-changes=${READ_CHANGES}", "fleet-changes"]
     if s.changes_open { args.push("${DIFF_MOST}") }
     let cmd = git(folder, args)
     cmd.timeout_ns = 30000000000
     let note = s.note.clone()
     // Without git there is nothing to show, and nothing the user asked for has failed.
-    if !start_job(mut s, mut jobs, .Changes { id: s.lib.open.clone(), whole: s.changes_open }, cmd) { s.note = note }
+    if !start_job(mut s, mut jobs, .Changes { id: s.lib.open.clone(), whole: s.changes_open }, cmd) { s.note = note; changes_read(mut s, true, "") }
 }
 
 /// Opens or closes the view.
 fn show_changes(mut s: State, on: bool) {
+    s.changes.only = ""
     s.changes_open = on
     s.picked = .None
     // The view starts at the top, the conversation at its end.
@@ -49,17 +52,24 @@ fn show_changes(mut s: State, on: bool) {
 /// Takes in what git printed.
 fn changes_read(mut s: State, whole: bool, said: str) {
     let (next, files) = parse_changes(said)
+    if s.panel.changes {
+        for f in files { next.rows.push(ChangeRow { path: f.text.clone(), added: f.added, removed: f.removed }) }
+        if s.panel.at >= files.len() { s.panel.at = 0 }
+    }
     if s.changes_open {
+        next.only = s.changes.only.clone()
         // It was opened while git was still counting.
         if !whole { s.changes_due = true; return }
         let count = if files.len() == 1 { "1 file" } else { "${files.len()} files" }
         let top = if files.is_empty() { "No changes vs ${next.base}" } else { "${count} changed vs ${next.base}" }
         let shown: Vec<fleet.chat.Message> = [fleet.chat.Message { who: .Notice, text: if next.base.is_empty() { "This folder is not a git project" } else { top } }]
         for f in files {
+            if !next.only.is_empty() && f.text != next.only { continue }
             // What was unfolded stays that way.
-            let open = s.changes.view.messages.find_index({ m => m.open && m.text == f.text }) is .Some(_)
+            let open = !next.only.is_empty() || s.changes.view.messages.find_index({ m => m.open && m.text == f.text }) is .Some(_)
             shown.push(fleet.chat.Message { open, ..f.clone() })
         }
+        if !next.only.is_empty() && shown.len() == 1 { shown.push(fleet.chat.Message { who: .Notice, text: "This file no longer appears in the changes." }) }
         next.view = fleet.chat.Chat.new(shown, s.wrap())
     }
     s.changes = next

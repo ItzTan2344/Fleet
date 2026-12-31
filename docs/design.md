@@ -42,6 +42,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   the second press ends its process, and the next message resumes the session.
 - **Long output is cut** at 300 lines or 20,000 bytes per tool, to keep saved chats small.
 
+- **Files and Changes share a collapsible right sidebar.** The folder button opens it beside the chat, or over it when
+  space is tight. Files uses the same listing as @ mentions and attaches a selection to the draft. Changes uses the same
+  comparison as the header and opens one file in the existing diff view. Only the current page of up to 50 rows is drawn.
+  Refresh runs on demand, with no watcher or new timer.
 - **All changes in one view come from git,** so they include what shell commands did. The view compares the folder, with
   uncommitted and new files, to where the work left `origin`'s main branch, or a local `main` or `master`, or else to the last
   commit. New files are added to a copy of git's index, never the real one. Fleet asks git when a chat is opened, a reply ends

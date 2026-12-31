@@ -253,6 +253,7 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
                 if holder != "header" || w >= NARROW { v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", text_ink(mut v, t, "project", t.muted, t.small_font_size, "regular")) }
             }
         }
+        "explore" => button(mut v, "explore", Sign { glyph: ICON_FOLDER }, "Files", w >= 760.0, t, s.panel.open, wide, .Panel(!s.panel.open, false))
         "changes" => changes_button(s, w, mut v)
         "bring_back" => button(mut v, "bring_back", Sign {}, "Bring back", true, t, false, wide, .BringBack)
         "find_in_chat" => button(mut v, "find_in_chat", Sign { glyph: ICON_SEARCH }, "Find in chat", false, t, s.search.in_chat, wide, .FindInChat)

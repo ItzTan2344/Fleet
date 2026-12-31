@@ -1,0 +1,134 @@
+namespace fleet.app
+
+struct ChangeRow {
+    path: str
+    added: u64
+    removed: u64
+}
+
+struct ProjectPanel {
+    open: bool = false
+    changes: bool = false
+    dir: str = ""
+    names: Vec<str> = []
+    at: u64 = 0
+}
+
+const PAGE_SIZE: u64 = 50
+
+fn panel_width(t: fleet.store.Theme) -> f32 { std.num.max<f32>(t.sidebar_width, 280.0) }
+
+fn docked(s: State, width: f32) -> bool {
+    let t = s.settings.theme
+    s.panel.open && width - side_width(t) - panel_width(t) - gap_of(t, "window") >= 520.0
+}
+
+fn content_width(s: State, width: f32) -> f32 {
+    if !docked(s, width) { return width }
+    width - panel_width(s.settings.theme) - gap_of(s.settings.theme, "window")
+}
+
+fn close_panel(mut s: State) {
+    if !s.panel.open { return }
+    s.panel = ProjectPanel {}
+    s.changes.rows = []
+    s.picked = .None
+    rewrap(mut s)
+}
+
+/// Build just the current folder when it changes. A trailing slash marks a directory.
+fn list_folder(mut s: State) {
+    let dirs: Map<str, bool> = Map.new()
+    let files: Vec<str> = []
+    let prefix = s.panel.dir
+    for path in s.mention.files {
+        if !path.starts_with(prefix) { continue }
+        let name = path[prefix.len()..path.len()].clone()
+        let end = name.find("/") ?? name.len()
+        if end < name.len() {
+            dirs.insert(name[0..end + 1].clone(), true)
+        } else { files.push(name) }
+    }
+    let names: Vec<str> = []
+    for dir in dirs.keys_view() { names.push(dir.clone()) }
+    names.sort()
+    files.sort()
+    for file in files { names.push(file.clone()) }
+    s.panel.names = names
+    s.panel.at = 0
+}
+
+fn parent_folder(path: str) -> str {
+    let i = path.rfind("/") ?? return ""
+    path[0..i + 1].clone()
+}
+
+fn project_panel(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let p = s.panel
+    let width = std.num.min<f32>(v.vp().w, panel_width(t))
+    let bg = box_style(mut v, t.part("sidebar"), fleet.store.Part { background: frame_color(t) }, ui.Insets.xy(t.padding, t.padding), true, false)
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    let count = if p.changes { s.changes.rows.len() } else { p.names.len() }
+    let end = std.num.min<u64>(p.at + PAGE_SIZE, count)
+    v.col("project-panel", ui.Box { w: .Fixed(width), h: .Fill, gap: t.padding, style: bg }) { mut v =>
+        v.row("tabs", ui.Box { align: .Center }) { mut v =>
+            button(mut v, "browse", Sign {}, "Files", true, t, !p.changes, .Hug, .Panel(true, false))
+            button(mut v, "review", Sign {}, "Changes", true, t, p.changes, .Hug, .Panel(true, true))
+            v.space()
+            button(mut v, "reload", Sign { glyph: ICON_REFRESH }, "Refresh panel", false, t, false, .Hug, .RefreshPanel)
+            button(mut v, "dismiss", Sign { glyph: ICON_CLOSE }, "Close panel", false, t, false, .Hug, .Panel(false, false))
+        }
+        if p.changes {
+            let label = if s.changes_due || count != s.changes.files { "Reading changes..." } else if s.changes.base.is_empty() { "No Git comparison" } else { "${count} changed vs ${s.changes.base}" }
+            v.text("base", fleet.store.short(label, 34), muted)
+        } else {
+            if !p.dir.is_empty() {
+                let here = p.dir[0..p.dir.len() - 1].clone()
+                let parent = parent_folder(here)
+                button(mut v, "up", Sign { glyph: ICON_BACK }, fleet.store.short(here, 25), true, t, false, .Fill, .Browse(parent))
+            }
+            v.text("hint", if s.mention.loading { "Loading files..." } else if count == 0 { "No files here" } else { "Select a file to attach" }, muted)
+        }
+        v.scroll("entries-${p.changes}-${p.dir}-${p.at}", ui.Box { h: .Fill }) { mut v =>
+            let previous = ""
+            for i in p.at..end {
+                if !p.changes {
+                    let name = p.names[i]
+                    let folder = name.ends_with("/")
+                    let path = "${p.dir}${name}"
+                    button(mut v, "entry-${i}", Sign { glyph: if folder { ICON_FOLDER } else { ICON_FILE } }, fleet.store.short(name, 26), true, t, false, .Fill, .Browse(path))
+                    continue
+                }
+                let f = s.changes.rows[i]
+                let dir = parent_folder(f.path)
+                if dir != previous {
+                    v.row("group-${i}", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 6.0, align: .Center }) { mut v =>
+                        icon(mut v, "folder", ICON_FOLDER, t.muted, t.small_font_size)
+                        v.text("path", if dir.is_empty() { "." } else { fleet.store.short(dir, 30) }, muted)
+                    }
+                    previous = dir
+                }
+                let style = v.style(ui.Style { hover_bg: .Some(color(t.hover)), bg: if s.changes.only == f.path { .Some(color(t.selected)) } else { .None }, radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
+                v.row("edit-${i}", ui.Box { h: .Fixed(t.sidebar_row_height), gap: 6.0, style, align: .Center }) { mut v =>
+                    v.on_click(.Inspect(f.path.clone()))
+                    v.describe_label("Review ${f.path}")
+                    icon(mut v, "file", ICON_FILE, t.muted, t.small_font_size)
+                    v.text("name", fleet.store.short(base_name(f.path), 18), ink(mut v, t.text, t.small_font_size, false))
+                    v.space()
+                    if f.added > 0 { v.text("plus", "+${f.added}", mono(mut v, t.added, t)) }
+                    if f.removed > 0 { v.text("minus", "-${f.removed}", mono(mut v, t.removed, t)) }
+                }
+            }
+        }
+        if count > PAGE_SIZE {
+            v.row("pages", ui.Box { align: .Center }) { mut v =>
+                if p.at > 0 { button(mut v, "prev", Sign { glyph: ICON_BACK }, "Previous", false, t, false, .Hug, .Page(p.at - PAGE_SIZE)) }
+                v.space()
+                v.text("range", "${p.at + 1}-${end} of ${count}", muted)
+                v.space()
+                if end < count { button(mut v, "next", Sign { glyph: ICON_RIGHT }, "Next", false, t, false, .Hug, .Page(end)) }
+            }
+        }
+    }
+}

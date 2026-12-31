@@ -696,7 +696,7 @@ fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
         v.on_click(.ShowChanges(!s.changes_open))
         // A narrow window has room for the numbers only.
         icon(mut v, "icon", if s.changes_open { ICON_BACK } else { ICON_CHANGES }, t.muted, t.small_font_size + 2.0)
-        if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 { v.text("label", "Changes", muted) }
+        if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 && !s.panel.open { v.text("label", "Changes", muted) }
         if s.changes.added > 0 { v.text("added", "+${s.changes.added}", plus) }
         if s.changes.removed > 0 { v.text("removed", "-${s.changes.removed}", minus) }
     }
@@ -1170,7 +1170,7 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(PICKER_PAD))
     let muted = ink(mut v, t.muted, t.small_font_size, false)
-    let w = chat_width(t, v.vp().w)
+    let w = chat_width(t, content_width(s, v.vp().w))
     let pw = std.num.clamp<f32>(w, 240.0, 420.0)
     let left = std.num.max<f32>(std.num.min<f32>(side_width(t) + pads(t, "window").0 + pads(t, "main").0, v.vp().w - pw - 8.0), 8.0)
     let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
@@ -1203,13 +1203,24 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "window")
-    let w = chat_width(t, v.vp().w)
+    let w = chat_width(t, content_width(s, v.vp().w))
     let h = v.vp().h
     let backed = is_backed(s, w, h, mut v)
     let root = v.style(ui.Style { bg: if backed { .None } else { .Some(color(frame_color(t))) }, pad: ui.Insets.xy(x, y) })
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         if backed { backdrop(s, mut v) }
-        v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v => arrange(s, "window", w, h, mut v) }
+        v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v =>
+            arrange(s, "window", w, h, mut v)
+            if docked(s, v.vp().w) { project_panel(s, mut v) }
+        }
+        if s.panel.open && !docked(s, v.vp().w) {
+            let over = v.style(ui.Style { overlay: true })
+            v.row("drawer", ui.Box { h: .Fill, justify: .End, style: over }) { mut v =>
+                v.on_click(.Panel(false, false))
+                v.key(.Escape, ui.Mods {}, .Panel(false, false))
+                project_panel(s, mut v)
+            }
+        }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
         if s.opener && s.lib.find(s.lib.open) is .Some(_) { opener(s, mut v) }

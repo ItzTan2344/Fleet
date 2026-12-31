@@ -1,0 +1,29 @@
+repo box
+project-in-data box
+wait
+click Files
+wait
+click Refresh panel
+wait
+expect inner/
+click inner/
+expect a.txt
+click a.txt
+click Close panel
+expect a.txt
+say litter
+wait
+click Files
+wait
+shot files.png
+click Changes
+wait
+shot review.png
+expect Review litter.txt
+click Review litter.txt
+wait
+expect +work in progress
+key Escape
+expect You said: litter
+click Close panel
+expect-not Review litter.txt
