@@ -153,3 +153,28 @@ test "settings nobody changed since an early Fleet wrote them follow the new def
         assert own.primary == "#ff0000" && own.background == "#000000"
     }
 }
+
+test "store rejects traversal IDs, handles multibyte copy_path, and skips empty titled chats in search" {
+    assert fleet.store.safe_id("abc-123")
+    assert !fleet.store.safe_id("")
+    assert !fleet.store.safe_id("..")
+    assert !fleet.store.safe_id("/../../library")
+    assert !fleet.store.safe_id("a\\b")
+    assert !fleet.store.safe_id("C:x")
+    assert fleet.store.copy_path("d", "ééééa").starts_with("d\\worktrees\\")
+
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        std.sys.Fs.make_dir_all("d/tasks")?
+        let lib = fleet.store.Library {}
+        let p = lib.add_project("C:\\code\\Proj")
+        lib.projects[p].chats.push(fleet.store.ChatInfo { id: "c1", title: "Renamed empty chat", model: "opus" })
+        fleet.store.save_library("d", lib)?
+        assert fleet.store.load_task_state("d", "/../../library")? is .None
+        assert std.sys.Fs.exists("d/library.json")?
+        assert !std.sys.Fs.exists("d/library.json.damaged")?
+        assert (try fleet.store.delete_chat("d", "..")).is_err()
+        let res = fleet.store.search("d", "needle")?
+        assert res.hits.is_empty() && !res.incomplete
+    }
+}

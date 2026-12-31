@@ -1144,7 +1144,7 @@ fn poll_tasks(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.
         let _ = try std.sys.Fs.remove(path)
         match req.kind {
             "delegate" => delegate_chat(mut s, mut runs, mut jobs, req)
-            "cancel" => cancel_task(mut s, mut runs, req)
+            "cancel" => cancel_task(mut s, mut runs, mut jobs, req)
             "settle" | "restore" | "delete_settled" => sort_chats(mut s, mut runs, mut jobs, req)
             "open_page" => open_page_task(mut s, mut jobs, req)
             "rename" => rename_chat_task(mut s, req)
@@ -1165,17 +1165,21 @@ fn rename_chat_task(mut s: State, req: fleet.store.TaskRequest) needs { std.sys.
 
 fn open_page_task(mut s: State, mut jobs: Vec<Job>, req: fleet.store.TaskRequest) needs { std.sys.Process, std.sys.Fs } {
     let path = req.task.trim().clone()
-    if !is_html_file(path) { task_err(s.dir, req.id, "Only .html or .htm pages can be opened in the browser."); return }
-    if !(std.sys.Fs.exists(path) ?? false) { task_err(s.dir, req.id, "Page not found: ${path}"); return }
+    let norm = path.replace("/", "\\")
+    if path.contains("://") || norm.starts_with("\\") || !is_html_file(norm) {
+        task_err(s.dir, req.id, "Only local .html or .htm pages on this computer can be opened in the browser.")
+        return
+    }
+    if !(std.sys.Fs.exists(norm) ?? false) { task_err(s.dir, req.id, "Page not found: ${norm}"); return }
     if s.own_clipboard is .Some(_) {
-        s.note = "A headless run does not open pages: ${path}"
-        s.opened.push("page:${path}")
+        s.note = "A headless run does not open pages: ${norm}"
+        s.opened.push("page:${norm}")
         let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: "headless" })
         return
     }
     let cmd = std.sys.command("rundll32")
     std.sys.arg(mut cmd, "url.dll,FileProtocolHandler")
-    std.sys.arg(mut cmd, path)
+    std.sys.arg(mut cmd, norm)
     if start_job(mut s, mut jobs, .Link, cmd) {
         s.note = ""
         let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: "opened" })
@@ -1218,13 +1222,27 @@ fn delegate_chat(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, req: flee
 }
 
 /// Stops a running delegated task on request from its parent agent.
-fn cancel_task(mut s: State, mut runs: Vec<Run>, req: fleet.store.TaskRequest) needs { std.sys.Process, std.sys.Fs } {
+fn cancel_task(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, req: fleet.store.TaskRequest) needs { std.sys.Process, std.sys.Fs } {
     let id = req.task_id.clone()
     let (p, c) = s.lib.find(id) ?? {
         let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: false, error: "Task not found: ${id}" })
         return
     }
     let info = s.lib.projects[p].chats[c].clone()
+    if !info.delegated || info.by != req.from {
+        task_err(s.dir, req.id, "Only the parent chat can cancel its delegated task.")
+        return
+    }
+    let ji: u64 = 0
+    while ji < jobs.len_linear() {
+        if jobs[ji].task is .Copy(cid) && cid == id {
+            let Job { child, .. } = jobs.remove(ji) ?? break
+            s.jobs -= 1
+            child.abort()
+        } else {
+            ji += 1
+        }
+    }
     if run_at(runs, id) is .Some(r) { stop(mut s, mut runs, r) }
     if s.chat_at(id) is .Some(at) {
         if s.chats[at].busy {

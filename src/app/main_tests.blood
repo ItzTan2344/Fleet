@@ -839,3 +839,82 @@ test "idle agent eviction skips working chats, prefers non-open chats, and picks
         assert idle_victim(s, [("a", 1), ("b", 2)], "") is .None
     }
 }
+
+test "open_page_task rejects UNC paths and URI schemes" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/tasks")?
+        let s = State { dir: "d", own_clipboard: .Some("") }
+        let jobs = Vec.new_linear<Job>()
+        defer { jobs.drain_with({ move j => j.child.abort() }) }
+        for bad in ["\\\\example.invalid\\share\\page.html", "//example.invalid/share/page.html", "http://example.com/a.html"] {
+            let req = fleet.store.TaskRequest { id: "r1", kind: "open_page", from: "child", task: bad.clone() }
+            open_page_task(mut s, mut jobs, req)
+            let reply = fleet.store.read_task_reply("d", "r1")? ?? fleet.store.TaskReply {}
+            assert !reply.ok
+        }
+    } }
+}
+
+test "cancel_task enforces parent ownership and cancelled own_copy does not resurrect in copy_made" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        std.sys.Fs.make_dir_all("d/tasks")?
+        let s = sample()
+        s.chats[0].busy = true
+        let runs = Vec.new_linear<Run>()
+        defer { runs.drain_with({ move r => r.child.abort() }) }
+        let jobs = Vec.new_linear<Job>()
+        defer { jobs.drain_with({ move j => j.child.abort() }) }
+        // Non-delegated chat cannot be cancelled by another chat:
+        cancel_task(mut s, mut runs, mut jobs, fleet.store.TaskRequest { id: "r1", kind: "cancel", from: "b", task_id: "a" })
+        let r1 = fleet.store.read_task_reply("d", "r1")? ?? fleet.store.TaskReply {}
+        assert !r1.ok && s.chats[0].busy
+        // Delegated chat cancelled by its parent stays cancelled even if copy_made fires later:
+        s.lib.projects[0].chats[0].delegated = true
+        s.lib.projects[0].chats[0].own_copy = true
+        s.lib.projects[0].chats[0].by = "b"
+        s.chats[0].chat.ask("do work", [])
+        cancel_task(mut s, mut runs, mut jobs, fleet.store.TaskRequest { id: "r2", kind: "cancel", from: "b", task_id: "a" })
+        let r2 = fleet.store.read_task_reply("d", "r2")? ?? fleet.store.TaskReply {}
+        assert r2.ok && !s.chats[0].busy
+        copy_made(mut s, mut runs, "a", "")
+        assert runs.len_linear() == 0
+        let st = fleet.store.load_task_state("d", "a")? ?? fleet.store.TaskState { task_id: "" }
+        assert st.status == "cancelled"
+    } }
+}
+
+test "pick_mention with IME composing, leave_chat mention reset, and file viewer image paths with parens" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        s.draft = Draft.new("@hello")
+        s.draft.sel = ui.doc.Selection { anchor: 1, caret: 1 }
+        s.draft.composing = "ab"
+        s.mention.open = true
+        s.mention.start = 0
+        s.mention.folder = "C:\\code\\Fleet"
+        pick_mention(mut s, "main.blood")
+        assert s.draft.text() == "main.blood hello"
+
+        s.draft = Draft.new("@")
+        s.draft.sel = ui.doc.Selection { anchor: 1, caret: 1 }
+        s.draft.composing = "ma"
+        s.mention.open = true
+        s.mention.start = 0
+        pick_mention(mut s, "main.blood")
+        assert s.draft.text() == "main.blood "
+        assert s.draft.selected() == ""
+
+        s.mention.open = true
+        leave_chat(mut s)
+        assert !s.mention.open
+    }
+
+    assert resolve_image_path("File:///C:/a.png", "C:\\proj") == .Some("C:\\a.png")
+    let f = FileView { path: "C:\\proj\\1) chart.png", image: true }
+    layout_file_view(mut f, 80)
+    assert f.view.lines.len() == 1
+    assert f.view.lines[0].look is .Image
+    assert f.view.lines[0].path == "C:\\proj\\1) chart.png"
+}

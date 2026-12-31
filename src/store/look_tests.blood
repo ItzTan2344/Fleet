@@ -56,3 +56,12 @@ test "the guide follows the program, and a look is never overwritten" {
         assert std.sys.Fs.read_text(guide_path("d"))?.contains("b.exe")
     }
 }
+
+test "look rejects transitively hidden needed pieces and applies button group styles to search" {
+    let (_, errs) = with_look(Theme {}, "{\"parts\":{\"sidebar\":{\"hidden\":true}},\"layout\":{\"sidebar\":[\"add\",\"search\",\"projects\",\"usage\",\"status\"]}}")
+    assert !errs.is_empty()
+    let (theme, errs2) = with_look(Theme {}, "{\"parts\":{\"button\":{\"radius\":14,\"background\":\"#ff0000\"}}}")
+    assert errs2.is_empty()
+    assert theme.part("search").background == "#ff0000"
+    assert theme.part("search").radius == .Some(14.0)
+}

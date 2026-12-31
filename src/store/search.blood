@@ -42,6 +42,7 @@ pub fn search(dir: str, query: str) -> SearchResults needs { std.sys.Fs } fails 
             let hit = SearchHit { id: c.id.clone(), title: short(c.title, 100), project: short(name_of(p.path), 100) }
             if !std.text.lower(c.title).contains(needle) {
                 let path = chat_path(dir, c.id)
+                if !std.sys.Fs.exists(path)? { continue }
                 let messages = (try { std.json.decode<Vec<fleet.chat.Message>>(std.sys.Fs.read_text(path)?)? }).ok() ?? {
                     results.incomplete = true
                     continue

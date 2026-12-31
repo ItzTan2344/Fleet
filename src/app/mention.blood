@@ -178,8 +178,9 @@ fn move_mention(mut s: State, down: bool) {
 }
 
 fn pick_mention(mut s: State, rel: str) {
-    let (_, caret) = s.draft.shown()
-    let from = std.num.min<u64>(s.mention.start, caret)
+    let doc_len = s.draft.doc.text().len()
+    let caret = std.num.min<u64>(s.draft.sel.end(), doc_len)
+    let from = std.num.min<u64>(s.mention.start, std.num.min<u64>(s.draft.sel.start(), doc_len))
     s.draft.composing = ""
     s.draft.sel = ui.doc.Selection { anchor: from, caret }
     s.draft.put("${rel} ")
