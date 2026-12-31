@@ -131,7 +131,7 @@ pub fn parse(update: std.json.Value) -> Vec<fleet.agent.Event> {
 
 /// Reads the JSON output of `agy usage --json`.
 pub fn parse_usage(text: str) -> Vec<fleet.agent.Limit> {
-    let v = std.json.decode_value_bytes(text, 100) ?? return []
+    let v = decode_usage_json(text) ?? return []
     let groups = fleet.agent.items(fleet.agent.at(fleet.agent.at(fleet.agent.at(v, "command"), "data"), "groups"))
     if !groups.is_empty() {
         let out: Vec<fleet.agent.Limit> = []
@@ -179,6 +179,34 @@ pub fn parse_usage(text: str) -> Vec<fleet.agent.Limit> {
         }
     }
     out
+}
+
+priv fn decode_usage_json(text: str) -> Option<std.json.Value> {
+    if (try std.json.decode_value_bytes(text, 100)) is .Ok(v) { return .Some(v) }
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if !(trimmed.starts_with("{") || trimmed.starts_with("[")) { continue }
+        if (try std.json.decode_value_bytes(trimmed, 100)) is .Ok(v) { return .Some(v) }
+    }
+    .None
+}
+
+/// Short human-readable fallback note when `parse_usage` found no limits. Never returns raw JSON.
+pub fn usage_note(text: str, ok: bool) -> str {
+    if decode_usage_json(text) is .Some(v) {
+        for key in ["error", "message", "detail"] {
+            let msg = fleet.agent.text_at(v, key).trim().clone()
+            if !msg.is_empty() { return msg }
+            let nested = fleet.agent.text_at(fleet.agent.at(v, key), "message").trim().clone()
+            if !nested.is_empty() { return nested }
+        }
+        return if ok { "No usage reported" } else { "Could not read usage" }
+    }
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("{") && !trimmed.starts_with("[") { return trimmed.clone() }
+    }
+    if ok { "No usage reported" } else { "Could not read usage" }
 }
 
 priv fn short_group(name: str) -> str {

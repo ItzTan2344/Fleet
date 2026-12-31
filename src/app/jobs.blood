@@ -35,7 +35,7 @@ struct Job {
 }
 
 /// Seconds an agent gets to report its usage. Blood does not apply a command's own time limit while Fleet only polls.
-const USAGE_WAIT: u64 = 20
+const USAGE_WAIT: u64 = 30
 
 const WINDOWS_FORMS: str = r"[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $front = New-Object Windows.Forms.Form -Property @{ TopMost = $true }; "
 
@@ -118,6 +118,7 @@ fn ask_usage(mut s: State, mut jobs: Vec<Job>, kind: fleet.agent.Kind) needs { s
     // An agent that is not installed is said in the panel, not over the chat.
     let note = s.note.clone()
     if !start_job(mut s, mut jobs, .Usage(kind), cmd) { s.note = note; s.lib.set_usage(kind, [], missing); return }
+    if kind is .Antigravity { s.usage_refreshing = true }
     let at = jobs.len_linear() - 1
     let ask = match kind { .Claude => fleet.claude.ASK_USAGE.clone(), .Codex => fleet.codex.ask_usage(), .Antigravity => "" }
     if !ask.is_empty() { let _ = try jobs[at].child.write_all(ask) }
@@ -219,16 +220,14 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
             // Explorer reports a failure even when it worked.
             .Link => ()
             .Usage(kind) => {
+                if kind is .Antigravity { s.usage_refreshing = false }
                 let limits = match kind {
                     .Claude => fleet.claude.parse_usage(said)
                     .Codex => fleet.codex.usage_answer(said) ?? []
-                    .Antigravity => if ok { fleet.antigravity.parse_usage(said) } else { [] }
+                    .Antigravity => fleet.antigravity.parse_usage(said)
                 }
-                let first_line = if said.is_empty() || !(kind is .Antigravity) { "" } else { said.lines()[0].trim().clone() }
                 let note = if !limits.is_empty() { "" }
-                    else if !first_line.is_empty() { fleet.store.short(first_line, 80) }
-                    else if ok { "No usage reported" }
-                    else { "Could not read usage" }
+                    else { fleet.store.short(fleet.antigravity.usage_note(said, ok), 80) }
                 s.lib.set_usage(kind, limits, note)
                 save_library(mut s)
             }

@@ -281,6 +281,8 @@ fn usage_footer(s: State, mut v: ui.View<Msg>) {
                                 v.rect("fg", ui.Box { w: .Fixed(bar_w * left.to_f32() / 100.0), h: .Fixed(4.0), style: if warn { low_bar } else { ok_bar } })
                             }
                         }
+                    } else if k is .Antigravity && s.usage_refreshing {
+                        v.text("note", "Checking usage...", muted)
                     } else if s.lib.usage_of(k) is .Some(u) && !u.note.is_empty() {
                         v.text("note", u.note, muted)
                     } else {

@@ -183,12 +183,18 @@ test "Antigravity: detects shortened memory from a sharp drop, and parses usage 
     assert l.read(update(r##""sessionUpdate":"usage_update","used":15000,"size":1000000"##)).events
         == [.Compacted { before: 50000, after: 15000 }, .Context { used: 15000, window: 1000000 }]
     let agy_usage = r##"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t81%\t2027-01-05T06:47:12Z\n","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.81374866,"reset_time":"2027-01-05T06:47:12Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.85594374,"reset_time":"2026-12-30T15:00:15Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}"##
-    assert fleet.antigravity.parse_usage(agy_usage) == [
+    let expected = [
         fleet.agent.Limit { label: "Gemini · 5h", used_pct: 14, resets_at: 1798642815 },
         fleet.agent.Limit { label: "Gemini · 7d", used_pct: 19, resets_at: 1799131632 },
         fleet.agent.Limit { label: "Claude and GPT · 5h", used_pct: 0, resets_at: 0 },
         fleet.agent.Limit { label: "Claude and GPT · 7d", used_pct: 0, resets_at: 0 },
     ]
+    assert fleet.antigravity.parse_usage(agy_usage) == expected
+    assert fleet.antigravity.parse_usage("Warning: update available\n${agy_usage}\nDone") == expected
+    assert fleet.antigravity.usage_note(r##"{"conversation_id":"","status":"SUCCESS","response":"..."}"##, true) == "No usage reported"
+    assert fleet.antigravity.usage_note(r##"{"conversation_id":"","status":"SUCCESS","response":"..."}"##, false) == "Could not read usage"
+    assert fleet.antigravity.usage_note(r##"{"error":{"message":"Sign in required"}}"##, false) == "Sign in required"
+    assert fleet.antigravity.usage_note("Not signed in\n", false) == "Not signed in"
     assert fleet.antigravity.parse_usage(r##"{"models":[{"name":"Gemini","remainingPercent":85}]}"##)
         == [fleet.agent.Limit { label: "Gemini", used_pct: 15, resets_at: 0 }]
 }

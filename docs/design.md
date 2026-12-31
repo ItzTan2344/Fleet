@@ -191,7 +191,7 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   `/usage`). Replies only report limits as they go, so Fleet also asks each agent when it opens and when the panel
   opens: a short-lived `claude` with `get_usage`, `codex app-server` with `account/rateLimits/read`, and `agy usage
   --json`. None of them costs a message. At start-up only agents with saved limits are asked, and one that has not
-  answered after 20 seconds is ended.
+  answered after 30 seconds is ended.
 
 ## Bigger tools
 
