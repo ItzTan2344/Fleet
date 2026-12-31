@@ -17,8 +17,184 @@ struct ProjectPanel {
     at: u64 = 0
 }
 
+/// Read-only viewer for a file selected from the Files sidebar.
+struct FileView {
+    /// Relative path of the open file, empty when no file is being viewed.
+    path: str = ""
+    /// Raw text of the open file for copying and rewrapping; empty for images, binary, or error states.
+    raw: str = ""
+    /// Notice shown instead of code lines (for empty, binary, oversized, or unreadable files).
+    notice: str = ""
+    /// Number of text lines in the file (0 for images or notices).
+    lines_count: u64 = 0
+    /// Whether the open file is a local image rendered inline.
+    image: bool = false
+    /// Whether the Copy button was just clicked for this file.
+    copied: bool = false
+    /// Laid-out lines rendered by `conversation`.
+    view: fleet.chat.Chat = fleet.chat.Chat.new([], 92)
+}
+
+fn FileView.is_open(f: FileView) -> bool { !f.path.is_empty() }
+
 const PAGE_SIZE: u64 = 50
 const GRIP: f32 = 6.0
+/// Maximum file size read into the inline file viewer (512 KB).
+const FILE_VIEW_MAX: u64 = 524288
+/// Maximum number of lines laid out in the inline file viewer.
+const FILE_VIEW_LINES: u64 = 5000
+
+fn file_bar_height(t: fleet.store.Theme) -> f32 { t.sidebar_row_height + 6.0 }
+
+priv fn has_nul(data: [u8]) -> bool {
+    for b in data { if b == 0u8 { return true } }
+    false
+}
+
+priv fn format_bytes(n: u64) -> str {
+    if n >= 1048576 { "${n / 1048576}.${(n % 1048576) * 10 / 1048576} MB" }
+    else if n >= 1024 { "${n / 1024} KB" }
+    else { "${n} B" }
+}
+
+priv fn pad_num(n: u64, width: u64) -> str {
+    let s = "${n}"
+    let out = ""
+    let i = s.len()
+    while i < width { out.push(" "); i += 1 }
+    out.push(s)
+    out
+}
+
+priv fn blank_gutter(width: u64) -> str {
+    let out = ""
+    for _ in 0..width { out.push(" ") }
+    out.push(" │ ")
+    out
+}
+
+/// Lays out `f.view` for `wrap` display columns.
+fn layout_file_view(mut f: FileView, wrap: u64) {
+    if !f.is_open() { f.view = fleet.chat.Chat.new([], wrap); return }
+    if f.image {
+        f.view = fleet.chat.Chat.new([fleet.chat.Message { who: .Agent, text: "![${base_name(f.path)}](${f.path})" }], wrap)
+        return
+    }
+    if !f.notice.is_empty() {
+        f.view = fleet.chat.Chat.new([fleet.chat.Message { who: .Notice, text: f.notice.clone() }], wrap)
+        return
+    }
+    let norm = f.raw.replace("\r\n", "\n").replace("\r", "\n")
+    let raw_lines = norm.split("\n")
+    // Drop the trailing empty element produced by a final newline.
+    let count = if raw_lines.len() > 1 && raw_lines[raw_lines.len() - 1].is_empty() { raw_lines.len() - 1 } else { raw_lines.len() }
+    let shown = std.num.min<u64>(count, FILE_VIEW_LINES)
+    f.lines_count = count
+    let num_w = std.num.max<u64>("${shown}".len(), 2)
+    let avail = if wrap > num_w + 10 { wrap - num_w - 3 } else { 10 }
+    let cont = blank_gutter(num_w)
+    let chat = fleet.chat.Chat.new([fleet.chat.Message { who: .Agent, text: "" }], wrap)
+    chat.lines = []
+    for i in 0..shown {
+        let clean = raw_lines[i].replace("\t", "    ")
+        let gutter = "${pad_num(i + 1, num_w)} │ "
+        let pieces: Vec<str> = if clean.is_empty() { [""] } else { fleet.chat.wrap(clean, avail) }
+        for j in 0..pieces.len() {
+            let prefix_len = if j == 0 { gutter.len() } else { cont.len() }
+            let text = if j == 0 { "${gutter}${pieces[j]}" } else { "${cont}${pieces[j]}" }
+            let spans: Vec<fleet.chat.Span> = if pieces[j].is_empty() {
+                [fleet.chat.Span { to: prefix_len, ink: .Muted }]
+            } else {
+                [fleet.chat.Span { to: prefix_len, ink: .Muted }, fleet.chat.Span { to: text.len(), ink: .Plain }]
+            }
+            chat.lines.push(fleet.chat.Line { look: .Code, text, at: 0, spans, joined: j > 0 })
+        }
+    }
+    if count > FILE_VIEW_LINES {
+        chat.lines.push(fleet.chat.Line { look: .Notice, text: "Showing first ${FILE_VIEW_LINES} of ${count} lines.", at: 0 })
+    }
+    f.view = chat
+}
+
+/// Opens a project file in the read-only viewer, replacing the conversation until closed.
+fn open_file(mut s: State, rel: str) needs { std.sys.Fs } {
+    let folder = if !s.mention.folder.is_empty() {
+        s.mention.folder.clone()
+    } else if s.lib.find(s.lib.open) is .Some((p, c)) {
+        folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    } else { return }
+    if folder.is_empty() { return }
+    if s.changes_open { show_changes(mut s, false) }
+    s.picked = .None
+    s.copied = .None
+    s.up = 1000000000.0
+    s.jumps += 1
+    let full = "${folder}\\${rel.replace("/", "\\")}"
+    let fv = FileView { path: rel.clone() }
+    if fleet.chat.is_image_ext(rel) {
+        fv.image = true
+        layout_file_view(mut fv, s.wrap())
+        s.file_view = fv
+        return
+    }
+    match try std.sys.Fs.read_regular_bounded(full, FILE_VIEW_MAX) {
+        .Ok(bytes) => {
+            if bytes.is_empty() {
+                fv.notice = "Empty file."
+            } else if has_nul(bytes.view_of()) {
+                fv.notice = "Binary file (${format_bytes(bytes.len())}) — cannot display as text."
+            } else {
+                match try bytes.to_str() {
+                    .Ok(text) => fv.raw = text
+                    .Err(_) => fv.notice = "Binary file (${format_bytes(bytes.len())}) — cannot display as text."
+                }
+            }
+        }
+        .Err(_) => {
+            match try std.sys.Fs.lstat(full) {
+                .Ok(st) if st.len > FILE_VIEW_MAX => fv.notice = "File is too large to display here (${format_bytes(st.len)}, limit ${format_bytes(FILE_VIEW_MAX)})."
+                _ => fv.notice = "Could not read ${rel}."
+            }
+        }
+    }
+    layout_file_view(mut fv, s.wrap())
+    s.file_view = fv
+}
+
+/// Closes the inline file viewer and returns to the conversation.
+fn close_file(mut s: State) {
+    if !s.file_view.is_open() { return }
+    s.file_view = FileView {}
+    s.picked = .None
+    s.copied = .None
+    s.up = 0.0
+    s.jumps += 1
+}
+
+/// Draws the file viewer header bar and scrollable content in the main column.
+fn file_viewer(s: State, folder: str, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let bar_h = file_bar_height(t)
+    let muted = ink(mut v, t.muted, t.small_font_size, false)
+    let title_ink = ink(mut v, t.text, t.small_font_size + 1.0, true)
+    let bar_style = v.style(ui.Style { bg: .Some(color(t.input)), border: .Some(color(t.input_border)), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
+    v.col("file_viewer", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0 }) { mut v =>
+        v.row("file_bar", ui.Box { w: .Fixed(w), h: .Fixed(t.sidebar_row_height), gap: 8.0, align: .Center, style: bar_style }) { mut v =>
+            button(mut v, "file_back", Sign { glyph: ICON_BACK }, if w < 520.0 { "Back" } else { "Back to chat" }, true, t, false, .Hug, .CloseFile)
+            icon(mut v, "file_icon", ICON_FILE, t.muted, t.small_font_size + 1.0)
+            let meta = if s.file_view.image { "image" } else if s.file_view.lines_count == 1 { "1 line" } else if s.file_view.lines_count > 0 { "${s.file_view.lines_count} lines" } else { "" }
+            let path_room = std.num.max<f32>((w - 260.0) / (t.small_font_size * CHAR_WIDTH), 12.0).to_u64()
+            v.text("file_path", fleet.store.short(s.file_view.path, path_room), title_ink)
+            if !meta.is_empty() && w >= 480.0 { v.text("file_meta", meta, muted) }
+            v.space()
+            if !s.file_view.raw.is_empty() {
+                let done = s.file_view.copied
+                button_as(mut v, "copy_text", "copy_file", if done { Sign { glyph: ICON_CHECK, hex: t.added.clone() } } else { Sign { glyph: ICON_COPY } }, if done { "Copied" } else { "Copy" }, true, t, false, fleet.store.Part { color: t.muted.clone() }, .Hug, .CopyFile)
+            }
+        }
+        conversation(s, s.file_view.view, folder, w, std.num.max<f32>(h - bar_h, t.line_height), mut v)
+    }
+}
 
 fn panel_limit(t: fleet.store.Theme, width: f32) -> f32 {
     width - side_width(t) - gap_of(t, "window") - 480.0
@@ -126,7 +302,7 @@ fn project_panel(s: State, mut v: ui.View<Msg>) {
             let label = if s.changes_due || count != s.changes.files { "Reading changes..." } else if s.changes.base.is_empty() { "No Git comparison" } else { "${count} changed vs ${s.changes.base}" }
             v.text("base", fleet.store.short(label, 34), muted)
         } else {
-            v.text("hint", if s.mention.loading { "Loading files..." } else if count == 0 { "No files here" } else { "Select a file to attach" }, muted)
+            v.text("hint", if s.mention.loading { "Loading files..." } else if count == 0 { "No files here" } else { "Select a file to view" }, muted)
         }
         v.scroll("entries-${p.changes}-${p.at}", ui.Box { h: .Fill }) { mut v =>
             let previous = ""
@@ -140,7 +316,8 @@ fn project_panel(s: State, mut v: ui.View<Msg>) {
                     let name = base_name(bare)
                     let room = std.num.max<f32>((width - indent - 84.0) / (t.small_font_size * CHAR_WIDTH), 6.0).to_u64()
                     let label = if folder { "${name}/" } else { name }
-                    clickable(mut v, "entry", "entry-${i}", Sign { glyph }, fleet.store.short(label, room), true, t, false, fleet.store.Part { height: .Some(row), color: if folder { t.text.clone() } else { t.muted.clone() } }, .Fill, indent, .Browse(path.clone()))
+                    let selected = !folder && s.file_view.path == path
+                    clickable(mut v, "entry", "entry-${i}", Sign { glyph }, fleet.store.short(label, room), true, t, selected, fleet.store.Part { height: .Some(row), color: if folder || selected { t.text.clone() } else { t.muted.clone() } }, .Fill, indent, .Browse(path.clone()))
                     continue
                 }
                 let f = s.changes.rows[i]

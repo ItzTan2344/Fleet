@@ -395,7 +395,7 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
     }).color
     let ink = color(if own.is_empty() { hex } else { own })
     if line.spans.is_empty() { return [Piece { text: line.text.clone(), font, style: v.style(ui.Style { color: .Some(ink), font }) }] }
-    let in_table = line.look is .TableHead | .Table
+    let in_table = line.look is .TableHead | .Table | .Code
     let out: Vec<Piece> = []
     let from: u64 = 0
     for s in line.spans {
@@ -453,7 +453,7 @@ fn indent_of(line: fleet.chat.Line, t: fleet.store.Theme) -> f32 { line.indent.t
 /// How far up the conversation is on this frame, on its way to `s.up`. `most` is how far it can go.
 fn glide(s: State, most: f32, mut v: ui.View<Msg>) -> f32 {
     // Another chat, or a tool opened in this one, is another number, so it starts in place and does not glide there.
-    let place = ui.key("window").child("up ${s.lib.open} ${s.changes_open} ${s.jumps}")
+    let place = ui.key("window").child("up ${s.lib.open} ${s.changes_open} ${s.file_view.path} ${s.jumps}")
     v.springs.at(place, std.num.min<f32>(s.up, most), WHEEL, s.pace.moment(v.now_ns))
 }
 
@@ -474,8 +474,8 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let minus = mono(mut v, t.removed, t)
     // Leaves room for the sign and the line counts.
     let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 20.0, 10.0).to_u64()
-    let writing = !s.changes_open && s.is_busy(s.lib.open)
-    let copies = !t.part("copy_text").hidden
+    let writing = !s.changes_open && !s.file_view.is_open() && s.is_busy(s.lib.open)
+    let copies = !t.part("copy_text").hidden && !s.file_view.is_open()
     let count = chat.lines.len()
     let total = chat_total_height(s, chat, folder, w, t)
     let most = std.num.max<f32>(total - h, 0.0)
@@ -1152,6 +1152,7 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
             if s.header is .Title { v.key(.F { n: 2u8 }, ui.Mods {}, .AskRename) }
             if s.chats[at].busy { v.key(.Escape, ui.Mods {}, .Stop) }
             else if s.header is .Title && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
+            else if s.header is .Title && s.file_view.is_open() { v.key(.Escape, ui.Mods {}, .CloseFile) }
             else if s.header is .Title && s.changes_open { v.key(.Escape, ui.Mods {}, .ShowChanges(false)) }
         } else {
             let bare = s.lib.projects.find_index({ p => !p.hidden }) is .None

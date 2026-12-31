@@ -157,9 +157,9 @@ fn visible_image_paths(s: State) -> Vec<str> {
     let vp_w = if s.width > 0.0 { s.width } else { s.settings.window_width }
     let vp_h = if s.height > 0.0 { s.height } else { s.settings.window_height }
     let w = chat_width(t, content_width(s, vp_w))
-    let h = chat_view_height(s, vp_h)
+    let h = if s.file_view.is_open() { std.num.max<f32>(chat_view_height(s, vp_h) - file_bar_height(t), t.line_height) } else { chat_view_height(s, vp_h) }
     let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
-    let chat = s.chats[at].chat
+    let chat = if s.file_view.is_open() { s.file_view.view } else { s.chats[at].chat }
     let total = chat_total_height(s, chat, folder, w, t)
     let most = std.num.max<f32>(total - h, 0.0)
     let (first, end, _) = visible_window(s, chat, folder, w, h, total, most - std.num.min<f32>(s.up, most), t)

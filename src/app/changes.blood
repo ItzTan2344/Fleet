@@ -41,6 +41,7 @@ fn read_changes(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.s
 
 /// Opens or closes the view.
 fn show_changes(mut s: State, on: bool) {
+    if on { s.file_view = FileView {} }
     s.changes.only = ""
     s.changes_open = on
     s.picked = .None

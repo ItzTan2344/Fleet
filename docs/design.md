@@ -44,7 +44,7 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 
 - **Files and Changes share a collapsible right sidebar.** The folder button opens Files. Ctrl+B toggles the last tab.
   The divider resizes the panel and rewraps chats on release. Narrow windows use a drawer. Width and tab stay in memory
-  across chats, with expanded folders scoped to the project or worktree. Files uses the same listing as @ mentions and attaches a selection to the draft. Changes uses the same
+  across chats, with expanded folders scoped to the project or worktree. Files uses the same listing as @ mentions and opens a selected file in a read-only viewer (with line numbers, copy, and inline images, capped at 512 KB and freed on close) instead of attaching it to the draft. Changes uses the same
   comparison as the header and opens one file in the existing diff view. Only the current page of up to 50 rows is drawn.
   Only the Changes tab asks Git for raw statuses alongside line counts. No watcher or new timer runs.
 - **All changes in one view come from git,** so they include what shell commands did. The view compares the folder, with
