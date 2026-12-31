@@ -104,6 +104,8 @@ pub enum Event {
     /// Another stretch of reply text begins, for example after using a tool.
     Block
     Text(str)
+    /// The agent confirmed these user messages.
+    Read(Vec<str>)
     /// A tool starts. `input` is its command, file or search.
     Tool { id: str, name: str, input: str }
     /// A tool started by a helper agent. `by` is the ID of the tool that runs the helper.
@@ -140,6 +142,11 @@ pub struct Heard {
     pub reply: str = ""
 }
 
+priv struct Prompt {
+    text: str = ""
+    receipts: Vec<str> = []
+}
+
 /// The conversation with one running agent. Claude takes messages right away. Codex and Antigravity speak
 /// JSON-RPC, and first have to agree on a session.
 pub struct Link {
@@ -161,9 +168,11 @@ pub struct Link {
     /// Whether the session takes messages.
     pub ready: bool = false
     /// The message to send once the agent can take it.
-    priv waiting: str = ""
+    priv waiting: Prompt = Prompt {}
     /// Messages sent into a running Codex reply, by request number, until Codex has taken them.
-    priv steers: Map<str, str> = Map.new()
+    priv steers: Map<str, Prompt> = Map.new()
+    /// Sent prompts awaiting agent confirmation, by request ID (or Claude message UUID).
+    priv sent: Map<str, Prompt> = Map.new()
     /// What the open questions looked like, by ID, to answer in the same terms.
     priv asks: Map<str, std.json.Value> = Map.new()
     /// Number of the last request.
@@ -213,35 +222,46 @@ pub fn Link.hello(mut l: Link) -> str {
 }
 
 /// What to write to send a message, also into a running reply. Empty while the agent cannot take it: it then goes out by itself.
-pub fn Link.send(mut l: Link, text: str) -> str {
+pub fn Link.send(mut l: Link, text: str, receipts: Vec<str>) -> str {
+    l.send_prompt(Prompt { text: text.clone(), receipts: receipts.clone() })
+}
+
+priv fn Link.send_prompt(mut l: Link, prompt: Prompt) -> str {
+    let text = prompt.text
     let steer = l.kind is .Codex && l.replying
     // Codex only takes more once it has named the running reply.
-    if !l.ready || (steer && l.turn.is_empty()) { l.hold(text); return "" }
+    if !l.ready || (steer && l.turn.is_empty()) { l.hold(prompt); return "" }
     if steer {
         let line = l.request("turn/steer", fleet.codex.steer(l.session, l.turn, text))
-        l.steers.insert("${l.asked}", text.clone())
+        let id = "${l.asked}"
+        l.steers.insert(id.clone(), prompt.clone())
+        if !prompt.receipts.is_empty() { l.sent.insert(id, prompt.clone()) }
         return line
     }
     l.prompt = l.asked + 1
     l.replying = true
     l.alone = false
     l.compacted_turn = false
+    let key = if l.kind is .Claude { prompt.receipts.get_cloned(0) ?? "" } else { "${l.prompt}" }
+    if l.kind is .Antigravity { l.sent = Map.new() }
+    if !prompt.receipts.is_empty() { l.sent.insert(key.clone(), prompt.clone()) }
     match l.kind {
-        .Claude => fleet.claude.message(text)
+        .Claude => fleet.claude.message(text, key)
         .Codex => { l.turn = ""; l.request("turn/start", fleet.codex.message(l.session, text, l.effort)) }
         .Antigravity => l.request("session/prompt", fleet.antigravity.message(l.session, text))
     }
 }
 
-priv fn Link.hold(mut l: Link, text: str) {
-    if !l.waiting.is_empty() { l.waiting.push("\n\n") }
-    l.waiting.push(text)
+priv fn Link.hold(mut l: Link, prompt: Prompt) {
+    if !l.waiting.text.is_empty() { l.waiting.text.push("\n\n") }
+    l.waiting.text.push(prompt.text)
+    for id in prompt.receipts { l.waiting.receipts.push(id.clone()) }
 }
 
 /// Sends what had to wait.
 priv fn Link.release(mut l: Link) -> str {
-    let text = std.mem.replace(mut l.waiting, "")
-    if text.is_empty() { "" } else { l.send(text) }
+    let prompt = std.mem.replace(mut l.waiting, Prompt {})
+    if prompt.text.is_empty() { "" } else { l.send_prompt(prompt) }
 }
 
 /// What to write to answer the question `id`: for each part the labels chosen, or the user's own words.
@@ -257,7 +277,7 @@ pub fn Link.answer(mut l: Link, id: str, answers: Vec<Vec<str>>) -> str {
 pub fn Link.interrupt(mut l: Link) -> str {
     if !l.ready { return "" }
     // Stopping also calls off what has not reached the agent yet.
-    l.waiting = ""
+    l.waiting = Prompt {}
     l.steers = Map.new()
     match l.kind {
         .Claude => fleet.claude.INTERRUPT
@@ -286,8 +306,9 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
             l.replying = false
             l.alone = false
             l.asks = Map.new()
+            if l.kind is .Codex { l.sent = Map.new() }
             // A message that came too late for this reply starts the next one.
-            if l.ready && !l.waiting.is_empty() {
+            if l.ready && !l.waiting.text.is_empty() {
                 heard.reply.push(l.release())
                 heard.events.push(.Resumed)
             }
@@ -296,7 +317,7 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
     }
     if l.replying || !l.ready { return heard }
     // A tool that ends, a helper at work, or a status report does not mean that the agent itself goes on.
-    if heard.events.find_index({ e => !(e is .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Unask(_)) }) is .None { return heard }
+    if heard.events.find_index({ e => !(e is .Read(_) | .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Unask(_)) }) is .None { return heard }
     l.replying = true
     l.alone = true
     // Its text is not part of what the last reply said.
@@ -309,6 +330,12 @@ priv fn Link.hear(mut l: Link, line: str) -> Heard {
     if l.kind is .Claude {
         // Quotes inside JSON strings are escaped, so message text cannot contain this.
         if line.contains("\"type\":\"control_") { return l.controlled(std.json.decode_value_bytes(line, 100) ?? return Heard {}) }
+        if line.contains("\"isReplay\"") {
+            let v = std.json.decode_value_bytes(line, 100) ?? return Heard {}
+            if text_at(v, "type") == "user" && is_true(v, "isReplay") {
+                if l.sent.remove(text_at(v, "uuid")) is .Some(prompt) { return Heard { events: [.Read(prompt.receipts)] } }
+            }
+        }
         return Heard { events: fleet.claude.parse(line) }
     }
     let v = std.json.decode_value_bytes(line, 100) ?? return Heard {}
@@ -336,6 +363,19 @@ priv fn Link.hear(mut l: Link, line: str) -> Heard {
             // A helper works in a thread of its own, in the same stream.
             let thread = text_at(params, "threadId")
             if thread != l.session { return Heard { events: helped(fleet.codex.parse(method, params), l.helpers.lookup(thread) ?? "") } }
+            if method == "item/completed" && text_at(item, "type") == "userMessage" {
+                let content = items(at(item, "content"))
+                if content.len() != 1 || text_at(content[0], "type") != "text" { return Heard {} }
+                let text = text_at(content[0], "text")
+                for key in l.sent.keys_view() {
+                    if l.sent.get_view(key) is .Some(prompt) && prompt.text == text {
+                        let id = key.clone()
+                        let read = l.sent.shift_remove(id) ?? return Heard {}
+                        return Heard { events: [.Read(read.receipts)] }
+                    }
+                }
+                return Heard {}
+            }
             if method == "turn/started" { l.turn = text_at(at(params, "turn"), "id"); l.compacted_turn = false }
             if method == "item/completed" && text_at(item, "type") == "contextCompaction" { l.compacted_turn = true }
             if method == "thread/compacted" {
@@ -414,23 +454,31 @@ priv fn Link.answered(mut l: Link, v: std.json.Value) -> Heard {
         if !(error is .Null) { return Heard {} }
         return Heard { events: fleet.codex.rate_limits(at(at(v, "result"), "rateLimits")) }
     }
-    if l.steers.remove(id) is .Some(text) {
+    if l.steers.remove(id) is .Some(prompt) {
         if error is .Null { return Heard {} }
+        let _ = l.sent.shift_remove(id)
         // The reply was over already, or cannot take a message. Either way it goes out as the next one.
-        if l.replying { l.hold(text); return Heard {} }
-        return Heard { events: [.Resumed], reply: l.send(text) }
+        if l.replying { l.hold(prompt); return Heard {} }
+        return Heard { events: [.Resumed], reply: l.send_prompt(prompt) }
+    }
+    let result = at(v, "result")
+    let reads: Vec<Event> = []
+    if l.kind is .Antigravity && l.sent.remove(id) is .Some(prompt) {
+        if error is .Null && text_at(result, "stopReason") == "end_turn" { reads.push(.Read(prompt.receipts)) }
     }
     let ends = id == "${l.prompt}"
     // Stopping a reply that has just finished is refused, which must not end the next one.
-    if l.ready && !ends { return Heard {} }
+    if l.ready && !ends { return Heard { events: reads } }
     if !(error is .Null) {
         let why = text_at(error, "message")
         return Heard { events: [.Failed(if why.is_empty() { "${l.kind.name()} reported an error" } else { why })] }
     }
-    let result = at(v, "result")
     if l.ready {
         // Codex reports the end of a reply separately.
-        return Heard { events: if l.kind is .Antigravity { fleet.antigravity.ended(result) } else { [] } }
+        if l.kind is .Antigravity {
+            for event in fleet.antigravity.ended(result) { reads.push(event.clone()) }
+        }
+        return Heard { events: reads }
     }
     let codex = l.kind is .Codex
     // The handshake: 1 hello, 2 session, and for Antigravity 3 model and 4 effort.

@@ -216,12 +216,16 @@ priv fn end_line(k: fleet.agent.Kind, id: str, how: str) -> str {
 
 priv fn put(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(text)? }
 
+priv fn codex_input(text: str) -> str {
+    note("item/completed", "\"item\":{\"type\":\"userMessage\",\"content\":[{\"type\":\"text\",\"text\":${fleet.agent.quote(text)}}]}")
+}
+
 /// Replies to one message. Returns whether the program should go on.
 priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: Vec<str>, effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
     let offered = !mcp_cmd.is_empty() && !mcp_args.contains(fleet.tools.NO_DELEGATE)
     match k {
         .Claude => put("{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"stream_event\",\"event\":{\"content_block\":{\"type\":\"text\",\"text\":\"\"}}}\n")?
-        .Codex => put("${answer(id, "{}")}${note("turn/started", "\"turn\":{\"id\":\"u\"}")}")?
+        .Codex => put("${answer(id, "{}")}${note("turn/started", "\"turn\":{\"id\":\"u\"}")}${codex_input(text)}")?
         .Antigravity => ()
     }
     // Delivered delegated task results are simply acknowledged, without re-triggering keywords inside them.
@@ -382,7 +386,12 @@ priv fn hear(k: fleet.agent.Kind, line: str, mut open: bool, mut last: str, mut 
             put("${text_line(k, "Answers: ${std.json.encode(given)}")}${end_line(k, "", "done")}")?
             return true
         }
-        return reply(k, "", fleet.agent.text_at(fleet.agent.at(v, "message"), "content"), mcp_cmd, mcp_args, effort)?
+        let text = fleet.agent.text_at(fleet.agent.at(v, "message"), "content")
+        if text == "receipt delay" { std.sys.Clock.sleep(std.time.millis(600)) }
+        if text == "exit before receipt" { return false }
+        let uuid = fleet.agent.text_at(v, "uuid")
+        if !uuid.is_empty() { put("{\"type\":\"user\",\"isReplay\":true,\"uuid\":${fleet.agent.quote(uuid)}}\n")? }
+        return reply(k, "", text, mcp_cmd, mcp_args, effort)?
     }
     let id = fleet.agent.number_at(v, "id")
     let params = fleet.agent.at(v, "params")
@@ -415,7 +424,7 @@ priv fn hear(k: fleet.agent.Kind, line: str, mut open: bool, mut last: str, mut 
         "turn/steer" => {
             if !open { put("{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32600,\"message\":\"no active turn to steer\"}}\n")?; return true }
             open = false
-            put("${answer(id, "{\"turnId\":\"u\"}")}${note("item/started", r##""item":{"type":"agentMessage","id":"m","text":""}"##)}${text_line(k, "Also heard: ${said(params, "input")}")}${end_line(k, id, "done")}")?
+            put("${answer(id, "{\"turnId\":\"u\"}")}${codex_input(said(params, "input"))}${note("item/started", r##""item":{"type":"agentMessage","id":"m","text":""}"##)}${text_line(k, "Also heard: ${said(params, "input")}")}${end_line(k, id, "done")}")?
         }
         "session/prompt" => {
             // A message sent into a reply takes it over.

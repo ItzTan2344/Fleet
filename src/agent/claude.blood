@@ -186,8 +186,10 @@ priv fn changes(edit: std.json.Value) -> (str, u64, u64) {
 pub const INTERRUPT: str = "{\"type\":\"control_request\",\"request_id\":\"stop\",\"request\":{\"subtype\":\"interrupt\"}}\n"
 
 /// The input line that sends `text` as a user message.
-pub fn message(text: str) -> str {
-    let out = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":"
+pub fn message(text: str, uuid: str) -> str {
+    let out = "{\"type\":\"user\","
+    if !uuid.is_empty() { out.push("\"uuid\":${fleet.agent.quote(uuid)},") }
+    out.push("\"message\":{\"role\":\"user\",\"content\":")
     out.push(std.json.encode(text))
     out.push("}}\n")
     out
@@ -226,7 +228,7 @@ pub fn start(l: fleet.agent.Link) -> std.sys.PipeChild needs { std.sys.Process }
     let cmd = std.sys.command("claude")
     cmd.cwd = l.folder.clone()
     for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-              "--include-partial-messages", "--verbose", "--dangerously-skip-permissions",
+              "--include-partial-messages", "--replay-user-messages", "--verbose", "--dangerously-skip-permissions",
               // Without this, Claude has no tool to ask the user.
               "--permission-prompt-tool", "stdio", "--model", l.model.clone(),
               if l.resume { "--resume" } else { "--session-id" }, l.session.clone()] {

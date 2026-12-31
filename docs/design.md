@@ -66,6 +66,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Only the formatting replies really use:** bold, italics, inline code, headings, lists, code blocks, tables and links.
   Tables are laid out in the monospace face with box-drawing dividers so columns line up inside Fleet's fixed-height lines.
   Your own messages are never reformatted. Copying gives the text as shown, without the marks.
+- **Message receipts.** A submitted message shows “Sent” while it awaits confirmation. “Read” is saved when Claude
+  echoes its message ID, Codex records the matching user message in the turn, or Antigravity completes the matching
+  prompt successfully. Codex accepting a follow-up into its queue leaves it “Sent.” Antigravity can replace a running
+  prompt with a follow-up, so Fleet waits for confirmation of the latest prompt.
 - **Pictures inline, loaded only while on screen.** Attached image files and local markdown images (`![alt](path)`) are drawn
   inside the conversation, scaled to fit without enlarging. Uploaded textures are capped at 1280 px on the longest side,
   and released as soon as they scroll off screen while keeping their natural dimensions so scrolling does not jump. Remote

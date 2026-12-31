@@ -216,3 +216,10 @@ Time from one turn of the main loop to the next while something moves, in runs t
 
 Without the usual backgrounds until the very end of a glide it is 6 to 8%, but then the text switches back to ClearType as it comes to rest. With no large box
 at all it is 2 to 3%, so that is the floor on this machine. Idle CPU stays at 0% and memory at 96 MB, 1 MB more than before.
+
+## Message receipts, 2026-12-31
+
+| Run | Private memory | CPU |
+|---|---|---|
+| Windows app, idle with a saved Read receipt, 10 seconds | 96 MB | 0.0% of one core |
+| Headless receipt script | 72 MB peak | 0.2 s |

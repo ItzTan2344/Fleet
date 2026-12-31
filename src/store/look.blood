@@ -83,6 +83,8 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "question", kind: .Card, about: "a question from the agent" }
         PartInfo { name: "usage_panel", kind: .Card, about: "the open usage panel" }
         PartInfo { name: "popup", kind: .Card, about: "the pop-ups for models and chats" }
+        PartInfo { name: "sent_receipt", kind: .Text, about: "status of a message awaiting confirmation", labels: true }
+        PartInfo { name: "read_receipt", kind: .Text, about: "status of a message the agent confirmed", labels: true }
         PartInfo { name: "your_message", kind: .Line, about: "lines you wrote" }
         PartInfo { name: "agent_message", kind: .Line, about: "lines the agent wrote" }
         PartInfo { name: "heading", kind: .Line, about: "headings in replies" }

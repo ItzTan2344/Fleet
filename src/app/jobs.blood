@@ -257,7 +257,11 @@ fn copy_made(mut s: State, mut runs: Vec<Run>, id: str, trouble: str) needs { st
             let from = said.len()
             while from > 0 && said[from - 1].who is .You { from -= 1 }
             let text = std.text.join([with_files(said[i].text, said[i].files, said[i].chats) for i in from..said.len()], "\n\n")
-            why = deliver(mut s, mut runs, id, text, [], [])
+            let receipts: Vec<str> = []
+            for i in from..said.len() {
+                if said[i].receipt is .Sent(receipt) { receipts.push(receipt.clone()) }
+            }
+            why = deliver(mut s, mut runs, id, text, receipts)
             if why.is_empty() { return }
         }
     }
