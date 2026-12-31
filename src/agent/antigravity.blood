@@ -228,11 +228,8 @@ priv fn bucket_used(row: std.json.Value) -> Option<u64> {
 }
 
 priv fn reset_time(row: std.json.Value) -> u64 {
-    let s = fleet.agent.text_at(row, "reset_time")
-    if !s.is_empty() {
-        if (try std.time.parse_rfc3339(s)) is .Ok(t) && t.ns > 0 { return (t.ns / 1000000000).to_u64() }
-    }
-    fleet.agent.u64_at(row, "resetsAt")
+    let at = fleet.agent.time_at(row, "reset_time")
+    if at > 0 { at } else { fleet.agent.u64_at(row, "resetsAt") }
 }
 
 /// Reads the response that ends a reply.

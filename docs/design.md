@@ -188,7 +188,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   `usage_update` (where a sharp drop in used tokens also marks a shortened chat) and reports account quota through
   `agy usage --json`. Fleet never reads a login. Fullness sits in the message box toolbar, shortened memory sits as a
   notice inside the conversation, and per-agent usage lives in a collapsible footer in the sidebar (also opened by
-  `/usage`).
+  `/usage`). Replies only report limits as they go, so Fleet also asks each agent when it opens and when the panel
+  opens: a short-lived `claude` with `get_usage`, `codex app-server` with `account/rateLimits/read`, and `agy usage
+  --json`. None of them costs a message. At start-up only agents with saved limits are asked, and one that has not
+  answered after 30 seconds is ended.
 
 ## Bigger tools
 

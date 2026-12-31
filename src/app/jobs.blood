@@ -30,7 +30,12 @@ struct Job {
     task: Task
     child: std.sys.PipeChild
     buf: std.bytes.Bytes
+    /// `now_sec` when it started.
+    since: u64
 }
+
+/// Seconds an agent gets to report its usage. Blood does not apply a command's own time limit while Fleet only polls.
+const USAGE_WAIT: u64 = 30
 
 const WINDOWS_FORMS: str = r"[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $front = New-Object Windows.Forms.Form -Property @{ TopMost = $true }; "
 
@@ -75,7 +80,7 @@ fn has_branch(folder: str, branch: str) -> bool needs { std.sys.Process } {
 /// Starts a program and remembers what it is for. Returns whether that worked.
 fn start_job(mut s: State, mut jobs: Vec<Job>, task: Task, cmd: std.sys.Command) -> bool needs { std.sys.Process } {
     let child = try { std.sys.spawn_stdin(cmd)? } catch { e => { s.note = "Could not start ${cmd.program}: ${e}"; return false } }
-    jobs.push_linear(Job { task: task.clone(), child, buf: std.bytes.Bytes.new() })
+    jobs.push_linear(Job { task: task.clone(), child, buf: std.bytes.Bytes.new(), since: s.now_sec })
     s.jobs += 1
     true
 }
@@ -87,13 +92,38 @@ fn pick_folder(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
 
 fn is_attaching(jobs: Vec<Job>) -> bool { jobs.find_index({ j => j.task is .Attach(_) }) is .Some(_) }
 
-fn refresh_antigravity_usage(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
-    if jobs.find_index({ j => j.task is .Usage(.Antigravity) }) is .Some(_) { return }
-    let cmd = std.sys.command("agy")
-    cmd.stderr = .MergeStdout
-    cmd.timeout_ns = 30000000000
-    for a in ["usage", "--json"] { std.sys.arg(mut cmd, a) }
-    if start_job(mut s, mut jobs, .Usage(.Antigravity), cmd) { s.usage_refreshing = true }
+/// Asks the agents themselves for their current limits, whether or not one of their chats is running. With
+/// `shown_only`, just those Fleet shows saved limits for.
+fn refresh_usage(mut s: State, mut jobs: Vec<Job>, shown_only: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    s.now_sec = now_unix()
+    for kind in fleet.agent.KINDS {
+        if shown_only && !(s.lib.usage_of(kind) is .Some(u) && !u.limits.is_empty()) { continue }
+        if jobs.find_index({ j => j.task is .Usage(k) && k == kind }) is .Some(_) { continue }
+        ask_usage(mut s, mut jobs, kind)
+    }
+}
+
+fn ask_usage(mut s: State, mut jobs: Vec<Job>, kind: fleet.agent.Kind) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let missing = "Could not start ${kind.name()}"
+    let cmd = match kind {
+        .Claude => fleet.claude.usage_command(s.dir)
+        .Codex => fleet.codex.command() ?? { s.lib.set_usage(kind, [], missing); return }
+        .Antigravity => {
+            let agy = std.sys.command("agy")
+            agy.stderr = .MergeStdout
+            for a in ["usage", "--json"] { std.sys.arg(mut agy, a) }
+            agy
+        }
+    }
+    // An agent that is not installed is said in the panel, not over the chat.
+    let note = s.note.clone()
+    if !start_job(mut s, mut jobs, .Usage(kind), cmd) { s.note = note; s.lib.set_usage(kind, [], missing); return }
+    if kind is .Antigravity { s.usage_refreshing = true }
+    let at = jobs.len_linear() - 1
+    let ask = match kind { .Claude => fleet.claude.ASK_USAGE.clone(), .Codex => fleet.codex.ask_usage(), .Antigravity => "" }
+    if !ask.is_empty() { let _ = try jobs[at].child.write_all(ask) }
+    // Codex has to stay open until it has answered.
+    if !(kind is .Codex) { jobs[at].child.close_stdin() }
 }
 
 fn pick_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process } {
@@ -168,13 +198,15 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
         loop {
             let got = try { jobs[i].child.read_within(mut jobs[i].buf, 0)? } catch { e => { running = e.kind is .TimedOut; break } }
             if got == 0 { break }
+            if jobs[i].task is .Usage(.Codex) && fleet.codex.usage_answer(std.text.from_utf8_slice(jobs[i].buf.view_of()) ?? "").is_some() { jobs[i].child.close_stdin() }
         }
-        if running { i += 1; continue }
-        let Job { task, child, buf } = jobs.remove(i) ?? return
+        let late = running && jobs[i].task is .Usage(_) && s.now_sec > jobs[i].since + USAGE_WAIT
+        if running && !late { i += 1; continue }
+        let Job { task, child, buf, since: _ } = jobs.remove(i) ?? return
         s.jobs -= 1
         // A changed file can hold any bytes.
         let said = buf.into_str_lossy().trim().clone()
-        let ok = try { child.close_exit()? is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+        let ok = if late { child.abort(); false } else { try { child.close_exit()? is .Code { code: 0 } } catch { std.sys.IoError { .. } => false } }
         match task {
             .Folder => if !said.is_empty() { add_folder(mut s, said) }
             .Attach(id) => if s.lib.open == id {
@@ -189,7 +221,11 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
             .Link => ()
             .Usage(kind) => {
                 if kind is .Antigravity { s.usage_refreshing = false }
-                let limits = fleet.antigravity.parse_usage(said)
+                let limits = match kind {
+                    .Claude => fleet.claude.parse_usage(said)
+                    .Codex => fleet.codex.usage_answer(said) ?? []
+                    .Antigravity => fleet.antigravity.parse_usage(said)
+                }
                 let note = if !limits.is_empty() { "" }
                     else { fleet.store.short(fleet.antigravity.usage_note(said, ok), 80) }
                 s.lib.set_usage(kind, limits, note)
