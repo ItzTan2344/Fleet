@@ -1147,6 +1147,7 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     v.col("main", ui.Box { h: .Fill, gap: gap_of(t, "main"), align: .Center, style }) { mut v =>
         if s.open_chat() is .Some((p, _, at)) {
             arrange(s, "main", w, h, mut v)
+            v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Panel(!s.panel.open, s.panel.changes))
             v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
             if s.header is .Title { v.key(.F { n: 2u8 }, ui.Mods {}, .AskRename) }
             if s.chats[at].busy { v.key(.Escape, ui.Mods {}, .Stop) }
@@ -1218,6 +1219,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.row("drawer", ui.Box { h: .Fill, justify: .End, style: over }) { mut v =>
                 v.on_click(.Panel(false, false))
                 v.key(.Escape, ui.Mods {}, .Panel(false, false))
+                v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Panel(false, false))
                 project_panel(s, mut v)
             }
         }

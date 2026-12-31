@@ -93,6 +93,7 @@ enum Msg {
     /// Show all changes in the chat's folder, or the conversation again.
     ShowChanges(bool)
     Panel(bool, bool)
+    ResizePanel(f32, Option<f32>)
     Browse(str)
     Page(u64)
     Inspect(str)
@@ -430,7 +431,8 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
     if s.changes_open { show_changes(mut s, false); s.changes_due = true }
     if s.lib.open != id {
         s.changes = Changes {}
-        close_panel(mut s)
+        s.panel.at = 0
+        s.panel.names = []
         if !s.lib.open.is_empty() {
             let cur = s.draft.text()
             if !cur.is_empty() || !s.draft.files.is_empty() || !s.draft.chats.is_empty() {
@@ -1397,11 +1399,18 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             if !on { close_panel(mut s) }
             else {
                 let opening = !s.panel.open
-                s.panel = ProjectPanel { open: true, changes }
+                s.panel.open = true
+                s.panel.changes = changes
+                s.panel.at = 0
                 if changes { s.changes_due = true }
                 else { s.changes.rows = []; load_files(mut s, mut jobs); list_folder(mut s) }
                 if opening { s.picked = .None; rewrap(mut s) }
             }
+        }
+        .ResizePanel(width, grip) => {
+            s.panel.width = std.num.clamp<f32>(width, 250.0, std.num.max<f32>(panel_limit(s.settings.theme, s.width), 250.0))
+            s.panel.grip = grip
+            if grip.is_none() { s.picked = .None; rewrap(mut s) }
         }
         .RefreshPanel => {
             if s.panel.changes { s.changes_due = true }
@@ -1409,7 +1418,11 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         }
         .Page(at) => s.panel.at = at
         .Browse(path) => {
-            if path.is_empty() || path.ends_with("/") { s.panel.dir = path.clone(); list_folder(mut s) }
+            if path.ends_with("/") {
+                let key = "${s.mention.folder}/${path}"
+                if s.panel.expanded.remove(key).is_none() { s.panel.expanded.insert(key, true) }
+                list_folder(mut s)
+            }
             else if !s.mention.folder.is_empty() {
                 attach(mut s, "${s.mention.folder}\\${path.replace("/", "\\")}")
                 if !docked(s, s.width) { close_panel(mut s) }

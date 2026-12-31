@@ -390,10 +390,13 @@ test "project panel groups folders once and keeps nested files out of the root" 
     s.mention.files = ["a.txt", "src/b.txt", "src/lib/c.txt", "src/a.txt"]
     list_folder(mut s)
     assert s.panel.names == ["src/", "a.txt"]
-    s.panel.dir = "src/"
+    s.panel.expanded.insert("/src/", true)
     s.panel.at = PAGE_SIZE
     list_folder(mut s)
-    assert s.panel.at == 0 && s.panel.names == ["lib/", "a.txt", "b.txt"]
+    assert s.panel.at == 0 && s.panel.names == ["src/", "src/lib/", "src/a.txt", "src/b.txt", "a.txt"]
+    s.mention.folder = "elsewhere"
+    list_folder(mut s)
+    assert s.panel.names == ["src/", "a.txt"]
 }
 
 test "mentioning files with @ finds tokens, ranks matches, walks non-git folders, and attaches picked files" {
@@ -530,6 +533,8 @@ test "settling moves a chat at rest into the database, and restoring brings it b
 }
 
 test "changes are read per file, with odd lines, binary files and a cut end" {
+    let (marked, _) = parse_changes("main\n:000000 100644 0000000 1234567 A\ta\n:100644 100644 1234567 7654321 M\tb\n:100644 000000 1234567 0000000 D\tc\n1\t0\ta\n1\t0\tb\n0\t1\tc")
+    assert marked.rows[0].status == "A" && marked.rows[1].status == "M" && marked.rows[2].status == "D"
     let (none, _) = parse_changes("")
     assert none.base == "" && none.files == 0
     let (c, files) = parse_changes("origin/main\n2\t1\tsrc/a b.txt\n-\t-\tx.png\n1\t0\tlate.txt\n\ndiff --git a/src/a b.txt b/src/a b.txt\nindex 1..2 100644\n--- a/src/a b.txt\n+++ b/src/a b.txt\n@@ -1,2 +1,3 @@\n--- old\n+diff --git a/fake b/fake\n+\tnew\r\n\ndiff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ")

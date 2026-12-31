@@ -8,6 +8,12 @@ wait
 expect inner/
 click inner/
 expect a.txt
+click inner/
+expect-not a.txt
+click inner/
+expect Resize sidebar (280 px)
+drag 817 280 843 280
+expect Resize sidebar (254 px)
 click a.txt
 click Close panel
 expect a.txt
@@ -15,6 +21,7 @@ say litter
 wait
 click Files
 wait
+expect a.txt
 shot files.png
 click Changes
 wait
@@ -25,5 +32,17 @@ wait
 expect +work in progress
 key Escape
 expect You said: litter
-click Close panel
+key Ctrl+b
 expect-not Review litter.txt
+key Ctrl+b
+wait
+expect Review litter.txt
+click New chat in
+wait
+expect Resize sidebar (254 px)
+expect Review litter.txt
+click Files
+wait
+expect a.txt
+click Close panel
+expect-not Resize sidebar
