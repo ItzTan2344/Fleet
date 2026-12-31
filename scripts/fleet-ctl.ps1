@@ -77,7 +77,7 @@ switch ($Action) {
         if ($val.StartsWith('@') -and $val.Length -gt 1) {
             $val = ([IO.File]::ReadAllText((Resolve-Path $val.Substring(1)).Path) -replace "[\r\n]+", ' ').Trim()
         }
-        $allowed = @('look', 'settings', 'clipboard', 'clipboard-files', 'clipboard-files-in-data', 'draft', 'open', 'project', 'project-in-data', 'say', 'resize', 'next-folder', 'next-files')
+        $allowed = @('look', 'settings', 'clipboard', 'clipboard-files', 'clipboard-files-in-data', 'draft', 'open', 'project', 'project-in-data', 'say', 'resize', 'scale', 'motion', 'next-folder', 'next-files')
         if ($allowed -notcontains $target) { throw "Unknown write target: $target" }
         $lines.Add("$target $val")
     }

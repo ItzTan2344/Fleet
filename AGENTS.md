@@ -66,7 +66,7 @@ GB. `check.ps1` takes one to two minutes, plus any wait, so give it time and do 
 - Agents in these runs are stand-ins from `src/fake`, which lists the words that make them use tools, fail, hang or
   crash. `drive.ps1 -Real` uses the signed-in agents, with full access and at real cost, so keep it to a short message
   in an empty project folder. Use it after changing how Fleet talks to an agent.
-- Headless runs support queued folder/file pickers (`next-folder`, `next-files`), headless clipboard text and files (`clipboard`, `clipboard-files`), dropped files (`drop`, `drop-in-data`), IME composition (`compose`, `commit`), window resizing (`resize`), hover/mouse movement (`hover`, `move`), and recorded link/folder opens (`expect-opened`). Only true idle CPU and OS-level shell launches require the real window. Start it with
+- Headless runs support queued folder/file pickers (`next-folder`, `next-files`), headless clipboard text and files (`clipboard`, `clipboard-files`), dropped files (`drop`, `drop-in-data`), IME composition (`compose`, `commit`), window resizing (`resize`), DPI backing scale (`scale 1x|2x`), animation ticking (`motion full|reduced|instant`, `tick MS`), hover/mouse movement (`hover`, `move`), and recorded link/folder opens (`expect-opened`). Only true idle CPU and OS-level shell launches require the real window. Start it with
   `.\fleet.exe --data build\try`, detached, or it holds the output pipe open and the script hangs. **Without
   `--data` it opens the user's real chats.** `scripts\measure.ps1 -Name fleet` measures it for `docs/measurements.md`.
 

@@ -32,10 +32,28 @@ linear struct App {
 struct Stage {
     w: ui.Scene<Msg>
     sh: ui.Window
+    /// Offscreen backing pixel scale (`Scale1x` or `Retina2x`).
+    scale: ui.BackingScale = .Scale1x
+    /// Motion preference for animations (`Full`, `Reduced`, or `Instant`).
+    motion: ui.MotionPref = .Reduced
+    /// Monotonic animation clock in nanoseconds for explicit `tick` commands.
+    anim_ns: u64 = 0
     /// How long each input, drawing each frame and handing it to the graphics card took since the last `timing`, in nanoseconds.
     inputs: Vec<u64> = []
     draws: Vec<u64> = []
     presents: Vec<u64> = []
+}
+
+fn scale_factor(s: ui.BackingScale) -> f32 {
+    match s { .Scale1x => 1.0, .Retina2x => 2.0 }
+}
+
+fn scale_name(s: ui.BackingScale) -> str {
+    match s { .Scale1x => "1x", .Retina2x => "2x" }
+}
+
+fn motion_name(m: ui.MotionPref) -> str {
+    match m { .Full => "full", .Reduced => "reduced", .Instant => "instant" }
 }
 
 fn App.close(move a: App) needs { std.sys.Process } {
@@ -116,7 +134,7 @@ fn quote_list(items: Vec<str>) -> str {
     "[${std.text.join(parts, ",")}]"
 }
 
-fn state_json(a: App) -> str {
+fn state_json(a: App, g: Stage) -> str {
     let s = a.s
     let open_project = ""
     let open_title = ""
@@ -145,7 +163,7 @@ fn state_json(a: App) -> str {
         projects.push("{\"path\":${fleet.agent.quote(proj.path)},\"name\":${fleet.agent.quote(proj.name())},\"chats\":[${std.text.join(chats, ",")}]}")
     }
     let clip = s.own_clipboard ?? ""
-    let out = "{\"width\":${s.settings.window_width.to_i64()},\"height\":${s.settings.window_height.to_i64()},\"dir\":${fleet.agent.quote(s.dir)},\"note\":${fleet.agent.quote(s.note)},\"lookNote\":${fleet.agent.quote(s.look_note)},\"busy\":${s.any_busy()},\"jobs\":${s.jobs},\"agents\":${s.agents},\"closing\":${s.closing},\"quit\":${s.quit},\"openChatId\":${fleet.agent.quote(s.lib.open)},\"openProject\":${fleet.agent.quote(open_project)},\"openTitle\":${fleet.agent.quote(open_title)},\"openAgent\":${fleet.agent.quote(open_agent)},\"openModel\":${fleet.agent.quote(open_model)},\"openEffort\":${fleet.agent.quote(open_effort)},\"openFolder\":${fleet.agent.quote(open_folder)},\"draft\":{\"text\":${fleet.agent.quote(s.draft.text())},\"files\":${quote_list(s.draft.files)},\"chats\":${quote_list(s.draft.chats)},\"composing\":${fleet.agent.quote(s.draft.composing)},\"focused\":${s.draft.focused}},\"clipboard\":${fleet.agent.quote(clip)},\"clipboardFiles\":${quote_list(s.own_clipboard_files)},\"notices\":${quote_list(s.notices)},\"opened\":${quote_list(s.opened)},\"loadedImages\":${loaded_image_count(s)},\"ui\":{\"picker\":${s.picker},\"chatPicker\":${s.chat_picker},\"opener\":${s.opener},\"usageOpen\":${s.usage_open},\"changesOpen\":${s.changes_open},\"panelOpen\":${s.panel.open},\"searchOpen\":${s.search.open},\"fileViewOpen\":${s.file_view.is_open()}},\"projects\":[${std.text.join(projects, ",")}]}\n"
+    let out = "{\"width\":${s.settings.window_width.to_i64()},\"height\":${s.settings.window_height.to_i64()},\"scale\":${fleet.agent.quote(scale_name(g.scale))},\"motion\":${fleet.agent.quote(motion_name(g.motion))},\"animating\":${g.w.wants_frame()},\"dir\":${fleet.agent.quote(s.dir)},\"note\":${fleet.agent.quote(s.note)},\"lookNote\":${fleet.agent.quote(s.look_note)},\"busy\":${s.any_busy()},\"jobs\":${s.jobs},\"agents\":${s.agents},\"closing\":${s.closing},\"quit\":${s.quit},\"openChatId\":${fleet.agent.quote(s.lib.open)},\"openProject\":${fleet.agent.quote(open_project)},\"openTitle\":${fleet.agent.quote(open_title)},\"openAgent\":${fleet.agent.quote(open_agent)},\"openModel\":${fleet.agent.quote(open_model)},\"openEffort\":${fleet.agent.quote(open_effort)},\"openFolder\":${fleet.agent.quote(open_folder)},\"draft\":{\"text\":${fleet.agent.quote(s.draft.text())},\"files\":${quote_list(s.draft.files)},\"chats\":${quote_list(s.draft.chats)},\"composing\":${fleet.agent.quote(s.draft.composing)},\"focused\":${s.draft.focused}},\"clipboard\":${fleet.agent.quote(clip)},\"clipboardFiles\":${quote_list(s.own_clipboard_files)},\"notices\":${quote_list(s.notices)},\"opened\":${quote_list(s.opened)},\"loadedImages\":${loaded_image_count(s)},\"ui\":{\"picker\":${s.picker},\"chatPicker\":${s.chat_picker},\"opener\":${s.opener},\"usageOpen\":${s.usage_open},\"changesOpen\":${s.changes_open},\"panelOpen\":${s.panel.open},\"searchOpen\":${s.search.open},\"fileViewOpen\":${s.file_view.is_open()}},\"projects\":[${std.text.join(projects, ",")}]}\n"
     out
 }
 
@@ -201,7 +219,7 @@ fn resize_stage(mut a: App, mut g: Stage, w: f32, h: f32) needs { std.sys.Host, 
     a.s.fill = ui.ImageId.none()
     a.s.fill_color = ""
     g.sh.close()
-    let sh = ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: .Scale1x })
+    let sh = ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: g.scale })
     if !sh.is_open() { fail stuck("Could not resize offscreen surface to ${w.to_i64()} x ${h.to_i64()}") }
     let _ = sh.font(FACE_ITALIC, ITALIC_FONT, 0u8)
     let _ = sh.font(FACE_BOLD_ITALIC, BOLD_ITALIC_FONT, 0u8)
@@ -466,6 +484,34 @@ fn follow(mut a: App, mut g: Stage, raw_line: str) needs { std.sys.Host, ui.Wind
             let n = numbers(rest, 2)?
             resize_stage(mut a, mut g, n[0], n[1])?
         }
+        "scale" => {
+            let next: ui.BackingScale = match std.text.lower(rest) {
+                "1x" | "1" | "1.0" => .Scale1x
+                "2x" | "2" | "2.0" => .Retina2x
+                _ => fail stuck("scale must be 1x or 2x, got: ${rest}")
+            }
+            g.scale = next
+            resize_stage(mut a, mut g, a.s.settings.window_width, a.s.settings.window_height)?
+        }
+        "motion" => {
+            let pref: ui.MotionPref = match std.text.lower(rest) {
+                "full" => .Full
+                "reduced" => .Reduced
+                "instant" => .Instant
+                _ => fail stuck("motion must be full, reduced, or instant, got: ${rest}")
+            }
+            g.motion = pref
+            g.w.prefer(pref)
+            paint(mut a.s, mut g)
+        }
+        "tick" => {
+            let ms = if rest.is_empty() { 16.0f32 } else { numbers(rest, 1)?[0] }
+            if ms <= 0.0 { fail stuck("tick milliseconds must be positive") }
+            if g.anim_ns < g.w.now_ns { g.anim_ns = g.w.now_ns }
+            if g.anim_ns == 0 { g.anim_ns = 1000000000 }
+            g.anim_ns += (ms * 1000000.0).to_u64()
+            feed(mut a, mut g, .Tick { now_ns: g.anim_ns })
+        }
         "expect-order" => {
             let all = seen(g)
             let names = rest.split(" | ")
@@ -570,7 +616,7 @@ fn follow(mut a: App, mut g: Stage, raw_line: str) needs { std.sys.Host, ui.Wind
         }
         "show" => write_out(screen(g))?
         "show-json" => write_out(screen_json(g))?
-        "state" => write_out(state_json(a))?
+        "state" => write_out(state_json(a, g))?
         "transcript" => write_out(transcript_json(a))?
         "read-clipboard" => write_out("${a.s.own_clipboard ?? ""}\n")?
         "read-look" => {
@@ -592,10 +638,11 @@ fn follow(mut a: App, mut g: Stage, raw_line: str) needs { std.sys.Host, ui.Wind
             let parts: Vec<str> = []
             for p in rest.split(" ") { if !p.is_empty() { parts.push(p.clone()) } }
             if parts.len() < 5 { fail stuck("usage: shot-region X Y W H FILE.png") }
-            let rx = (std.num.parse_u64(parts[0]) ?? fail stuck("Not a number: ${parts[0]}")).to_u32()
-            let ry = (std.num.parse_u64(parts[1]) ?? fail stuck("Not a number: ${parts[1]}")).to_u32()
-            let rw = (std.num.parse_u64(parts[2]) ?? fail stuck("Not a number: ${parts[2]}")).to_u32()
-            let rh = (std.num.parse_u64(parts[3]) ?? fail stuck("Not a number: ${parts[3]}")).to_u32()
+            let sc = scale_factor(g.scale)
+            let rx = ((std.num.parse_f64(parts[0]) ?? fail stuck("Not a number: ${parts[0]}")).to_f32() * sc).to_u32()
+            let ry = ((std.num.parse_f64(parts[1]) ?? fail stuck("Not a number: ${parts[1]}")).to_f32() * sc).to_u32()
+            let rw = ((std.num.parse_f64(parts[2]) ?? fail stuck("Not a number: ${parts[2]}")).to_f32() * sc).to_u32()
+            let rh = ((std.num.parse_f64(parts[3]) ?? fail stuck("Not a number: ${parts[3]}")).to_f32() * sc).to_u32()
             let path = std.text.join(parts[4..parts.len()].to_vec(), " ")
             shot_rect(g, whole(a.s.dir, path), rx, ry, rw, rh)?
         }
@@ -607,10 +654,11 @@ fn follow(mut a: App, mut g: Stage, raw_line: str) needs { std.sys.Host, ui.Wind
             let all = seen(g)
             let e = all[find(all, label) ?? fail stuck("Not on screen: ${label}")].clone()
             let pad = 4.0f32
-            let rx = std.num.max<f32>(0.0, e.x - pad).to_u32()
-            let ry = std.num.max<f32>(0.0, e.y - pad).to_u32()
-            let rw = std.num.max<f32>(1.0, e.w + pad * 2.0).to_u32()
-            let rh = std.num.max<f32>(1.0, e.h + pad * 2.0).to_u32()
+            let sc = scale_factor(g.scale)
+            let rx = (std.num.max<f32>(0.0, e.x - pad) * sc).to_u32()
+            let ry = (std.num.max<f32>(0.0, e.y - pad) * sc).to_u32()
+            let rw = (std.num.max<f32>(1.0, e.w + pad * 2.0) * sc).to_u32()
+            let rh = (std.num.max<f32>(1.0, e.h + pad * 2.0) * sc).to_u32()
             shot_rect(g, whole(a.s.dir, path), rx, ry, rw, rh)?
         }
         _ => fail stuck("Unknown command: ${line}")

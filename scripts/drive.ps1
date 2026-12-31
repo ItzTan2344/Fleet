@@ -24,6 +24,9 @@ One command per line, # starts a comment:
   click TEXT | double-click TEXT  click or double-click the thing on screen with this text
   click-at X Y | double-click-at X Y | drag X Y X2 Y2 | wheel X Y DY [DX]   negative DY scrolls up
   resize W H              resize the offscreen window
+  scale 1x | 2x           switch offscreen backing pixel scale (1x or 2x Retina)
+  motion full|reduced|instant  set animation preference (default: reduced)
+  tick [MS]               advance the UI animation clock by MS milliseconds (default: 16)
   wait [SECONDS]          until no agent is replying, 60 at most unless given
   sleep SECONDS
   close                   close the window. If that ends Fleet, it starts again with the same data

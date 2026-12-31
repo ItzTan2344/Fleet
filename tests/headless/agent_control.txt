@@ -66,3 +66,13 @@ read-look
 # Targeted captures: cropped region and element screenshot.
 shot-region 0 0 320 200 region.png
 shot-element send_btn.png Send
+
+# Retina 2x backing scale + full motion animation ticking.
+scale 2x
+motion full
+tick 16
+tick 32
+state
+shot-element send_btn_2x.png Send
+scale 1x
+motion reduced
