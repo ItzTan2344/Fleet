@@ -4,3 +4,5 @@
 *.pdb
 # Local session notes
 .remember/
+# Local rebuild shortcut
+/REBUILD.bat
