@@ -14,8 +14,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Files, not a database, for chats in use.** `library.json` lists projects and chats, and each chat has its own file, so opening
   Fleet reads one conversation. Writes replace the whole file at once. A damaged file is renamed, never overwritten.
 - **One Claude per chat, kept ready for a while.** Starting Claude takes about 4 s, and a running one answers in
-  about 1.5 s. It stays for 5 idle minutes and then closes to free its memory. The next message resumes the
-  same session. Changing the model also restarts it.
+  about 1.5 s. It stays for 5 idle minutes (`keep_ready_minutes`) and then closes to free its memory. Fleet also caps
+  kept-ready agents (`max_ready_agents`, default 2) by closing the oldest idle non-open agent first whenever starting
+  or finishing a reply would exceed the cap; working agents are never closed. The next message resumes the same
+  session. Changing the model also restarts it.
 - **Replies continue in the background.** Switching chats does not stop them.
 - **✓ marks a chat whose reply ended while another was open.** It is saved with the list, so it survives a restart, and opening
   the chat clears it.

@@ -1,0 +1,37 @@
+# At most max_ready_agents (default 2) idle agents stay running; working agents are never evicted.
+project src
+say first chat
+wait 20
+expect You said: first chat
+expect-agents 1
+
+click New chat in
+say second chat
+wait 20
+expect You said: second chat
+expect-agents 2
+
+# A third chat evicts the oldest idle agent before starting, keeping the count at 2.
+click New chat in
+say third chat
+wait 20
+expect You said: third chat
+expect-agents 2
+
+# Returning to the evicted first chat restarts it seamlessly and still stays within the cap.
+click first chat
+say back again
+wait 20
+expect You said: back again
+expect-agents 2
+
+# Three concurrent replies all run without evicting working agents, then trim back to 2 once idle.
+say stream
+click second chat
+say stream
+click third chat
+say stream
+sleep 0.5
+expect-agents 3
+wait 20
+expect-agents 2

@@ -30,7 +30,7 @@ One command per line, # starts a comment:
   wait [SECONDS]          until no agent is replying, 60 at most unless given
   sleep SECONDS
   close                   close the window. If that ends Fleet, it starts again with the same data
-  expect TEXT | expect-not TEXT | expect-clipboard TEXT | expect-images N     \n in the clipboard text is a line break
+  expect TEXT | expect-not TEXT | expect-clipboard TEXT | expect-images N | expect-agents N     \n in the clipboard text is a line break
   expect-notice TEXT      consume the next notification before it is sent to Windows
   expect-opened TEXT      consume an intercepted link, folder or page open matching TEXT
   expect-file FOLDER | expect-missing FOLDER     whether a folder in the data folder holds anything

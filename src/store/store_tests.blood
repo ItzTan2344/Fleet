@@ -35,9 +35,11 @@ test "settings are written once and may be partial" {
         std.sys.Fs.write_atomic("d/settings.json", "{\"theme\":{\"primary\":\"#ff0000\"}}")?
         let s = fleet.store.load_settings("d")?
         assert s.theme.primary == "#ff0000" && s.theme.font_size == 14.0 && s.models == fleet.store.Settings {}.models
+        assert s.max_ready_agents == 2
         assert s.models_of(.Codex) == s.codex_models
-        std.sys.Fs.write_atomic("d/settings.json", "{\"codex_models\":[]}")?
-        assert fleet.store.load_settings("d")?.models_of(.Codex) == s.codex_models
+        std.sys.Fs.write_atomic("d/settings.json", "{\"codex_models\":[],\"max_ready_agents\":0}")?
+        let zero = fleet.store.load_settings("d")?
+        assert zero.models_of(.Codex) == s.codex_models && zero.max_ready_agents == 0
         // Chats saved before there was a choice of agent belong to Claude.
         std.sys.Fs.write_atomic("d/library.json", "{\"projects\":[{\"path\":\"p\",\"chats\":[{\"id\":\"a\",\"model\":\"opus\",\"started\":true}]}]}")?
         assert fleet.store.load_library("d")?.projects[0].chats[0].agent is .Claude
