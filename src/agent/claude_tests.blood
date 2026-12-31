@@ -59,3 +59,22 @@ test "reads compaction, context fullness and rate limits" {
     assert fleet.claude.parse(r##"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.62,"resetsAt":1798552800,"status":"allowed"},"seven_day":{"utilization":0.59,"resetsAt":1798812000,"status":"allowed"}}}}"##)
         == [.Usage([fleet.agent.Limit { label: "5h", used_pct: 62, resets_at: 1798552800 }, fleet.agent.Limit { label: "7d", used_pct: 59, resets_at: 1798812000 }])]
 }
+
+test "Claude: reads the answer to a usage request" {
+    let said = r##"{"type":"system","subtype":"hook_started"}
+{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"pro","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":2,"utilization_precise":1.8,"resets_at":"2026-12-31T09:20:00+00:00","limit_dollars":null},"seven_day":{"utilization":89,"utilization_precise":88.6,"resets_at":"2027-01-01T14:00:00+00:00"},"seven_day_opus":null}}}}"##
+    assert fleet.claude.parse_usage(said) == [
+        fleet.agent.Limit { label: "5h", used_pct: 2, resets_at: 1798708800 },
+        fleet.agent.Limit { label: "7d", used_pct: 89, resets_at: 1798812000 },
+    ]
+    assert fleet.claude.parse_usage(r##"{"type":"control_response","response":{"response":{"rate_limits_available":false,"rate_limits":null}}}"##) == []
+}
+
+test "Codex: reads the answer to a usage request, once it is there" {
+    let hello = r##"{"id":1,"result":{"userAgent":"fleet"}}"##
+    let answer = r##"{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1798709195},"secondary":null}}}"##
+    assert fleet.codex.usage_answer(hello) is .None
+    assert fleet.codex.usage_answer("${hello}\n${answer}")
+        == .Some([fleet.agent.Limit { label: "5h", used_pct: 0, resets_at: 1798709195 }])
+    assert fleet.codex.usage_answer(r##"{"id":2,"error":{"message":"not signed in"}}"##) == .Some([])
+}

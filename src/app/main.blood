@@ -748,15 +748,6 @@ fn now_unix() -> u64 needs { std.sys.Clock } {
     if sec > 0 { sec.to_u64() } else { 0 }
 }
 
-fn refresh_usage(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Clock } {
-    s.now_sec = now_unix()
-    for i in 0..runs.len_linear() {
-        let req = runs[i].link.ask_usage()
-        if !req.is_empty() { let _ = try runs[i].child.write_all(req) }
-    }
-    refresh_antigravity_usage(mut s, mut jobs)
-}
-
 fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let id = s.lib.open.clone()
     let text = s.draft.text().trim().clone()
@@ -764,7 +755,7 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
     let chats = chat_labels(s.lib, s.draft.chats)
     if text == "/usage" && files.is_empty() && chats.is_empty() {
         s.usage_open = true
-        refresh_usage(mut s, mut runs, mut jobs)
+        refresh_usage(mut s, mut jobs, false)
         let _ = s.drafts.remove(id)
         s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
         return
@@ -1285,8 +1276,8 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
             cmds.focus(draft_id())
         }
         .DetachChat(i) => { if i < s.draft.chats.len() { let _ = s.draft.chats.remove(i) ?? "" }; cmds.focus(draft_id()) }
-        .Usage(on) => { s.usage_open = on; s.now_sec = now_unix(); if on { refresh_usage(mut s, mut runs, mut jobs) } }
-        .RefreshUsage => refresh_usage(mut s, mut runs, mut jobs)
+        .Usage(on) => { s.usage_open = on; s.now_sec = now_unix(); if on { refresh_usage(mut s, mut jobs, false) } }
+        .RefreshUsage => refresh_usage(mut s, mut jobs, false)
         .OwnCopy => { choose_copy(mut s); cmds.focus(draft_id()) }
         .Attach => { pick_files(mut s, mut jobs); cmds.focus(draft_id()) }
         .Dropped(paths) => {
@@ -1413,6 +1404,7 @@ pub fn main() -> u8 {
         defer runs.drain_with({ move run => run.child.abort() })
         let jobs = Vec.new_linear<Job>()
         defer jobs.drain_with({ move j => j.child.abort() })
+        refresh_usage(mut s, mut jobs, true)
         if s.draft.doc.len() > 0 { send(mut s, mut runs, mut jobs) }
         if s.changes_due { read_changes(mut s, mut jobs) }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()

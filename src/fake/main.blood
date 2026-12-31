@@ -371,6 +371,10 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
 priv fn hear(k: fleet.agent.Kind, line: str, mut open: bool, mut last: str, mut mcp_cmd: str, mut mcp_args: Vec<str>, mut effort: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.FsSys, std.sys.Process } fails { std.sys.IoError } {
     let v = std.json.decode_value_bytes(line, 100) ?? return true
     if k is .Claude {
+        if line.contains("\"get_usage\"") {
+            put("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"usage\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":2,\"resets_at\":null},\"seven_day\":{\"utilization\":89,\"resets_at\":null}}}}}\n")?
+            return true
+        }
         if fleet.agent.text_at(v, "type") == "control_request" { put(end_line(k, "", "stopped"))?; return true }
         if fleet.agent.text_at(v, "type") == "control_response" {
             let given = fleet.agent.at(fleet.agent.at(fleet.agent.at(fleet.agent.at(v, "response"), "response"), "updatedInput"), "answers")

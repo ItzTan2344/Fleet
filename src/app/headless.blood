@@ -222,12 +222,13 @@ fn pass(mut a: App, mut g: Stage, seconds: f32, replies: bool) needs { std.sys.H
 }
 
 /// Ends Fleet as closing the window does, and starts it again with the same data.
-fn restart(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+fn restart(mut a: App) needs { std.sys.Host } {
     save_all(mut a.s)
     while a.runs.len_linear() > 0 { stop(mut a.s, mut a.runs, 0) }
     loop { let j = a.jobs.pop_linear() ?? break; j.child.abort() }
     a.s = State { dir: a.s.dir.clone(), own_clipboard: a.s.own_clipboard.clone(), exe: a.s.exe.clone() }
     load(mut a.s)
+    refresh_usage(mut a.s, mut a.jobs, true)
 }
 
 /// Runs one line of a script.
@@ -357,6 +358,7 @@ pub fn headless() -> u8 needs { std.sys.Host, ui.WindowHost, std.os.Libc } {
     let (w, h) = (s.settings.window_width, s.settings.window_height)
     let a = App { root: args[0].clone(), s, runs: Vec.new_linear<Run>(), jobs: Vec.new_linear<Job>() }
     defer a.close()
+    refresh_usage(mut a.s, mut a.jobs, true)
     let g = Stage { w: ui.Scene.open<Msg>(64, w, h), sh: ui.Window.open(w, h, "Fleet", .Dark, .Headless { scale: .Scale1x }) }
     defer g.sh.close()
     // Scripts and pictures show where things end up, not the way there.

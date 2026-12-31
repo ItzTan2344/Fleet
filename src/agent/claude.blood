@@ -80,6 +80,34 @@ priv fn rate_limits(info: std.json.Value) -> Vec<fleet.agent.Event> {
     if limits.is_empty() { [] } else { [.Usage(limits)] }
 }
 
+/// Asks for the account's current limits, which takes no message and costs nothing.
+pub const ASK_USAGE: str = "{\"type\":\"control_request\",\"request_id\":\"usage\",\"request\":{\"subtype\":\"get_usage\"}}\n"
+
+/// A Claude that only answers `ASK_USAGE`: without the user's hooks and MCP servers, and without saving a session.
+pub fn usage_command(folder: str) -> std.sys.Command {
+    let cmd = std.sys.command("claude")
+    cmd.cwd = folder.clone()
+    for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+              "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"] { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// Reads the answer to `ASK_USAGE`. Unlike `rate_limit_event`, it counts in percent and writes times as text.
+pub fn parse_usage(text: str) -> Vec<fleet.agent.Limit> {
+    let out: Vec<fleet.agent.Limit> = []
+    for line in text.lines() {
+        if !line.contains("\"type\":\"control_response\"") { continue }
+        let v = std.json.decode_value_bytes(line, 100) ?? continue
+        let limits = fleet.agent.at(fleet.agent.at(fleet.agent.at(v, "response"), "response"), "rate_limits")
+        for (key, label) in [("five_hour", "5h"), ("seven_day", "7d")] {
+            let w = fleet.agent.at(limits, key)
+            if fleet.agent.number_at(w, "utilization").is_empty() { continue }
+            out.push(fleet.agent.Limit { label: label.clone(), used_pct: std.num.min<u64>(fleet.agent.u64_at(w, "utilization"), 100), resets_at: fleet.agent.time_at(w, "resets_at") })
+        }
+    }
+    out
+}
+
 priv fn result(v: std.json.Value) -> fleet.agent.Event {
     if !fleet.agent.is_true(v, "is_error") { return .Done }
     for e in fleet.agent.items(fleet.agent.at(v, "errors")) { if e is .Str { value } { return .Failed(value.clone()) } }
