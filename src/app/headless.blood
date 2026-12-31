@@ -139,6 +139,7 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
                     if a.s.lib.find(a.s.lib.open) is .Some((p, c)) { a.s.note = "A headless run does not open ${folder_of(a.s.lib.projects[p], a.s.lib.projects[p].chats[c])}" }
                 }
                 else { update(mut a.s, mut a.runs, mut a.jobs, 0, move msg, mut cmds) }
+                sync_heights(mut a.s)
                 ui.dispatch_enqueue(mut g.w, move cmds)
                 next = steps.after_on(mut g.w)
             }
