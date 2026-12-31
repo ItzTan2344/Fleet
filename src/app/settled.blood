@@ -82,6 +82,7 @@ fn leave_chat(mut s: State) {
     s.picked = .None
     s.header = .Title
     s.changes = Changes {}
+    s.file_view = FileView {}
     close_panel(mut s)
     s.changes_open = false
 }

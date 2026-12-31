@@ -95,6 +95,8 @@ enum Msg {
     Panel(bool, bool)
     ResizePanel(f32, Option<f32>)
     Browse(str)
+    CloseFile
+    CopyFile
     Page(u64)
     Inspect(str)
     RefreshPanel
@@ -263,6 +265,7 @@ struct State {
     settled_rows: Vec<fleet.store.Settled> = []
     settled_most: u64 = 0
     panel: ProjectPanel = ProjectPanel {}
+    file_view: FileView = FileView {}
     /// What git says changed in the open chat's folder, and whether that is on screen instead of the conversation.
     changes: Changes = Changes {}
     changes_open: bool = false
@@ -429,6 +432,7 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
     s.header = .Title
     s.changes_due = true
     if s.changes_open { show_changes(mut s, false); s.changes_due = true }
+    if s.file_view.is_open() { close_file(mut s) }
     if s.lib.open != id {
         s.changes = Changes {}
         s.panel.at = 0
@@ -535,7 +539,7 @@ fn to_clipboard(mut s: State, host: u64, text: str) needs { ui.WindowHost } {
 /// Copies the code block that starts at `line`, or the reply below it as the agent wrote it.
 fn copy_block(mut s: State, host: u64, line: u64) needs { ui.WindowHost } {
     let at = s.chat_at(s.lib.open) ?? return
-    let chat = if s.changes_open { s.changes.view } else { s.chats[at].chat }
+    let chat = active_chat(s, at)
     if line >= chat.lines.len() { return }
     let text = if chat.lines[line].look is .Code {
         let last = line
@@ -1298,7 +1302,10 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
                 }
                 open(mut s, id)
                 cmds.focus(draft_id())
-            } else if s.changes_open { show_changes(mut s, false) }
+            } else {
+                if s.changes_open { show_changes(mut s, false) }
+                if s.file_view.is_open() { close_file(mut s) }
+            }
             if message is .Some(at) { jump_to_match(mut s, id, at, query, w, h) }
         }
         .AddProject => pick_folder(mut s, mut jobs)
@@ -1361,7 +1368,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         }
         .PickEnd => if s.picked is .Some(p) { s.picked = .Some(Picked { held: false, ..p }) }
         .Copy { from_line, from, to_line, to } => if s.chat_at(s.lib.open) is .Some(at) {
-            let text = if s.changes_open { s.changes.view.excerpt(from_line, from, to_line, to) } else { s.chats[at].chat.excerpt(from_line, from, to_line, to) }
+            let text = active_chat(s, at).excerpt(from_line, from, to_line, to)
             to_clipboard(mut s, host, text)
         }
         .OpenLink(target) => {
@@ -1414,7 +1421,10 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         }
         .RefreshPanel => {
             if s.panel.changes { s.changes_due = true }
-            else if !s.mention.loading { s.mention.folder = ""; load_files(mut s, mut jobs); list_folder(mut s) }
+            else {
+                if !s.mention.loading { s.mention.folder = ""; load_files(mut s, mut jobs); list_folder(mut s) }
+                if s.file_view.is_open() { let p = s.file_view.path.clone(); open_file(mut s, p) }
+            }
         }
         .Page(at) => s.panel.at = at
         .Browse(path) => {
@@ -1424,10 +1434,15 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
                 list_folder(mut s)
             }
             else if !s.mention.folder.is_empty() {
-                attach(mut s, "${s.mention.folder}\\${path.replace("/", "\\")}")
+                open_file(mut s, path)
                 if !docked(s, s.width) { close_panel(mut s) }
                 cmds.focus(draft_id())
             }
+        }
+        .CloseFile => { close_file(mut s); cmds.focus(draft_id()) }
+        .CopyFile => if !s.file_view.raw.is_empty() {
+            if copy_out(mut s, host, s.file_view.raw.clone()) { s.file_view.copied = true }
+            else { s.note = "Could not copy. Another app may be using the clipboard." }
         }
         .Inspect(path) => {
             if !docked(s, s.width) { close_panel(mut s) }

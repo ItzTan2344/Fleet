@@ -15,8 +15,17 @@ expect Resize sidebar (280 px)
 drag 817 280 843 280
 expect Resize sidebar (254 px)
 click a.txt
+expect inner/a.txt
+expect 1 │
+expect one
+shot file_view.png
+click Copy
+expect Copied
 click Close panel
-expect a.txt
+expect inner/a.txt
+click Back to chat
+expect-not a.txt
+expect-not inner/a.txt
 say litter
 wait
 click Files

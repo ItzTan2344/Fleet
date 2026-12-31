@@ -21,6 +21,7 @@ const LANDING: f32 = 8.0
 
 /// Whether this frame has `backdrop` in place of the usual backgrounds: the conversation is on its way somewhere.
 fn is_backed(s: State, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
+    if s.file_view.is_open() { return false }
     if s.fill.is_none() || s.fill_color != main_panel(s.settings.theme).background || !backdrop_fits(s.settings.theme) { return false }
     let (p, c, at) = s.open_chat() ?? return false
     let chat = if s.changes_open { s.changes.view } else { s.chats[at].chat }

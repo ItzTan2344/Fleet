@@ -399,6 +399,42 @@ test "project panel groups folders once and keeps nested files out of the root" 
     assert s.panel.names == ["src/", "a.txt"]
 }
 
+test "project panel file viewer reads text with line numbers, handles binary and images, and never attaches" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        s.mention.folder = "proj"
+        std.sys.Fs.make_dir_all("proj\\src")?
+        std.sys.write_text("proj\\src\\hello.txt", "alpha\nbeta\n")?
+        std.sys.write_text("proj\\empty.txt", "")?
+        std.sys.Fs.write("proj\\bin.dat", [0x89u8, 0x50u8, 0x00u8, 0x47u8])?
+
+        open_file(mut s, "src/hello.txt")
+        assert s.draft.files.is_empty()
+        assert s.file_view.is_open() && s.file_view.path == "src/hello.txt"
+        assert s.file_view.lines_count == 2 && s.file_view.raw == "alpha\nbeta\n"
+        assert s.file_view.view.lines.len() == 2
+        assert s.file_view.view.lines[0].text == " 1 │ alpha"
+        assert s.file_view.view.lines[1].text == " 2 │ beta"
+
+        open_file(mut s, "empty.txt")
+        assert s.file_view.notice == "Empty file."
+        assert s.file_view.view.lines.len() == 1
+
+        open_file(mut s, "bin.dat")
+        assert s.file_view.notice.starts_with("Binary file")
+        assert s.file_view.raw.is_empty()
+
+        open_file(mut s, "pic.png")
+        assert s.file_view.image && s.file_view.view.lines[0].look is .Image
+
+        open_file(mut s, "missing.txt")
+        assert s.file_view.notice == "Could not read missing.txt."
+
+        close_file(mut s)
+        assert !s.file_view.is_open() && s.file_view.raw.is_empty()
+    }
+}
+
 test "mentioning files with @ finds tokens, ranks matches, walks non-git folders, and attaches picked files" {
     provide { std.sys.MemFs } {
         assert mention_token("@", 1) == .Some((0, ""))
