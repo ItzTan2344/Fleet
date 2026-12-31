@@ -1,0 +1,78 @@
+# Full headless agent control: pickers, clipboard, IME, resize, hover, read, write, and targeted capture.
+
+# Queue a folder for the Add project button (simulates Windows folder picker).
+next-folder src
+click Add project
+expect Message Claude
+
+# Queue multiple files for the Attach files button (simulates Windows file picker).
+next-files MAP.md | README.md
+click Attach files
+expect MAP.md  ×
+expect README.md  ×
+click MAP.md  ×
+click README.md  ×
+expect-not MAP.md  ×
+
+# Headless clipboard: text write, read, and Ctrl+V paste.
+clipboard hello\nworld
+read-clipboard
+expect-clipboard hello\nworld
+key Ctrl+v
+expect world
+
+# Headless clipboard: file/image paste via Ctrl+V when text clipboard is empty.
+draft
+make-png pasted.png 32 32
+clipboard-files-in-data pasted.png
+key Ctrl+v
+expect pasted.png  ×
+click pasted.png  ×
+
+# Drop a file from the data folder.
+drop-in-data pasted.png
+expect pasted.png  ×
+click pasted.png  ×
+
+# IME composition (preedit) and commit.
+compose にほん
+expect にほん
+commit 日本語
+expect 日本語
+
+# Send a message with a link, wait for reply, and inspect state/transcript/screen.
+draft look at [the map](<MAP.md>)
+key Enter
+wait 10
+expect the map
+state
+show-json
+transcript
+
+# Intercepted link open is recorded and verifiable.
+click the map
+expect-opened link:MAP.md
+
+# Hover and pointer movement work without clicking.
+hover Send
+move 100 100
+
+# Resize the offscreen window and reload settings.json.
+resize 920 620
+settings {"window_width":960,"window_height":640}
+read-settings
+read-look
+
+# Targeted captures: cropped region and element screenshot.
+shot-region 0 0 320 200 region.png
+shot-element send_btn.png Send
+
+# Retina 2x backing scale + full motion animation ticking.
+scale 2x
+motion full
+tick 16
+tick 32
+state
+shot-element send_btn_2x.png Send
+scale 1x
+motion reduced

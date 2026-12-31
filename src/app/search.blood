@@ -60,14 +60,13 @@ fn search_id() -> ui.Id { ui.key("window").child("root").child("sidebar").child(
 fn jump_to_match(mut s: State, id: str, message: u64, query: str, w: f32, vp_h: f32) {
     if s.lib.open != id { return }
     let (p, c, at) = s.open_chat() ?? return
-    let chat = s.chats[at].chat
     let needle = std.text.lower(query.trim())
-    if message >= chat.messages.len() || !fleet.chat.matches_message(chat.messages[message], needle) { return }
-    let line = chat.match_line(message, needle) ?? return
+    if message >= s.chats[at].chat.messages.len() || !fleet.chat.matches_message(s.chats[at].chat.messages[message], needle) { return }
+    let line = s.chats[at].chat.match_line(message, needle) ?? return
     let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
     let t = s.settings.theme
-    let below: f32 = 0.0
-    for i in line..chat.lines.len() { below += row_height(s, chat, i, folder, w, t) }
+    sync_heights(mut s)
+    let below = chat_height_from(s, s.chats[at].chat, line, folder, w, t)
     s.up = std.num.max<f32>(below - chat_view_height(s, vp_h) + t.line_height, 0.0)
     s.picked = .None
     s.jumps += 1
@@ -102,7 +101,7 @@ fn search_sidebar(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
                 let settled = s.lib.find(hit.id).is_none()
                 let label = if settled { "↩ ${hit.title}" } else { hit.title.clone() }
                 let project = fleet.store.short(hit.project, 12)
-                let title = fleet.store.short(label, std.num.max<u64>(6, fits - std.num.min(fits, project.len())))
+                let title = fleet.store.short(label, std.num.max<u64>(6, fits - std.num.min(fits, project.len() + 3)))
                 row_item(mut v, if settled { "settled_row" } else { "chat_row" }, hit.id, "${title} · ${project}", t, hit.id == s.lib.open, t.padding,
                     msg)
             }

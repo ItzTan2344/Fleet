@@ -47,7 +47,7 @@ click New chat in
 expect New chat
 say copy me
 wait 10
-drag 304 118 700 122
+drag 304 140 700 144
 key Ctrl+c
 expect-clipboard You said: copy me
 click Delete

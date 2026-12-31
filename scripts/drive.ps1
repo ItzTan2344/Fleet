@@ -9,37 +9,71 @@ One command per line, # starts a comment:
   project FOLDER          add a project and open a chat in it
   repo NAME               make a small git project in the data folder, with a folder called inner
   project-in-data NAME    like project, for a folder in the data folder
+  next-folder PATH        queue a folder for the next Add project button click (also next-folder-in-data)
+  next-files P [| P2]     queue file(s) for the next Attach button click (also next-files-in-data)
   say TEXT                write a message and send it
-  attach FILE             add a file to the message, as the Attach button would
-  drop FILE               drop a file on the window
+  draft TEXT              replace the message box text (\n is a line break; empty clears it)
+  open CHAT_ID            open a chat by its ID
+  attach FILE [| F2]      add file(s) to the message, as the Attach button would (also attach-in-data)
+  drop FILE [| F2]        drop file(s) on the window (also drop-in-data)
+  clipboard TEXT          set the headless clipboard (\n is a line break)
+  clipboard-files P [| P2]  set file(s)/image(s) on the headless clipboard for Ctrl+V (also clipboard-files-in-data)
   type TEXT | key KEY     into whatever has the focus. Keys: Enter, Shift+Enter, Ctrl+c, Escape, Up, ...
-  click TEXT              the thing on screen with this text
-  click-at X Y | drag X Y X2 Y2 | wheel X Y DISTANCE     a negative distance scrolls up
+  compose TEXT | commit TEXT  IME composition preedit (empty clears) and composed text commit
+  hover TEXT | move X Y   move the pointer without clicking (for hover buttons and tooltips)
+  click TEXT | double-click TEXT  click or double-click the thing on screen with this text
+  click-at X Y | double-click-at X Y | drag X Y X2 Y2 | wheel X Y DY [DX]   negative DY scrolls up
+  resize W H              resize the offscreen window
+  scale 1x | 2x           switch offscreen backing pixel scale (1x or 2x Retina)
+  motion full|reduced|instant  set animation preference (default: reduced)
+  tick [MS]               advance the UI animation clock by MS milliseconds (default: 16)
   wait [SECONDS]          until no agent is replying, 60 at most unless given
   sleep SECONDS
   close                   close the window. If that ends Fleet, it starts again with the same data
   expect TEXT | expect-not TEXT | expect-clipboard TEXT | expect-images N | expect-agents N     \n in the clipboard text is a line break
-  expect-notice TEXT      consume the next notification before the foreground check
+  expect-notice TEXT      consume the next notification before it is sent to Windows
+  expect-opened TEXT      consume an intercepted link, folder or page open matching TEXT
   expect-file FOLDER | expect-missing FOLDER     whether a folder in the data folder holds anything
-  make-png PATH W H | attach-in-data PATH        create a test PNG in the data folder, or attach a file from it
+  make-png PATH W H       create a test PNG in the data folder
   fill COUNT              put sample messages in the open chat
   look JSON               change the look, as an agent editing look\look.json would
+  settings JSON           write settings.json, reload settings/look, and resize if window dimensions changed
   expect-order A | B | C  each of these is right of or below the one before it
   timing NAME             print how long each input, drawing each frame and the graphics card took since the last timing
-  show                    print everything on screen with its place
+  show | show-json        print everything on screen with its place (plain text or JSON)
+  state | transcript      print full app state or the open chat's messages as JSON
+  read-clipboard | read-look | read-settings  print the headless clipboard, look.json, or settings.json
   shot FILE.png           a picture of the window
+  shot-region X Y W H FILE.png   cropped picture of a rectangle
+  shot-element FILE.png TEXT     cropped picture of the element with TEXT
 Window size, colors and models come from settings.json in the data folder.
+Pass -Command "line1`nline2" to run inline commands without a file, or -Interactive for a line-by-line REPL.
 #>
-param([Parameter(Mandatory)][string]$Script, [string]$Data, [switch]$Real, [switch]$NoBuild, [int]$TimeoutSeconds = 120)
+param([string]$Script, [string]$Command, [switch]$Interactive, [string]$Data, [switch]$Real, [switch]$NoBuild, [int]$TimeoutSeconds = 120)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$file = (Resolve-Path $Script).Path
-$run = Join-Path $root "build\runs\$([IO.Path]::GetFileNameWithoutExtension($file))"
+if (-not $Script -and -not $Command -and -not $Interactive) { throw 'Pass a script path, -Command, or -Interactive.' }
 if (-not $NoBuild) { & "$PSScriptRoot\build.ps1" headless, fake; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+$name = if ($Script) { [IO.Path]::GetFileNameWithoutExtension($Script) } elseif ($Interactive) { 'repl' } else { 'inline' }
+$run = Join-Path $root "build\runs\$name"
 if ($Data) { New-Item -ItemType Directory -Force $Data | Out-Null; $run = (Resolve-Path $Data).Path }
 else {
     if (Test-Path $run) { Remove-Item -Recurse -Force $run }
     New-Item -ItemType Directory $run | Out-Null
+}
+if ($Interactive) {
+    $prevPath = $env:PATH
+    if (-not $Real) { $env:PATH = "$root\build\agents;$env:PATH" }
+    try { & "$root\build\headless.exe" $root $run '--repl'; exit $LASTEXITCODE }
+    finally { $env:PATH = $prevPath }
+}
+$tempScript = $null
+if ($Command) {
+    $tempScript = Join-Path $run '_inline.txt'
+    [IO.File]::WriteAllText($tempScript, $Command, (New-Object Text.UTF8Encoding $false))
+    $file = $tempScript
+} else {
+    $file = (Resolve-Path $Script).Path
 }
 $start = New-Object Diagnostics.ProcessStartInfo "$root\build\headless.exe", "`"$root`" `"$run`" `"$file`""
 $start.WorkingDirectory = $root

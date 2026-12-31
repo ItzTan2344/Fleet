@@ -31,10 +31,17 @@ fn refresh_look(mut s: State) needs { std.sys.Fs } {
 }
 
 /// Wraps every line in memory again, after the width or the look changed.
+fn active_chat(s: State, at: u64) -> fleet.chat.Chat {
+    if s.file_view.is_open() { s.file_view.view.clone() }
+    else if s.changes_open { s.changes.view.clone() }
+    else { s.chats[at].chat.clone() }
+}
+
 fn rewrap(mut s: State) {
     let wrap = s.wrap()
     for i in 0..s.chats.len() { s.chats[i].chat.set_wrap(wrap) }
     s.changes.view.set_wrap(wrap)
+    if s.file_view.is_open() { layout_file_view(mut s.file_view, wrap) }
 }
 
 /// The open chat: its project, its place there, and its place in memory.
@@ -62,13 +69,14 @@ fn is_shown(s: State, name: str) -> bool {
     let (p, c, at) = s.open_chat() ?? return false
     let info = s.lib.projects[p].chats[c]
     match name {
+        "explore" => !s.panel.open
         "changes" => s.changes_open || s.changes.files > 0 || (info.own_copy && !info.folder.is_empty())
         "bring_back" => s.changes_open && info.own_copy && !info.folder.is_empty() && !s.chats[at].is_working() && s.chats[at].question().is_none()
         "find_in_chat" => !s.chats[at].chat.messages.is_empty() && t.has("window", "sidebar")
         "settle" => !info.title.is_empty()
         "retry" => info.failed && !s.chats[at].busy
         "copy" => s.chats[at].chat.messages.is_empty()
-        "latest" => s.up > t.line_height * 2.0 && !s.changes_open
+        "latest" => s.up > t.line_height * 2.0 && !s.changes_open && !s.file_view.is_open()
         "context" => info.context_used > 0
         "stop" => s.chats[at].busy
         "send" => s.can_send(at)
@@ -231,8 +239,10 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
     let project = s.lib.projects[p]
     let info = project.chats[c]
     match name {
+        "conversation" if s.file_view.is_open() => file_viewer(s, folder_of(project, info), w, chat_view_height(s, h), mut v)
         "conversation" if !s.changes_open && s.chats[at].chat.messages.is_empty() => welcome(project.name(), info, w, chat_view_height(s, h), t, mut v)
-        "conversation" => conversation(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder_of(project, info), w, chat_view_height(s, h), mut v)
+        "conversation" if s.changes_open => conversation(s, s.changes.view, folder_of(project, info), w, chat_view_height(s, h), mut v)
+        "conversation" => conversation(s, s.chats[at].chat, folder_of(project, info), w, chat_view_height(s, h), mut v)
         "plan" => plan_card(s, info, s.chats[at], w, plan_height(s, info, s.chats[at], h), mut v)
         "question" => question_card(s, s.chats[at], info.agent.name(), w, question_height(s, s.chats[at], h), mut v)
         "composer" => composer(s, w, h, mut v)
@@ -242,7 +252,8 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
             let size = t.part("title").font_size ?? t.font_size
             let place = if info.own_copy { fleet.store.branch_of(info.id).len().to_f32() + 3.0 } else { 0.0 }
             // Leaves room for the project name, the branch and the buttons.
-            let room = if holder == "sidebar" { t.sidebar_width / (size * CHAR_WIDTH) - 4.0 } else { w / (size * CHAR_WIDTH) - 74.0 - place }
+            let header_w = std.num.max<f32>(content_width(s, v.vp().w) - side_width(t) - pads(t, "main").0 * 2.0, w)
+            let room = if holder == "sidebar" { t.sidebar_width / (size * CHAR_WIDTH) - 4.0 } else { header_w / (size * CHAR_WIDTH) - 74.0 - place }
             v.text("title", if info.title.is_empty() { "New chat" } else { fleet.store.short(info.title, std.num.max<f32>(room, 10.0).to_u64()) }, text_ink(mut v, t, "title", t.text, t.font_size, "semibold"))
         }
         "project" => {
@@ -253,6 +264,7 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
                 if holder != "header" || w >= NARROW { v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", text_ink(mut v, t, "project", t.muted, t.small_font_size, "regular")) }
             }
         }
+        "explore" => button(mut v, "explore", Sign { glyph: ICON_FOLDER }, "Files", w >= 760.0, t, false, wide, .Panel(true, false))
         "changes" => changes_button(s, w, mut v)
         "bring_back" => button(mut v, "bring_back", Sign {}, "Bring back", true, t, false, wide, .BringBack)
         "find_in_chat" => button(mut v, "find_in_chat", Sign { glyph: ICON_SEARCH }, "Find in chat", false, t, s.search.in_chat, wide, .FindInChat)

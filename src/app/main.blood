@@ -92,6 +92,14 @@ enum Msg {
     StayOpen
     /// Show all changes in the chat's folder, or the conversation again.
     ShowChanges(bool)
+    Panel(bool, bool)
+    ResizePanel(f32, Option<f32>)
+    Browse(str)
+    CloseFile
+    CopyFile
+    Page(u64)
+    Inspect(str)
+    RefreshPanel
     BringBack
     /// Open a pop-up beside the button that is here.
     PickerAt(Anchor)
@@ -241,6 +249,10 @@ struct State {
     height: f32 = 0.0
     /// Visible-only GPU image cache keyed by resolved local file path.
     images: Map<str, CachedImage> = Map.new()
+    /// Incremented whenever an image's cached natural dimensions change.
+    images_rev: u64 = 0
+    /// Prefix sums of line heights for the active conversation.
+    heights: HeightCache = HeightCache {}
     /// A tiny texture in the color of the main panel, and that color. See `backdrop.blood`.
     fill: ui.ImageId = ui.ImageId.none()
     fill_color: str = ""
@@ -258,6 +270,8 @@ struct State {
     settled_open: str = ""
     settled_rows: Vec<fleet.store.Settled> = []
     settled_most: u64 = 0
+    panel: ProjectPanel = ProjectPanel {}
+    file_view: FileView = FileView {}
     /// What git says changed in the open chat's folder, and whether that is on screen instead of the conversation.
     changes: Changes = Changes {}
     changes_open: bool = false
@@ -271,6 +285,10 @@ struct State {
     anchor: Anchor = Anchor {}
     /// Stands in for the system clipboard in a headless run, which must not touch what the user copied.
     own_clipboard: Option<str> = .None
+    /// Stands in for clipboard files/images in a headless run, pasted on Ctrl+V when text is empty.
+    own_clipboard_files: Vec<str> = []
+    /// External targets (links, folders, pages) requested to open during a headless run.
+    opened: Vec<str> = []
 }
 
 /// A running agent that belongs to one chat.
@@ -362,7 +380,7 @@ const PAUSE: u64 = 40000000
 
 fn scroll(mut s: State, dy: f32, most: f32) { s.up = std.num.clamp<f32>(std.num.min<f32>(s.up, most) - dy, 0.0, most) }
 
-fn State.wrap(s: State) -> u64 { wrap_for(s.settings.theme, s.width) }
+fn State.wrap(s: State) -> u64 { wrap_for(s.settings.theme, content_width(s, s.width)) }
 
 fn save_library(mut s: State) needs { std.sys.Fs } {
     try { fleet.store.save_library(s.dir, s.lib)? } catch { e => s.note = "Could not save: ${e}" }
@@ -430,8 +448,11 @@ fn open(mut s: State, id: str) needs { std.sys.Fs } {
     s.header = .Title
     s.changes_due = true
     if s.changes_open { show_changes(mut s, false); s.changes_due = true }
+    if s.file_view.is_open() { close_file(mut s) }
     if s.lib.open != id {
         s.changes = Changes {}
+        s.panel.at = 0
+        s.panel.names = []
         if !s.lib.open.is_empty() {
             let cur = s.draft.text()
             if !cur.is_empty() || !s.draft.files.is_empty() || !s.draft.chats.is_empty() {
@@ -519,7 +540,7 @@ fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Proc
 }
 
 fn copy_out(mut s: State, host: u64, text: str) -> bool needs { ui.WindowHost } {
-    if s.own_clipboard is .Some(_) { s.own_clipboard = .Some(text.clone()); return true }
+    if s.own_clipboard is .Some(_) { s.own_clipboard = .Some(text.clone()); s.own_clipboard_files.clear(); return true }
     ui.engine.host_clipboard_write(host, text)
 }
 
@@ -534,7 +555,7 @@ fn to_clipboard(mut s: State, host: u64, text: str) needs { ui.WindowHost } {
 /// Copies the code block that starts at `line`, or the reply below it as the agent wrote it.
 fn copy_block(mut s: State, host: u64, line: u64) needs { ui.WindowHost } {
     let at = s.chat_at(s.lib.open) ?? return
-    let chat = if s.changes_open { s.changes.view } else { s.chats[at].chat }
+    let chat = active_chat(s, at)
     if line >= chat.lines.len() { return }
     let text = if chat.lines[line].look is .Code {
         let last = line
@@ -554,7 +575,9 @@ fn edit_draft(mut s: State, mut jobs: Vec<Job>, host: u64, key: ui.KeyIn, mods: 
         }
         .Paste => {
             let text = paste_in(s, host) ?? ""
-            if !text.is_empty() { s.draft.paste(text) } else if s.own_clipboard is .None { paste_files(mut s, mut jobs) }
+            if !text.is_empty() { s.draft.paste(text) }
+            else if s.own_clipboard is .None { paste_files(mut s, mut jobs) }
+            else { for path in s.own_clipboard_files { attach(mut s, path) } }
         }
         _ => { let wrap = s.wrap(); s.draft.key(key, mods, wrap) }
     }
@@ -668,7 +691,7 @@ fn with_files(text: str, files: Vec<str>, chats: Vec<str>) -> str {
 }
 
 /// Hands a message to the chat's agent, starting that first when needed. Returns what went wrong, or nothing.
-fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, receipts: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let info = s.lib.projects[p].chats[c].clone()
     let effort = info.agent.effort_for(info.model, info.effort)
@@ -696,7 +719,7 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
     }
     let r = run_at(runs, id) ?? return "The agent is gone"
     let out = if fresh { runs[r].link.hello() } else { "" }
-    out.push(runs[r].link.send(with_files(text, files, chats)))
+    out.push(runs[r].link.send(text, receipts))
     try { runs[r].child.write_all(out)? } catch { e => {
         // `pump` ends a reply that was running, with what had still arrived.
         if !s.is_busy(id) { stop(mut s, mut runs, r) }
@@ -721,10 +744,11 @@ fn chat_labels(lib: fleet.store.Library, ids: Vec<str>) -> Vec<str> {
 }
 
 /// Adds a message to a chat and sends it, also while the agent is replying. Returns what went wrong, or nothing.
-fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str, files: Vec<str>, chats: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let (p, c) = s.lib.find(id) ?? return "This chat is gone"
     let at = s.chat_at(id) ?? return "This chat is not open"
     let info = s.lib.projects[p].chats[c].clone()
+    let receipt = try { std.Uuid.v4()?.text() } catch { e => return "Could not prepare the message: ${e}" }
     // Settling a chat removes its copy but not its branch.
     if info.own_copy && !(!info.folder.is_empty() && (std.sys.Fs.exists(info.folder) ?? false)) {
         // The message goes out once the copy is made, with any that follow until then.
@@ -734,12 +758,12 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
         let cmd = git(s.lib.projects[p].path, args)
         if !s.chats[at].busy && !start_job(mut s, mut jobs, .Copy(id.clone()), cmd) { return s.note.clone() }
     } else {
-        let why = deliver(mut s, mut runs, id, text, files, chats)
+        let why = deliver(mut s, mut runs, id, with_files(text, files, chats), [receipt.clone()])
         if !why.is_empty() { return why }
     }
     s.note = ""
     // Antigravity sends whole paragraphs and does not mark where one begins.
-    if s.chats[at].busy && !(info.agent is .Antigravity) { s.chats[at].chat.ask_into(text, files, chats) } else { s.chats[at].chat.ask_with_chats(text, files, chats) }
+    if s.chats[at].busy && !(info.agent is .Antigravity) { s.chats[at].chat.ask_into(text, files, chats, .Sent(receipt)) } else { s.chats[at].chat.ask_with_chats(text, files, chats, .Sent(receipt)) }
     s.chats[at].busy = true
     s.chats[at].failed = false
     save_chat(mut s, at)
@@ -754,7 +778,7 @@ fn post(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, text: str
 
 /// Answers the question on screen. Once all that were asked together have an answer, they go to the agent.
 /// Returns what went wrong, or nothing.
-fn answer(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, chosen: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn answer(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, chosen: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let at = s.chat_at(id) ?? return "This chat is not open"
     let ask = s.chats[at].asks[0].clone()
     let answers = s.chats[at].answers.clone()
@@ -781,7 +805,7 @@ fn answer(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, id: str, chosen:
     ""
 }
 
-fn choose(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, i: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn choose(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, i: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let id = s.lib.open.clone()
     let at = s.chat_at(id) ?? return
     let q = s.chats[at].question() ?? return
@@ -800,7 +824,7 @@ fn now_unix() -> u64 needs { std.sys.Clock } {
     if sec > 0 { sec.to_u64() } else { 0 }
 }
 
-fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let id = s.lib.open.clone()
     let text = s.draft.text().trim().clone()
     let files = s.draft.files.clone()
@@ -822,7 +846,11 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
         if !text.is_empty() || !files.is_empty() || !chats.is_empty() { chosen.push(with_files(text, files, chats)) }
         answer(mut s, mut runs, mut jobs, id, chosen)
     } else { post(mut s, mut runs, mut jobs, id, text, files, chats) }
-    if !why.is_empty() { s.note = why; return }
+    if !why.is_empty() {
+        if !s.is_busy(id) { s.alert(id, "Failed to continue") }
+        s.note = why
+        return
+    }
     let _ = s.drafts.remove(id)
     s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
     s.chat_picker = false
@@ -848,14 +876,18 @@ fn last_said(said: Vec<fleet.chat.Message>) -> (str, Vec<str>, Vec<str>) {
 }
 
 /// Sends the last message again after its reply failed. The failed attempt stays in the chat.
-fn try_again(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn try_again(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let id = s.lib.open.clone()
     let at = s.chat_at(id) ?? return
     if s.chats[at].busy { return }
     let (text, files, chats) = last_said(s.chats[at].chat.messages)
     if text.is_empty() && files.is_empty() && chats.is_empty() { return }
     let why = post(mut s, mut runs, mut jobs, id, text, files, chats)
-    if !why.is_empty() { s.note = why; return }
+    if !why.is_empty() {
+        s.alert(id, "Failed to continue")
+        s.note = why
+        return
+    }
     s.up = 0.0
 }
 
@@ -928,10 +960,12 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
     s.picked = .None
     let t = s.settings.theme
     let folder = if s.lib.find(s.lib.open) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
-    let w = chat_width(t, if s.width > 0.0 { s.width } else { s.settings.window_width })
-    let before = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
+    let w = chat_width(t, content_width(s, if s.width > 0.0 { s.width } else { s.settings.window_width }))
+    sync_heights(mut s)
+    let before = if s.changes_open { chat_total_height(s, s.changes.view, folder, w, t) } else { chat_total_height(s, s.chats[at].chat, folder, w, t) }
     if s.changes_open { s.changes.view.toggle(message) } else { s.chats[at].chat.toggle(message) }
-    let total = chat_total_height(s, if s.changes_open { s.changes.view } else { s.chats[at].chat }, folder, w, t)
+    sync_heights(mut s)
+    let total = if s.changes_open { chat_total_height(s, s.changes.view, folder, w, t) } else { chat_total_height(s, s.chats[at].chat, folder, w, t) }
     s.jumps += 1
     s.up = std.num.clamp<f32>(s.up + total - before, 0.0, std.num.max<f32>(total - view_h, 0.0))
 }
@@ -940,6 +974,12 @@ fn toggle(mut s: State, message: u64, view_h: f32) {
 fn State.step(s: State, id: str, name: str, input: str) -> str {
     let folder = if s.lib.find(id) is .Some((p, c)) { folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]) } else { "" }
     describe(name, input, folder)
+}
+
+fn State.alert(mut s: State, id: str, status: str) {
+    let (p, c) = s.lib.find(id) ?? return
+    let title = s.lib.projects[p].chats[c].title
+    s.notices.push("${status} — ${if title.is_empty() { "New chat" } else { title.clone() }}")
 }
 
 /// Applies one event to its chat. Returns whether the turn is over.
@@ -991,6 +1031,12 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             false
         }
         .Text(text) => { s.chats[at].chat.say(text); false }
+        .Read(ids) => {
+            for m in mut s.chats[at].chat.messages {
+                if m.receipt is .Sent(id) && ids.contains(id) { m.receipt = .Read }
+            }
+            false
+        }
         .Tool { id: tool, name, input } => {
             let text = s.step(id, name, input)
             s.chats[at].chat.tool(tool, text, input)
@@ -1014,7 +1060,7 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             false
         }
         .Ask { id: ask, questions } => {
-            s.notices.push("An agent has a question")
+            s.alert(id, "Needs your input")
             s.chats[at].asks.push(Asking { id: ask.clone(), questions: questions.clone() })
             false
         }
@@ -1045,15 +1091,19 @@ fn finish(mut s: State, id: str) needs { std.sys.Fs } {
     }
     let was_stopping = s.chats[at].stopping
     let was_failed = s.chats[at].failed
-    if !was_stopping && s.chats[at].busy && s.chats[at].asks.is_empty() {
-        s.notices.push(if was_failed { "Reply failed" } else { "Reply finished" })
+    if !was_stopping {
+        if was_failed { s.alert(id, "Failed to continue") }
+        else if s.chats[at].busy && s.chats[at].asks.is_empty() { s.alert(id, "Reply completed") }
     }
     s.chats[at].busy = false
     s.chats[at].since = 0
     s.chats[at].stopping = false
     s.chats[at].failed = false
     save_chat(mut s, at)
-    if id == s.lib.open { s.changes_due = true }
+    if id == s.lib.open {
+        s.changes_due = true
+        if !s.mention.open { clear_mention(mut s) }
+    }
     if s.lib.find(id) is .Some((p, c)) {
         let info = s.lib.projects[p].chats[c].clone()
         let failed = was_failed && !was_stopping
@@ -1119,6 +1169,7 @@ fn open_page_task(mut s: State, mut jobs: Vec<Job>, req: fleet.store.TaskRequest
     if !(std.sys.Fs.exists(path) ?? false) { task_err(s.dir, req.id, "Page not found: ${path}"); return }
     if s.own_clipboard is .Some(_) {
         s.note = "A headless run does not open pages: ${path}"
+        s.opened.push("page:${path}")
         let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: "headless" })
         return
     }
@@ -1188,7 +1239,7 @@ fn cancel_task(mut s: State, mut runs: Vec<Run>, req: fleet.store.TaskRequest) n
 }
 
 /// Delivers completed delegated task results to their parent chats once those parents are idle.
-fn flush_results(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn flush_results(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
     if s.pending_results.is_empty() { return }
     let pending = std.mem.replace(mut s.pending_results, [])
     let keep: Vec<PendingResult> = []
@@ -1232,7 +1283,7 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
                     if event is .Failed(_) && !runs[i].link.ready { ended = true }
                     if event is .Start { message, agent, own_copy } { start_chat(mut s, mut runs, mut jobs, id, message, agent, own_copy) }
                     // The chat may have left memory since its last reply.
-                    if event is .Resumed | .HelperTool { .. } { let _ = bring(mut s, id) }
+                    if event is .Resumed | .HelperTool { .. } | .Read(_) { let _ = bring(mut s, id) }
                     let done = event is .Done
                     if apply(mut s, id, event) { finish(mut s, id); runs[i].last_active = s.next_run_seq() }
                     if done && runs[i].link.kind is .Codex && s.lib.usage_of(.Codex) is .None {
@@ -1313,7 +1364,10 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
                 }
                 open(mut s, id)
                 cmds.focus(draft_id())
-            } else if s.changes_open { show_changes(mut s, false) }
+            } else {
+                if s.changes_open { show_changes(mut s, false) }
+                if s.file_view.is_open() { close_file(mut s) }
+            }
             if message is .Some(at) { jump_to_match(mut s, id, at, query, w, h) }
         }
         .AddProject => pick_folder(mut s, mut jobs)
@@ -1352,7 +1406,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .PointEnd => s.draft.held = false
         .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
         .Send => { send(mut s, mut runs, mut jobs); save_drafts(mut s) }
-        .Stop => stop_reply(mut s, mut runs)
+        .Stop => { stop_reply(mut s, mut runs); cmds.focus(draft_id()) }
         .Choose(i) => { choose(mut s, mut runs, mut jobs, i); cmds.focus(draft_id()) }
         .Toggle { at, view_h } => toggle(mut s, at, view_h)
         .TogglePlan => if s.chat_at(s.lib.open) is .Some(at) { s.chats[at].plan_open = !s.chats[at].plan_open }
@@ -1376,7 +1430,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         }
         .PickEnd => if s.picked is .Some(p) { s.picked = .Some(Picked { held: false, ..p }) }
         .Copy { from_line, from, to_line, to } => if s.chat_at(s.lib.open) is .Some(at) {
-            let text = if s.changes_open { s.changes.view.excerpt(from_line, from, to_line, to) } else { s.chats[at].chat.excerpt(from_line, from, to_line, to) }
+            let text = active_chat(s, at).excerpt(from_line, from, to_line, to)
             to_clipboard(mut s, host, text)
         }
         .OpenLink(target) => {
@@ -1410,6 +1464,54 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .AskClose => if s.unfinished().is_empty() { s.quit = true } else { s.closing = true; s.picker = false; s.chat_picker = false; s.opener = false }
         .Close => s.quit = true
         .StayOpen => { s.closing = false; cmds.focus(draft_id()) }
+        .Panel(on, changes) => {
+            if !on { close_panel(mut s); cmds.focus(draft_id()) }
+            else {
+                let opening = !s.panel.open
+                s.panel.open = true
+                s.panel.changes = changes
+                s.panel.at = 0
+                if changes { s.changes_due = true }
+                else { s.changes.rows = []; load_files(mut s, mut jobs); list_folder(mut s) }
+                if opening { s.picked = .None; rewrap(mut s) }
+            }
+        }
+        .ResizePanel(width, grip) => {
+            s.panel.width = std.num.clamp<f32>(width, 250.0, std.num.max<f32>(panel_limit(s.settings.theme, s.width), 250.0))
+            s.panel.grip = grip
+            if grip.is_none() { s.picked = .None; rewrap(mut s) }
+        }
+        .RefreshPanel => {
+            if s.panel.changes { s.changes_due = true }
+            else {
+                if !s.mention.loading { s.mention.folder = ""; load_files(mut s, mut jobs); list_folder(mut s) }
+                if s.file_view.is_open() { let p = s.file_view.path.clone(); open_file(mut s, p) }
+            }
+        }
+        .Page(at) => s.panel.at = at
+        .Browse(path) => {
+            if path.ends_with("/") {
+                let key = "${s.mention.folder}/${path}"
+                if s.panel.expanded.remove(key).is_none() { s.panel.expanded.insert(key, true) }
+                list_folder(mut s)
+            }
+            else if !s.mention.folder.is_empty() {
+                open_file(mut s, path)
+                if !docked(s, s.width) { close_panel(mut s) }
+                cmds.focus(draft_id())
+            }
+        }
+        .CloseFile => { close_file(mut s); cmds.focus(draft_id()) }
+        .CopyFile => if !s.file_view.raw.is_empty() {
+            if copy_out(mut s, host, s.file_view.raw.clone()) { s.file_view.copied = true }
+            else { s.note = "Could not copy. Another app may be using the clipboard." }
+        }
+        .Inspect(path) => {
+            if !docked(s, s.width) { close_panel(mut s) }
+            show_changes(mut s, true)
+            s.changes.only = path.clone()
+            cmds.focus(draft_id())
+        }
         .ShowChanges(on) => { show_changes(mut s, on); cmds.focus(draft_id()) }
         .OpenerAt(at) => { s.anchor = at; s.opener = true; s.mention.open = false }
         .Opener(on) => { s.opener = on; if !on { cmds.focus(draft_id()) } }
@@ -1421,6 +1523,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
     for i in 0..s.chats.len() { if s.chats[i].busy && s.chats[i].since == 0 { s.chats[i].since = sec } }
     // Once everything has finished there is nothing left to ask.
     if s.closing && s.unfinished().is_empty() { s.closing = false }
+    if s.panel.open && !s.panel.changes && s.mention.folder.is_empty() { load_files(mut s, mut jobs); list_folder(mut s) }
     if s.changes_due { read_changes(mut s, mut jobs) }
     s.agents = runs.len_linear()
 }
@@ -1453,6 +1556,7 @@ pub fn main() -> u8 {
         if !s.dir.contains(":") { s.dir = "${provide { std.sys.FsSys } { std.sys.cwd() ?? "." }}\\${s.dir}" }
         try { std.sys.Fs.make_dir_all("${s.dir}/chats")? } catch { e => s.note = "Could not create ${s.dir}: ${e}" }
         load(mut s)
+        sync_heights(mut s)
         s.now_sec = now_unix()
         let runs = Vec.new_linear<Run>()
         defer runs.drain_with({ move run => run.child.abort() })
@@ -1485,6 +1589,7 @@ pub fn main() -> u8 {
             sh.every("rest", std.time.millis(30000), .Rest)
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds =>
             update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
+            sync_heights(mut s)
             if s.opening is .Some(_) { provide { DropSys } { open_folder(mut s) } }
         }) {
             if s.quit { break }
@@ -1498,11 +1603,7 @@ pub fn main() -> u8 {
                 if window != 0 {
                     if painted != frame_color(s.settings.theme) { painted = frame_color(s.settings.theme); paint_title(window, s.settings.theme) }
                     if placement(window) is .Some(current) { bounds = .Some(current) }
-                    if DropSys.front() == window {
-                        if tray != 0 { remove_icon(tray); tray = 0 }
-                    } else {
-                        for notice in s.notices { notify(window, notice); tray = window }
-                    }
+                    for notice in s.notices { if notify(window, notice) { tray = window } }
                     s.notices.clear()
                     if asking != s.closing {
                         asking = s.closing
@@ -1512,7 +1613,10 @@ pub fn main() -> u8 {
                 }
                 let paths = dropped(host)
                 if !paths.is_empty() {
-                    let _ = r.send(mut s, ui.app.MAIN, .Dropped(paths), { mut s, move msg, mut cmds => update(mut s, mut runs, mut jobs, host, move msg, mut cmds) })
+                    let _ = r.send(mut s, ui.app.MAIN, .Dropped(paths), { mut s, move msg, mut cmds =>
+                        update(mut s, mut runs, mut jobs, host, move msg, mut cmds)
+                        sync_heights(mut s)
+                    })
                 }
             }
             if r.find_slot(ui.app.MAIN) is .Some(ix) {

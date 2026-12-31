@@ -187,7 +187,7 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
         v.on_click(move msg)
         // Before the children, or it would name the last of them.
         v.describe_label(if own { p.label } else { label })
-        if bare { let id = v.scope_id(); lone_icon(mut v, sign_of, hex, size, label, high, HINT_ABOVE.find_index({ n => n == part }) is .Some(_), part == "copy_text", v.is_hovered(id), t); return }
+        if bare { let id = v.scope_id(); lone_icon(mut v, sign_of, hex, size, label, high, HINT_ABOVE.find_index({ n => n == part }) is .Some(_), HINT_LEFT.find_index({ n => n == part }) is .Some(_), v.is_hovered(id), t); return }
         if words { sign(mut v, sign_of, hex, size + 1.0) }
         if !signed { state_mark(mut v, lead, hex, size, t) }
         if !shown.is_empty() { v.text("label", shown, text) }
@@ -201,6 +201,9 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
 
 /// Buttons at the bottom of the window, where a hint below would fall off.
 const HINT_ABOVE: [str; 4] = ["attach", "attach_chat", "send", "stop"]
+
+/// Buttons at the right edge of a column or window, where a centered hint would clip on the right.
+const HINT_LEFT: [str; 12] = ["copy_text", "delete", "rename", "new", "remove", "dismiss", "reload", "refresh", "close", "send", "stop", "next"]
 
 /// The inside of a button that is only an icon, with its words as a hint under the pointer.
 fn lone_icon(mut v: ui.View<Msg>, s: Sign, hex: str, size: f32, hint: str, high: f32, above: bool, left: bool, hovered: bool, t: fleet.store.Theme) {
@@ -390,12 +393,12 @@ fn pieces_of(mut v: ui.View<Msg>, line: fleet.chat.Line, t: fleet.store.Theme) -
         .You => "your_message"
         .Code | .TableHead | .TableRule | .Table => "code"
         .Heading => "heading"
-        .Detail | .Added | .Removed | .Notice => ""
+        .Detail | .Added | .Removed | .Notice | .Receipt => ""
         _ => "agent_message"
     }).color
     let ink = color(if own.is_empty() { hex } else { own })
     if line.spans.is_empty() { return [Piece { text: line.text.clone(), font, style: v.style(ui.Style { color: .Some(ink), font }) }] }
-    let in_table = line.look is .TableHead | .Table
+    let in_table = line.look is .TableHead | .Table | .Code
     let out: Vec<Piece> = []
     let from: u64 = 0
     for s in line.spans {
@@ -453,7 +456,7 @@ fn indent_of(line: fleet.chat.Line, t: fleet.store.Theme) -> f32 { line.indent.t
 /// How far up the conversation is on this frame, on its way to `s.up`. `most` is how far it can go.
 fn glide(s: State, most: f32, mut v: ui.View<Msg>) -> f32 {
     // Another chat, or a tool opened in this one, is another number, so it starts in place and does not glide there.
-    let place = ui.key("window").child("up ${s.lib.open} ${s.changes_open} ${s.jumps}")
+    let place = ui.key("window").child("up ${s.lib.open} ${s.changes_open} ${s.file_view.path} ${s.jumps}")
     v.springs.at(place, std.num.min<f32>(s.up, most), WHEEL, s.pace.moment(v.now_ns))
 }
 
@@ -474,8 +477,8 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let minus = mono(mut v, t.removed, t)
     // Leaves room for the sign and the line counts.
     let fits = std.num.max<f32>(w / (t.font_size * CHAR_WIDTH) - 20.0, 10.0).to_u64()
-    let writing = !s.changes_open && s.is_busy(s.lib.open)
-    let copies = !t.part("copy_text").hidden
+    let writing = !s.changes_open && !s.file_view.is_open() && s.is_busy(s.lib.open)
+    let copies = !t.part("copy_text").hidden && !s.file_view.is_open()
     let count = chat.lines.len()
     let total = chat_total_height(s, chat, folder, w, t)
     let most = std.num.max<f32>(total - h, 0.0)
@@ -488,7 +491,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let bounds: Vec<(u64, f32, f32)> = []
     let cursor_y = first_y - y
     for i in first..end {
-        let rh = row_height(s, chat, i, folder, w, t)
+        let rh = cached_row_height(s, chat, i, folder, w, t)
         bounds.push((i, cursor_y, cursor_y + rh))
         cursor_y += rh
     }
@@ -496,7 +499,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
-            let rh = row_height(s, chat, i, folder, w, t)
+            let rh = bounds[i - first].2 - bounds[i - first].1
             let card = card_of(chat, i)
             let row_style = if card > 0 {
                 // The lines of a card share one background, with round corners at its ends.
@@ -522,6 +525,14 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
                         if m.added > 0 { v.text("added", "+${m.added}", plus) }
                         if m.removed > 0 { v.text("removed", "-${m.removed}", minus) }
                         if !m.detail.is_empty() { icon(mut v, "more", if m.open { ICON_DOWN } else { ICON_RIGHT }, t.muted, t.small_font_size - 3.0) }
+                    }
+                    .Receipt => {
+                        let read = chat.messages[line.at].receipt is .Read
+                        let part = if read { "read_receipt" } else { "sent_receipt" }
+                        let label = t.part(part).label
+                        let style = text_ink(mut v, t, part, t.muted, t.small_font_size, "regular")
+                        v.space()
+                        v.text("receipt", if !label.is_empty() { label } else if read { "Read" } else { "Sent" }, style)
                     }
                     .Notice => {
                         v.rect("left", ui.Box { h: .Fixed(1.0), style: notice_rule })
@@ -619,7 +630,23 @@ fn draft_box(s: State, ask: str, mut v: ui.View<Msg>) {
             let b = std.num.clamp<u64>(d.sel.end(), from, to)
             let mark: Option<(f32, f32)> = if b > a && d.composing.is_empty() { .Some((reach(mut v, line, a - from), reach(mut v, line, b - from))) } else { .None }
             let bar: Option<f32> = if d.focused && i == caret_row { .Some(if text.is_empty() { 0.0 } else { reach(mut v, line, caret - from) }) } else { .None }
-            v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v => text_line(mut v, line, row, mark, bar, t) }
+            if text.is_empty() {
+                v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v =>
+                    v.stack("line", ui.Box { h: .Fixed(row) }) { mut v =>
+                        v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: if d.focused { 4.0 } else { 0.0 }, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                            v.text("t", ask, hint)
+                        }
+                        if d.focused {
+                            let caret_ink = v.style(ui.Style { bg: .Some(color(t.text)) })
+                            v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                                v.rect("bar", ui.Box { w: .Fixed(1.5), h: .Fixed(t.font_size * 1.3), style: caret_ink })
+                            }
+                        }
+                    }
+                }
+            } else {
+                v.row_ix(i, ui.Box { h: .Fixed(row) }) { mut v => text_line(mut v, line, row, mark, bar, t) }
+            }
         }
     }
     v.describe_label(ask)
@@ -688,7 +715,7 @@ fn changes_button(s: State, w: f32, mut v: ui.View<Msg>) {
         v.on_click(.ShowChanges(!s.changes_open))
         // A narrow window has room for the numbers only.
         icon(mut v, "icon", if s.changes_open { ICON_BACK } else { ICON_CHANGES }, t.muted, t.small_font_size + 2.0)
-        if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 { v.text("label", "Changes", muted) }
+        if s.changes_open { v.text("label", if w < 600.0 { "Back" } else { "Back to chat" }, muted) } else if w >= 600.0 && !s.panel.open { v.text("label", "Changes", muted) }
         if s.changes.added > 0 { v.text("added", "+${s.changes.added}", plus) }
         if s.changes.removed > 0 { v.text("removed", "-${s.changes.removed}", minus) }
     }
@@ -1139,10 +1166,12 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     v.col("main", ui.Box { h: .Fill, gap: gap_of(t, "main"), align: .Center, style }) { mut v =>
         if s.open_chat() is .Some((p, _, at)) {
             arrange(s, "main", w, h, mut v)
+            v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Panel(!s.panel.open, s.panel.changes))
             v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewChat(p))
             if s.header is .Title { v.key(.F { n: 2u8 }, ui.Mods {}, .AskRename) }
             if s.chats[at].busy { v.key(.Escape, ui.Mods {}, .Stop) }
             else if s.header is .Title && s.picked is .Some(_) { v.key(.Escape, ui.Mods {}, .Cancel) }
+            else if s.header is .Title && s.file_view.is_open() { v.key(.Escape, ui.Mods {}, .CloseFile) }
             else if s.header is .Title && s.changes_open { v.key(.Escape, ui.Mods {}, .ShowChanges(false)) }
         } else {
             let bare = s.lib.projects.find_index({ p => !p.hidden }) is .None
@@ -1162,10 +1191,14 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(PICKER_PAD))
     let muted = ink(mut v, t.muted, t.small_font_size, false)
-    let w = chat_width(t, v.vp().w)
+    let w = chat_width(t, content_width(s, v.vp().w))
     let pw = std.num.clamp<f32>(w, 240.0, 420.0)
-    let left = std.num.max<f32>(std.num.min<f32>(side_width(t) + pads(t, "window").0 + pads(t, "main").0, v.vp().w - pw - 8.0), 8.0)
-    let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
+    let main_x = pads(t, "window").0 + if t.has("window", "sidebar") { t.sidebar_width + gap_of(t, "window") } else { 0.0 }
+    let main_inner = std.num.max<f32>(content_width(s, v.vp().w) - side_width(t) - pads(t, "main").0 * 2.0, w)
+    let composer_x = main_x + pads(t, "main").0 + (main_inner - w) / 2.0
+    let left = std.num.max<f32>(std.num.min<f32>(composer_x, v.vp().w - pw - 8.0), 8.0)
+    let files_h = if !s.draft.files.is_empty() || !s.draft.chats.is_empty() { t.height_of("file") + gap_of(t, "composer") } else { 0.0 }
+    let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + files_h + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
     let rows = std.num.max<u64>(s.mention.shown.len(), 1)
     let list_h = std.num.min<f32>(rows.to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
     // Drawn without `overlay: true` so the message box keeps taking typed characters and navigation keys.
@@ -1195,13 +1228,25 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "window")
-    let w = chat_width(t, v.vp().w)
+    let w = chat_width(t, content_width(s, v.vp().w))
     let h = v.vp().h
     let backed = is_backed(s, w, h, mut v)
     let root = v.style(ui.Style { bg: if backed { .None } else { .Some(color(frame_color(t))) }, pad: ui.Insets.xy(x, y) })
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         if backed { backdrop(s, mut v) }
-        v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v => arrange(s, "window", w, h, mut v) }
+        v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v =>
+            arrange(s, "window", w, h, mut v)
+            if docked(s, v.vp().w) { project_panel(s, mut v) }
+        }
+        if s.panel.open && !docked(s, v.vp().w) {
+            let over = v.style(ui.Style { overlay: true, bg: .Some(color("#000000").with_alpha(0.45)) })
+            v.row("drawer", ui.Box { h: .Fill, justify: .End, style: over }) { mut v =>
+                v.on_click(.Panel(false, false))
+                v.key(.Escape, ui.Mods {}, .Panel(false, false))
+                v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Panel(false, false))
+                project_panel(s, mut v)
+            }
+        }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
         if s.opener && s.lib.find(s.lib.open) is .Some(_) { opener(s, mut v) }

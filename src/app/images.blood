@@ -79,7 +79,7 @@ fn image_box(w: u32, h: u32, max_w: f32) -> (f32, f32) {
 /// Which card a conversation line is part of, 0 for none: your message, code, a table, or what a tool did.
 fn card_of(chat: fleet.chat.Chat, i: u64) -> u64 {
     match chat.lines[i].look {
-        .You => 1
+        .You | .Receipt => 1
         .Image => if chat.messages[chat.lines[i].at].who is .You { 1 } else { 0 }
         .Code => 2
         .TableHead | .TableRule | .Table => 3
@@ -99,12 +99,55 @@ priv fn same_card(chat: fleet.chat.Chat, a: u64, b: u64) -> bool { chat.lines[a]
 /// Room inside a card above its first line and below its last.
 const CARD_PAD: f32 = 8.0
 
+/// Cached prefix sums of `row_height` for the active conversation, so scrolling and layout stay O(1) / O(log N)
+/// instead of summing every line on every frame.
+struct HeightCache {
+    valid: bool = false
+    /// 0 = open chat, 1 = changes view, 2 = file viewer.
+    source: u8 = 0
+    source_rev: u64 = 0
+    id: str = ""
+    chat_rev: u64 = 0
+    images_rev: u64 = 0
+    folder: str = ""
+    w: f32 = 0.0
+    line_height: f32 = 0.0
+    padding: f32 = 0.0
+    /// `prefix[0] == 0.0`, `prefix[i + 1] == prefix[i] + row_height(i)`.
+    prefix: Vec<f64> = []
+}
+
+priv fn active_source(s: State) -> (u8, u64, str) {
+    if s.file_view.is_open() { return (2u8, s.file_view.rev, s.file_view.path.clone()) }
+    if s.changes_open { return (1u8, s.changes.rev, s.lib.open.clone()) }
+    (0u8, 0, s.lib.open.clone())
+}
+
+priv fn HeightCache.matches(h: HeightCache, s: State, chat: fleet.chat.Chat, folder: str, w: f32, t: fleet.store.Theme) -> bool {
+    let (source, source_rev, id) = active_source(s)
+    h.valid
+        && h.source == source
+        && h.source_rev == source_rev
+        && h.id == id
+        && h.chat_rev == chat.rev
+        && h.images_rev == s.images_rev
+        && h.folder == folder
+        && h.w == w
+        && h.line_height == t.line_height
+        && h.padding == t.padding
+        && h.prefix.len() == chat.lines.len() + 1
+}
+
 /// Height in points of conversation line `i`.
 fn row_height(s: State, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    row_height_with(s.images, chat, i, folder, w, t)
+}
+
+priv fn row_height_with(images: Map<str, CachedImage>, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
     let (first, last) = card_ends(chat, i)
     let ends = (if first { CARD_PAD } else { 0.0 }) + if last { CARD_PAD } else { 0.0 }
     ends + match chat.lines[i].look {
-        .Image => image_height(s, chat.lines[i], folder, w, t)
+        .Image => image_height(images, chat.lines[i], folder, w, t)
         // Between two messages. Above a reply it has room for the copy button.
         .Blank => if chat.messages[chat.lines[i].at].who is .Agent { t.line_height } else { t.line_height * 0.7 }
         .Tool => t.line_height + 4.0
@@ -113,53 +156,139 @@ fn row_height(s: State, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: f
     }
 }
 
-priv fn image_height(s: State, line: fleet.chat.Line, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+priv fn image_height(images: Map<str, CachedImage>, line: fleet.chat.Line, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
     let path = resolve_image_path(line.path, folder) ?? return t.line_height
-    if s.images.get_view(path) is .Some(entry) && entry.w > 0 && entry.h > 0 {
+    if images.get_view(path) is .Some(entry) && entry.w > 0 && entry.h > 0 {
         let (_, dh) = image_box(entry.w, entry.h, std.num.max<f32>(w - t.padding * 2.0, 60.0))
         return dh + IMAGE_PAD
     }
     t.line_height
 }
 
+priv fn fill_prefix(images: Map<str, CachedImage>, chat: fleet.chat.Chat, folder: str, w: f32, t: fleet.store.Theme, start: u64, mut prefix: Vec<f64>) {
+    let acc = prefix[start]
+    for i in start..chat.lines.len() {
+        acc += row_height_with(images, chat, i, folder, w, t).to_f64()
+        prefix.push(acc)
+    }
+}
+
+/// Keeps `s.heights` in sync with the active conversation, incrementally updating only modified tail lines when possible.
+fn sync_heights(mut s: State) {
+    let (p, c, at) = s.open_chat() ?? { s.heights.valid = false; return }
+    let t = s.settings.theme
+    let vp_w = if s.width > 0.0 { s.width } else { s.settings.window_width }
+    let w = chat_width(t, content_width(s, vp_w))
+    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    let (source, source_rev, id) = active_source(s)
+    let (chat_rev, count, dirty_from) = if source == 2u8 {
+        (s.file_view.view.rev, s.file_view.view.lines.len(), s.file_view.view.dirty_from)
+    } else if source == 1u8 {
+        (s.changes.view.rev, s.changes.view.lines.len(), s.changes.view.dirty_from)
+    } else {
+        (s.chats[at].chat.rev, s.chats[at].chat.lines.len(), s.chats[at].chat.dirty_from)
+    }
+    let same_key = s.heights.valid
+        && s.heights.source == source
+        && s.heights.source_rev == source_rev
+        && s.heights.id == id
+        && s.heights.images_rev == s.images_rev
+        && s.heights.folder == folder
+        && s.heights.w == w
+        && s.heights.line_height == t.line_height
+        && s.heights.padding == t.padding
+    if same_key && s.heights.chat_rev == chat_rev && s.heights.prefix.len() == count + 1 { return }
+    let prefix = std.mem.take(mut s.heights.prefix)
+    let start: u64 = 0
+    if same_key && !prefix.is_empty() {
+        // Line `dirty_from - 1` can change its bottom card padding when line `dirty_from` changes.
+        let from = if dirty_from > 0 { dirty_from - 1 } else { 0 }
+        start = std.num.min<u64>(from, prefix.len() - 1)
+        while prefix.len() > start + 1 { let _ = prefix.pop() ?? break }
+    } else {
+        prefix.clear()
+        prefix.push(0.0)
+    }
+    if source == 2u8 { fill_prefix(s.images, s.file_view.view, folder, w, t, start, mut prefix) }
+    else if source == 1u8 { fill_prefix(s.images, s.changes.view, folder, w, t, start, mut prefix) }
+    else { fill_prefix(s.images, s.chats[at].chat, folder, w, t, start, mut prefix) }
+    s.heights = HeightCache {
+        valid: true, source, source_rev, id, chat_rev, images_rev: s.images_rev,
+        folder, w, line_height: t.line_height, padding: t.padding, prefix: move prefix
+    }
+    if source == 2u8 { s.file_view.view.dirty_from = count }
+    else if source == 1u8 { s.changes.view.dirty_from = count }
+    else { s.chats[at].chat.dirty_from = count }
+}
+
+/// Height in points of line `i`, reading from `s.heights` in O(1) when primed.
+fn cached_row_height(s: State, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    if s.heights.matches(s, chat, folder, w, t) { return (s.heights.prefix[i + 1] - s.heights.prefix[i]).to_f32() }
+    row_height(s, chat, i, folder, w, t)
+}
+
 /// Total pixel height of all lines in `chat`.
 fn chat_total_height(s: State, chat: fleet.chat.Chat, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
-    let total: f32 = 0.0
-    for i in 0..chat.lines.len() { total += row_height(s, chat, i, folder, w, t) }
-    total
+    if s.heights.matches(s, chat, folder, w, t) { return s.heights.prefix[chat.lines.len()].to_f32() }
+    let total: f64 = 0.0
+    for i in 0..chat.lines.len() { total += row_height(s, chat, i, folder, w, t).to_f64() }
+    total.to_f32()
+}
+
+/// Total pixel height from `from` through the end of `chat`.
+fn chat_height_from(s: State, chat: fleet.chat.Chat, from: u64, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    if from >= chat.lines.len() { return 0.0 }
+    if s.heights.matches(s, chat, folder, w, t) { return (s.heights.prefix[chat.lines.len()] - s.heights.prefix[from]).to_f32() }
+    let below: f64 = 0.0
+    for i in from..chat.lines.len() { below += row_height(s, chat, i, folder, w, t).to_f64() }
+    below.to_f32()
 }
 
 /// The visible line slice `(first, end, first_y)` for `chat`, `total` high, in a view `h` high that starts at `y`.
-/// Walks up from the newest line, so it is quick near the end of a long chat.
+/// Uses O(log N) binary search over `s.heights` when primed, falling back to a reverse scan otherwise.
 fn visible_window(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, total: f32, y: f32, t: fleet.store.Theme) -> (u64, u64, f32) {
     let count = chat.lines.len()
-    let top = total
+    if count == 0 { return (0, 0, 0.0) }
+    let y64 = y.to_f64()
+    let end_y = (y + h).to_f64()
+    if s.heights.matches(s, chat, folder, w, t) {
+        let first: u64 = 0
+        if y64 >= 0.0 {
+            let lo: u64 = 0
+            let hi = count - 1
+            while lo < hi {
+                let mid = lo + (hi - lo + 1) / 2
+                if s.heights.prefix[mid] <= y64 { lo = mid } else { hi = mid - 1 }
+            }
+            first = lo
+        }
+        let end = count
+        if s.heights.prefix[count] >= end_y {
+            let lo = first
+            let hi = count - 1
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if s.heights.prefix[mid + 1] >= end_y { hi = mid } else { lo = mid + 1 }
+            }
+            end = std.num.min<u64>(lo + 2, count)
+        }
+        return (first, end, s.heights.prefix[first].to_f32())
+    }
+    let top: f64 = total.to_f64()
     let end = count
     let i = count
     while i > 0 {
         i -= 1
         // One line more than fits, so the edge is never bare.
-        if top >= y + h { end = std.num.min<u64>(i + 2, count) }
-        top -= row_height(s, chat, i, folder, w, t)
-        if top <= y { return (i, end, top) }
+        if top >= end_y { end = std.num.min<u64>(i + 2, count) }
+        top -= row_height(s, chat, i, folder, w, t).to_f64()
+        if top <= y64 { return (i, end, top.to_f32()) }
     }
     (0, end, 0.0)
 }
 
-/// Resolved paths of every `.Image` line currently visible in the open chat.
-fn visible_image_paths(s: State) -> Vec<str> {
+priv fn visible_image_paths_in(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, t: fleet.store.Theme) -> Vec<str> {
     let out: Vec<str> = []
-    // The view of all changes covers the conversation and has no pictures.
-    if s.changes_open { return out }
-    let (p, c) = s.lib.find(s.lib.open) ?? return out
-    let at = s.chat_at(s.lib.open) ?? return out
-    let t = s.settings.theme
-    let vp_w = if s.width > 0.0 { s.width } else { s.settings.window_width }
-    let vp_h = if s.height > 0.0 { s.height } else { s.settings.window_height }
-    let w = chat_width(t, vp_w)
-    let h = chat_view_height(s, vp_h)
-    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
-    let chat = s.chats[at].chat
     let total = chat_total_height(s, chat, folder, w, t)
     let most = std.num.max<f32>(total - h, 0.0)
     let (first, end, _) = visible_window(s, chat, folder, w, h, total, most - std.num.min<f32>(s.up, most), t)
@@ -173,10 +302,27 @@ fn visible_image_paths(s: State) -> Vec<str> {
     out
 }
 
+/// Resolved paths of every `.Image` line currently visible in the open chat.
+fn visible_image_paths(s: State) -> Vec<str> {
+    // The view of all changes covers the conversation and has no pictures.
+    if s.changes_open { return [] }
+    let (p, c) = s.lib.find(s.lib.open) ?? return []
+    let at = s.chat_at(s.lib.open) ?? return []
+    let t = s.settings.theme
+    let vp_w = if s.width > 0.0 { s.width } else { s.settings.window_width }
+    let vp_h = if s.height > 0.0 { s.height } else { s.settings.window_height }
+    let w = chat_width(t, content_width(s, vp_w))
+    let h = if s.file_view.is_open() { std.num.max<f32>(chat_view_height(s, vp_h) - file_bar_height(t), t.line_height) } else { chat_view_height(s, vp_h) }
+    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    if s.file_view.is_open() { visible_image_paths_in(s, s.file_view.view, folder, w, h, t) }
+    else { visible_image_paths_in(s, s.chats[at].chat, folder, w, h, t) }
+}
+
 /// Loads textures for images on screen and releases textures for images that scrolled away.
 /// Keeps them while the chat is `gliding`, since they may still be passing by.
 /// Returns whether any texture or dimension changed, so the caller should redraw and call this again.
 fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    sync_heights(mut s)
     let want = visible_image_paths(s)
     let changed = false
     let back = main_panel(s.settings.theme).background
@@ -228,8 +374,13 @@ fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { s
             let th = std.num.max<u32>((img.h.to_f32() * scale).to_u32(), 1u32)
             if (try image.resize(img, tw, th)) is .Ok(resized) { img = resized }
         }
+        let prev_dims = if s.images.get_view(path) is .Some(e) { (e.w, e.h) } else { (0u32, 0u32) }
         let id = sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64())
         s.images.insert(path.clone(), CachedImage { id, w: nat_w, h: nat_h, failed: false })
+        if prev_dims.0 != nat_w || prev_dims.1 != nat_h {
+            s.images_rev += 1
+            sync_heights(mut s)
+        }
         // A large one takes two frames, so the next waits for its own turn instead of making this one longer.
         return true
     }

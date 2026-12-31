@@ -385,6 +385,56 @@ test "a link leads to a page or a file on this computer, and to nothing else" {
     assert !opens_in_browser("C:\\code\\script.ps1") && !opens_in_browser("C:\\code\\app.exe") && !opens_in_browser("C:\\code\\notes.md")
 }
 
+test "project panel groups folders once and keeps nested files out of the root" {
+    let s = State {}
+    s.mention.files = ["a.txt", "src/b.txt", "src/lib/c.txt", "src/a.txt"]
+    list_folder(mut s)
+    assert s.panel.names == ["src/", "a.txt"]
+    s.panel.expanded.insert("/src/", true)
+    s.panel.at = PAGE_SIZE
+    list_folder(mut s)
+    assert s.panel.at == 0 && s.panel.names == ["src/", "src/lib/", "src/a.txt", "src/b.txt", "a.txt"]
+    s.mention.folder = "elsewhere"
+    list_folder(mut s)
+    assert s.panel.names == ["src/", "a.txt"]
+}
+
+test "project panel file viewer reads text with line numbers, handles binary and images, and never attaches" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        s.mention.folder = "proj"
+        std.sys.Fs.make_dir_all("proj\\src")?
+        std.sys.write_text("proj\\src\\hello.txt", "alpha\nbeta\n")?
+        std.sys.write_text("proj\\empty.txt", "")?
+        std.sys.Fs.write("proj\\bin.dat", [0x89u8, 0x50u8, 0x00u8, 0x47u8])?
+
+        open_file(mut s, "src/hello.txt")
+        assert s.draft.files.is_empty()
+        assert s.file_view.is_open() && s.file_view.path == "src/hello.txt"
+        assert s.file_view.lines_count == 2 && s.file_view.raw == "alpha\nbeta\n"
+        assert s.file_view.view.lines.len() == 2
+        assert s.file_view.view.lines[0].text == " 1 │ alpha"
+        assert s.file_view.view.lines[1].text == " 2 │ beta"
+
+        open_file(mut s, "empty.txt")
+        assert s.file_view.notice == "Empty file."
+        assert s.file_view.view.lines.len() == 1
+
+        open_file(mut s, "bin.dat")
+        assert s.file_view.notice.starts_with("Binary file")
+        assert s.file_view.raw.is_empty()
+
+        open_file(mut s, "pic.png")
+        assert s.file_view.image && s.file_view.view.lines[0].look is .Image
+
+        open_file(mut s, "missing.txt")
+        assert s.file_view.notice == "Could not read missing.txt."
+
+        close_file(mut s)
+        assert !s.file_view.is_open() && s.file_view.raw.is_empty()
+    }
+}
+
 test "mentioning files with @ finds tokens, ranks matches, walks non-git folders, and attaches picked files" {
     provide { std.sys.MemFs } {
         assert mention_token("@", 1) == .Some((0, ""))
@@ -519,6 +569,8 @@ test "settling moves a chat at rest into the database, and restoring brings it b
 }
 
 test "changes are read per file, with odd lines, binary files and a cut end" {
+    let (marked, _) = parse_changes("main\n:000000 100644 0000000 1234567 A\ta\n:100644 100644 1234567 7654321 M\tb\n:100644 000000 1234567 0000000 D\tc\n1\t0\ta\n1\t0\tb\n0\t1\tc")
+    assert marked.rows[0].status == "A" && marked.rows[1].status == "M" && marked.rows[2].status == "D"
     let (none, _) = parse_changes("")
     assert none.base == "" && none.files == 0
     let (c, files) = parse_changes("origin/main\n2\t1\tsrc/a b.txt\n-\t-\tx.png\n1\t0\tlate.txt\n\ndiff --git a/src/a b.txt b/src/a b.txt\nindex 1..2 100644\n--- a/src/a b.txt\n+++ b/src/a b.txt\n@@ -1,2 +1,3 @@\n--- old\n+diff --git a/fake b/fake\n+\tnew\r\n\ndiff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ")
@@ -629,6 +681,61 @@ test "a card is as high as its lines and the room at its ends, and two messages 
         assert card_ends(chat, 0) == (true, false) && card_ends(chat, 1) == (false, true) && card_ends(chat, 2) == (false, false)
         let last = chat.lines.len() - 1
         assert card_of(chat, last) == 2 && card_ends(chat, last).1
+    }
+}
+
+test "height cache matches uncached heights across scrolling, streaming cards, toggle, and images" {
+    provide { std.sys.MemFs } {
+        let s = sample()
+        let t = s.settings.theme
+        let w = chat_width(t, content_width(s, s.settings.window_width))
+        let folder = folder_of(s.lib.projects[0], s.lib.projects[0].chats[0])
+        let at = s.chat_at(s.lib.open) ?? { assert false; return }
+        s.chats[at].chat.ask("first message\nsecond line", [])
+        s.chats[at].chat.say("# Heading\n\nSome text\n\n```blood\nline 1\n")
+        s.chats[at].chat.tool("t1", "Read file", "detail line 1\ndetail line 2\ndetail line 3")
+        s.chats[at].chat.say("![shot](pic.png)\n\nClosing paragraph.")
+
+        // Compare primed cache against uncached computation across scroll offsets.
+        let uncached = State { ..s.clone() }
+        sync_heights(mut s)
+        assert s.heights.valid
+        let total = chat_total_height(s, s.chats[at].chat, folder, w, t)
+        assert (total - chat_total_height(uncached, uncached.chats[at].chat, folder, w, t)).abs() < 0.01
+        for i in 0..s.chats[at].chat.lines.len() {
+            assert cached_row_height(s, s.chats[at].chat, i, folder, w, t) == row_height(uncached, uncached.chats[at].chat, i, folder, w, t)
+            assert (chat_height_from(s, s.chats[at].chat, i, folder, w, t) - chat_height_from(uncached, uncached.chats[at].chat, i, folder, w, t)).abs() < 0.01
+        }
+        for y in [0.0f32, 1.0, 25.0, 60.5, 120.0, total - 40.0, total] {
+            let (gf, ge, gy) = visible_window(s, s.chats[at].chat, folder, w, 90.0, total, y, t)
+            let (wf, we, wy) = visible_window(uncached, uncached.chats[at].chat, folder, w, 90.0, total, y, t)
+            assert gf == wf && ge == we && (gy - wy).abs() < 0.01
+        }
+
+        // Incremental streaming inside a code block changes the previous last line's bottom card padding.
+        s.chats[at].chat.say("\n```\ncode a")
+        sync_heights(mut s)
+        s.chats[at].chat.say("\ncode b\n```")
+        sync_heights(mut s)
+        let fresh = State { heights: HeightCache {}, ..s.clone() }
+        assert (chat_total_height(s, s.chats[at].chat, folder, w, t) - chat_total_height(fresh, fresh.chats[at].chat, folder, w, t)).abs() < 0.01
+        for i in 0..s.chats[at].chat.lines.len() {
+            assert cached_row_height(s, s.chats[at].chat, i, folder, w, t) == row_height(fresh, fresh.chats[at].chat, i, folder, w, t)
+        }
+
+        // Toggling a tool updates cached heights.
+        let tool_msg = s.chats[at].chat.messages.find_index({ m => m.who is .Tool }) ?? { assert false; return }
+        toggle(mut s, tool_msg, 300.0)
+        let after_toggle = State { heights: HeightCache {}, ..s.clone() }
+        assert (chat_total_height(s, s.chats[at].chat, folder, w, t) - chat_total_height(after_toggle, after_toggle.chats[at].chat, folder, w, t)).abs() < 0.01
+
+        // Updating image dimensions bumps images_rev and invalidates the cache.
+        let img_path = resolve_image_path("pic.png", folder) ?? { assert false; return }
+        s.images.insert(img_path, CachedImage { w: 400u32, h: 200u32 })
+        s.images_rev += 1
+        sync_heights(mut s)
+        let after_img = State { heights: HeightCache {}, ..s.clone() }
+        assert (chat_total_height(s, s.chats[at].chat, folder, w, t) - chat_total_height(after_img, after_img.chats[at].chat, folder, w, t)).abs() < 0.01
     }
 }
 

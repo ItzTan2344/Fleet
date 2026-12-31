@@ -8,6 +8,9 @@ pub enum Who { You, Agent, Tool, Notice }
 pub enum Progress { Running, Done, Failed }
 
 @derive(Eq, Show, std.Json)
+pub enum Receipt { Untracked, Sent(str), Read }
+
+@derive(Eq, Show, std.Json)
 pub struct Message {
     pub who: Who
     /// What was said, or for a tool, what it is doing in one line.
@@ -16,6 +19,7 @@ pub struct Message {
     pub files: Vec<str> = []
     /// Titles of chats the user attached.
     pub chats: Vec<str> = []
+    pub receipt: Receipt = .Untracked
     // The rest is for tools only.
     pub id: str = ""
     /// For a step of a helper agent, the ID of the tool that runs the helper.
@@ -30,7 +34,7 @@ pub struct Message {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Look { Blank, You, Agent, Heading, Code, TableHead, TableRule, Table, Tool, Detail, Added, Removed, Notice, Image }
+pub enum Look { Blank, You, Agent, Heading, Code, TableHead, TableRule, Table, Tool, Detail, Added, Removed, Notice, Image, Receipt }
 
 @derive(Copy, Eq, Show)
 pub enum Ink { Plain, Bold, Italic, BoldItalic, Code, Link, Muted }
@@ -80,6 +84,15 @@ pub struct Chat {
     priv above: Option<u64> = .None
     /// Characters per line.
     priv wrap: u64 = 92
+    /// Incremented whenever `lines` changes, so cached row heights stay in sync.
+    pub rev: u64 = 0
+    /// Earliest line index modified since the height cache last synced.
+    pub dirty_from: u64 = 0
+}
+
+priv fn Chat.touch(mut c: Chat, at: u64) {
+    c.rev += 1
+    if at < c.dirty_from { c.dirty_from = at }
 }
 
 /// Lays out messages wrapped to `wrap` display columns.
@@ -96,10 +109,12 @@ pub fn Chat.set_wrap(mut c: Chat, wrap: u64) {
 
 priv fn Chat.lay_out(mut c: Chat) {
     c.lines = []
+    c.touch(0)
     for i in 0..c.messages.len() { c.lay_message(i) }
 }
 
 priv fn Chat.lay_message(mut c: Chat, i: u64) {
+    c.touch(c.lines.len())
     let m = c.messages[i].clone()
     // Consecutive tools stay together as one block.
     if i > 0 && !(m.who is .Tool && c.messages[i - 1].who is .Tool) { c.lines.push(Line { look: .Blank, text: "", at: i }) }
@@ -122,6 +137,7 @@ priv fn Chat.lay_message(mut c: Chat, i: u64) {
             if is_local_image(f) { c.lines.push(Line { look: .Image, text: name, at: i, path: f.clone() }) }
         }
         for ch in m.chats { c.put(i, .You, "Attached chat: ${ch}", [], c.wrap, 0, 0) }
+        if !(m.receipt is .Untracked) { c.lines.push(Line { look: .Receipt, text: "", at: i }) }
         return
     }
     c.lines.push(Line { look: .Tool, text: m.text.clone(), at: i, indent: if m.by.is_empty() { 0 } else { 3 } })
@@ -635,6 +651,7 @@ pub fn Chat.excerpt(c: Chat, from_line: u64, from: u64, to_line: u64, to: u64) -
     let out: str = ""
     for i in from_line..std.num.min<u64>(to_line + 1, c.lines.len()) {
         let line = c.lines[i]
+        if line.look is .Receipt { continue }
         let n = line.text.len()
         let a = if i == from_line { line.text.floor_char_boundary(std.num.min<u64>(from, n)) } else { 0 }
         let b = if i == to_line { line.text.floor_char_boundary(std.num.min<u64>(to, n)) } else { n }
@@ -725,11 +742,13 @@ priv fn Chat.flow(mut c: Chat, at: u64, text: str) {
         let tail = c.tail.clone()
         if you {
             while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
+            c.touch(c.lines.len())
             c.put(at, .You, tail, [], c.wrap, 0, 0)
         } else if !c.fenced && !c.table.is_empty() {
             if c.table.len() == 1 {
                 if parse_table_sep(tail) is .Some(_) {
                     while c.lines.len() > c.table_at { let _ = c.lines.pop() ?? break }
+                    c.touch(c.lines.len())
                     let rows = c.table.clone()
                     rows.push(tail)
                     c.lay_table(at, rows)
@@ -737,6 +756,7 @@ priv fn Chat.flow(mut c: Chat, at: u64, text: str) {
                     // The second line stopped looking like a table divider; lay both lines normally.
                     let header = c.table[0].clone()
                     while c.lines.len() > c.table_at { let _ = c.lines.pop() ?? break }
+                    c.touch(c.lines.len())
                     c.table = []
                     c.prev_at = c.table_at
                     c.prev_tail = header.clone()
@@ -746,15 +766,18 @@ priv fn Chat.flow(mut c: Chat, at: u64, text: str) {
                 }
             } else if is_table_row(tail) {
                 while c.lines.len() > c.table_at { let _ = c.lines.pop() ?? break }
+                c.touch(c.lines.len())
                 let rows = c.table.clone()
                 rows.push(tail)
                 c.lay_table(at, rows)
             } else {
                 while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
+                c.touch(c.lines.len())
                 c.lay_reply(at, tail)
             }
         } else if !c.fenced && !c.prev_tail.is_empty() && is_table_row(c.prev_tail) && parse_table_sep(tail) is .Some(_) {
             while c.lines.len() > c.prev_at { let _ = c.lines.pop() ?? break }
+            c.touch(c.lines.len())
             c.table_at = c.prev_at
             c.table = [c.prev_tail.clone()]
             c.prev_tail = ""
@@ -763,6 +786,7 @@ priv fn Chat.flow(mut c: Chat, at: u64, text: str) {
             c.lay_table(at, rows)
         } else {
             while c.lines.len() > c.tail_at { let _ = c.lines.pop() ?? break }
+            c.touch(c.lines.len())
             c.lay_reply(at, tail)
         }
     }
@@ -775,21 +799,21 @@ priv fn Chat.add(mut c: Chat, move m: Message) {
 
 /// Adds a message from the user.
 pub fn Chat.ask(mut c: Chat, text: str, files: Vec<str>) {
-    c.ask_with_chats(text, files, [])
+    c.ask_with_chats(text, files, [], .Untracked)
 }
 
 /// Adds a message from the user while the agent is replying. The paragraph being written goes on above it.
-pub fn Chat.ask_into(mut c: Chat, text: str, files: Vec<str>, chats: Vec<str>) {
+pub fn Chat.ask_into(mut c: Chat, text: str, files: Vec<str>, chats: Vec<str>, receipt: Receipt) {
     let n = c.messages.len()
     let above = if n > 0 && c.messages[n - 1].who is .Agent && !c.messages[n - 1].text.ends_with("\n\n") { Option.Some(n - 1) } else { c.above }
-    c.ask_with_chats(text, files, chats)
+    c.ask_with_chats(text, files, chats, receipt)
     c.above = above
 }
 
 /// Adds a message from the user with optional attached files and chat titles.
-pub fn Chat.ask_with_chats(mut c: Chat, text: str, files: Vec<str>, chats: Vec<str>) {
+pub fn Chat.ask_with_chats(mut c: Chat, text: str, files: Vec<str>, chats: Vec<str>, receipt: Receipt) {
     c.above = .None
-    c.add(Message { who: .You, text: text.clone(), files: files.clone(), chats: chats.clone() })
+    c.add(Message { who: .You, text: text.clone(), files: files.clone(), chats: chats.clone(), receipt: receipt.clone() })
 }
 
 /// Adds a short notice inside the conversation, such as when the agent shortened its memory.
@@ -811,6 +835,7 @@ pub fn Chat.say(mut c: Chat, text: str) {
     if c.above is .Some(i) {
         c.messages[i].text.push(text)
         while c.lines.len() > 0 && c.lines[c.lines.len() - 1].at >= i { let _ = c.lines.pop() ?? break }
+        c.touch(c.lines.len())
         for m in i..n { c.lay_message(m) }
         return
     }

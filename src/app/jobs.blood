@@ -205,7 +205,8 @@ fn poll_jobs(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.s
         let Job { task, child, buf, since: _ } = jobs.remove(i) ?? return
         s.jobs -= 1
         // A changed file can hold any bytes.
-        let said = buf.into_str_lossy().trim().clone()
+        let raw = buf.into_str_lossy()
+        let said = if task is .MentionFiles(_) { raw } else { raw.trim().clone() }
         let ok = if late { child.abort(); false } else { try { child.close_exit()? is .Code { code: 0 } } catch { std.sys.IoError { .. } => false } }
         match task {
             .Folder => if !said.is_empty() { add_folder(mut s, said) }
@@ -249,6 +250,7 @@ fn copy_made(mut s: State, mut runs: Vec<Run>, id: str, trouble: str) needs { st
     if why.is_empty() {
         let copy = fleet.store.copy_path(s.dir, id)
         let place = place_in_git(s.lib.projects[p].path) ?? ""
+        if id == s.lib.open { clear_mention(mut s); s.changes_due = true }
         s.lib.projects[p].chats[c].folder = if place.is_empty() { copy } else { "${copy}\\${place}" }
         save_library(mut s)
         if !s.chats[at].stopping {
@@ -257,7 +259,11 @@ fn copy_made(mut s: State, mut runs: Vec<Run>, id: str, trouble: str) needs { st
             let from = said.len()
             while from > 0 && said[from - 1].who is .You { from -= 1 }
             let text = std.text.join([with_files(said[i].text, said[i].files, said[i].chats) for i in from..said.len()], "\n\n")
-            why = deliver(mut s, mut runs, id, text, [], [])
+            let receipts: Vec<str> = []
+            for i in from..said.len() {
+                if said[i].receipt is .Sent(receipt) { receipts.push(receipt.clone()) }
+            }
+            why = deliver(mut s, mut runs, id, text, receipts)
             if why.is_empty() { return }
         }
     }

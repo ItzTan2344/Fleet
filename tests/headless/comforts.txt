@@ -2,6 +2,7 @@
 project src
 say snippet please
 wait
+expect-notice Reply completed — snippet please
 click Copy code
 expect-clipboard let a = 1\nlet b = 2
 shot copied.png
@@ -12,6 +13,7 @@ expect-not Try again
 # A failed reply can be tried again, also after Fleet was closed.
 say fail now
 wait
+expect-notice Failed to continue — snippet please
 expect [Fake failure]
 expect Try again
 shot failed.png

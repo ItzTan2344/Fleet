@@ -44,6 +44,11 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   the second press ends its process, and the next message resumes the session.
 - **Long output is cut** at 300 lines or 20,000 bytes per tool, to keep saved chats small.
 
+- **Files and Changes share a collapsible right sidebar.** The folder button opens Files. Ctrl+B toggles the last tab.
+  The divider resizes the panel and rewraps chats on release. Narrow windows use a drawer. Width and tab stay in memory
+  across chats, with expanded folders scoped to the project or worktree. Files uses the same listing as @ mentions and opens a selected file in a read-only viewer (with line numbers, copy, and inline images, capped at 512 KB and freed on close) instead of attaching it to the draft. Changes uses the same
+  comparison as the header and opens one file in the existing diff view. Only the current page of up to 50 rows is drawn.
+  Only the Changes tab asks Git for raw statuses alongside line counts. No watcher or new timer runs.
 - **All changes in one view come from git,** so they include what shell commands did. The view compares the folder, with
   uncommitted and new files, to where the work left `origin`'s main branch, or a local `main` or `master`, or else to the last
   commit. New files are added to a copy of git's index, never the real one. Fleet asks git when a chat is opened, a reply ends
@@ -58,9 +63,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   Find in chat or Ctrl+Shift+F searches the open conversation and lists one result per matching message in the same sidebar.
   The look can move, rename or hide the search buttons. The shortcuts work in a visible sidebar.
 
-- **Background notifications.** Windows shows a notification when an agent asks a question or finishes a reply
-  while another window is in front. Only the event appears, keeping chat text off the desktop. Clicking brings
-  Fleet forward. The temporary notification icon goes away when Fleet returns to the foreground.
+- **Windows notifications.** Fleet sends a banner when a reply completes, fails, or needs input, including while Fleet
+  is in front. The banner shows the Fleet icon, thread title and status, and uses the Windows notification sound.
+  Clicking brings Fleet forward. The tray icon stays available until Fleet closes.
 - **Window placement.** The first launch uses the size in `settings.json`. On close, Fleet saves the normal
   rectangle and maximized state in `window.json` in the same data folder. Windows adjusts for disconnected
   displays. Closing while minimized never starts the next window minimized.
@@ -68,6 +73,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Only the formatting replies really use:** bold, italics, inline code, headings, lists, code blocks, tables and links.
   Tables are laid out in the monospace face with box-drawing dividers so columns line up inside Fleet's fixed-height lines.
   Your own messages are never reformatted. Copying gives the text as shown, without the marks.
+- **Message receipts.** A submitted message shows “Sent” while it awaits confirmation. “Read” is saved when Claude
+  echoes its message ID, Codex records the matching user message in the turn, or Antigravity completes the matching
+  prompt successfully. Codex accepting a follow-up into its queue leaves it “Sent.” Antigravity can replace a running
+  prompt with a follow-up, so Fleet waits for confirmation of the latest prompt.
 - **Pictures inline, loaded only while on screen.** Attached image files and local markdown images (`![alt](path)`) are drawn
   inside the conversation, scaled to fit without enlarging. Uploaded textures are capped at 1280 px on the longest side,
   and released as soon as they scroll off screen while keeping their natural dimensions so scrolling does not jump. Remote
@@ -128,6 +137,10 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   and a headless run still tell the states apart. `unmarked` in `draw.blood` splits them.
 - **Cards in the chat are drawn line by line.** Your message, a code block, a table and a tool's output each share one background,
   rounded at its first and last line. `row_height` in `images.blood` is the only place that knows how high a line is.
+  `HeightCache` in `images.blood` caches `f64` prefix sums of `row_height` for the active conversation (updated incrementally from
+  the earliest modified line while streaming), so total height is O(1) and `visible_window` uses O(log N) binary search instead of
+  scanning every line on each frame. Hot-path readers pass `s.chats[at].chat`, `s.changes.view`, and `s.file_view.view` directly as
+  borrowed arguments rather than through `if` expressions that clone the whole `Chat`.
 - **Nothing moves by itself.** A running agent is a still dot, because an animation would redraw the window all the time.
 - **The chat glides after the wheel.** One notch goes about as far as in a browser and takes a fifth of a second. Frames are
   drawn only until it lands. Opening a chat or a tool's details and new text in a reply do not glide. Windows' "animation effects" setting

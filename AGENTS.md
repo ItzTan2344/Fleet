@@ -48,7 +48,8 @@ check yourself.
 ```powershell
 scripts\test.ps1 -k WORD                    # after each edit, the tests with WORD in their name; all of them without -k
 scripts\check.ps1                           # before finishing: check, lint, tests, builds and every headless script
-scripts\drive.ps1 tests\headless\window.txt # one headless script; the commands are listed at the top of drive.ps1
+scripts\drive.ps1 tests\headless\window.txt # one headless script; also supports -Command "..." and -Interactive (--repl)
+scripts\fleet-ctl.ps1 read state            # agent CLI for persistent headless read, write, capture, exec, and repl
 scripts\build.ps1                           # fleet.exe here, headless.exe and the stand-in agents into build\
 ```
 
@@ -60,13 +61,12 @@ Pick a WORD that matches few tests: up to 6 take about 400 MB, while 8 or more a
 GB. `check.ps1` takes one to two minutes, plus any wait, so give it time and do not start it twice. It leaves
 `fleet.exe` alone, which cannot be replaced while Fleet is open. `build.ps1` makes that one.
 
-- **To see a change, drive it.** Write a few lines to a file in `build\`: `project src`, `say tools`, `wait`,
-  `shot out.png`. Then run it with `drive.ps1` and open the picture. `show` prints what is on screen as text.
+- **To see a change, drive it.** Use `scripts\fleet-ctl.ps1` (for persistent `read`, `write`, `capture`, `exec`, or `repl` sessions), `scripts\drive.ps1 -Command "..."`, or a script file with `project src`, `say tools`, `wait`, `shot out.png`. `show`/`show-json`/`state`/`transcript` inspect the live screen and state, and `shot-region`/`shot-element` capture cropped PNGs.
 - **New behavior the user can see gets lines in `tests/headless`.** `check.ps1` picks up every `.txt` file there.
 - Agents in these runs are stand-ins from `src/fake`, which lists the words that make them use tools, fail, hang or
   crash. `drive.ps1 -Real` uses the signed-in agents, with full access and at real cost, so keep it to a short message
   in an empty project folder. Use it after changing how Fleet talks to an agent.
-- Only the real window has the folder picker, the system clipboard, the file picker, dropped files, links that open, input methods and true idle CPU. Start it with
+- Headless runs support queued folder/file pickers (`next-folder`, `next-files`), headless clipboard text and files (`clipboard`, `clipboard-files`), dropped files (`drop`, `drop-in-data`), IME composition (`compose`, `commit`), window resizing (`resize`), DPI backing scale (`scale 1x|2x`), animation ticking (`motion full|reduced|instant`, `tick MS`), hover/mouse movement (`hover`, `move`), and recorded link/folder opens (`expect-opened`). Only true idle CPU and OS-level shell launches require the real window. Start it with
   `.\fleet.exe --data build\try`, detached, or it holds the output pipe open and the script hangs. **Without
   `--data` it opens the user's real chats.** `scripts\measure.ps1 -Name fleet` measures it for `docs/measurements.md`.
 
