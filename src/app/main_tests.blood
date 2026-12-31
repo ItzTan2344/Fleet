@@ -708,3 +708,27 @@ test "trying again sends everything said since the last answer" {
     assert files == ["a.png"]
     assert chats == ["Chat b"]
 }
+
+test "idle agent eviction skips working chats, prefers non-open chats, and picks oldest first" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/chats")?
+        let s = sample()
+        // Open chat is "a"; add idle chat "c" as well.
+        s.lib.projects[0].chats.push(fleet.store.ChatInfo { id: "c", title: "Third", model: "opus" })
+        // "a" is open and oldest (1), "b" is non-open (2), "c" is non-open (3). Should evict "b" before open "a".
+        let entries: Vec<(str, u64)> = [("a", 1), ("b", 2), ("c", 3)]
+        assert idle_victim(s, entries, "") == .Some(1)
+        // Skipping "b" picks the next non-open idle chat "c".
+        assert idle_victim(s, entries, "b") == .Some(2)
+        // If "b" is busy, skip it and pick non-open "c".
+        open(mut s, "b")
+        if s.chat_at("b") is .Some(at) { s.chats[at].busy = true }
+        open(mut s, "a")
+        assert idle_victim(s, entries, "") == .Some(2)
+        // If only the open chat "a" is idle and others are working/skipped, "a" can still be evicted.
+        assert idle_victim(s, entries, "c") == .Some(0)
+        // If all candidates are working, nothing is evicted.
+        if s.chat_at("a") is .Some(at) { s.chats[at].busy = true }
+        assert idle_victim(s, [("a", 1), ("b", 2)], "") is .None
+    }
+}

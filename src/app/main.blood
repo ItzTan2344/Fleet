@@ -248,6 +248,8 @@ struct State {
     jobs: u64 = 0
     /// How many agents are running, replying or not.
     agents: u64 = 0
+    /// Monotonic counter for ordering idle agent eviction (least recently active first).
+    run_seq: u64 = 0
     /// Fleet's own program, which agents run for its tools. Empty offers them none.
     exe: str = ""
     /// How many settled chats each project has, by its folder.
@@ -279,6 +281,12 @@ struct Run {
     /// Output of a line not finished yet.
     buf: std.bytes.Bytes
     rests: u64
+    last_active: u64
+}
+
+fn State.next_run_seq(mut s: State) -> u64 {
+    s.run_seq += 1
+    s.run_seq
 }
 
 fn State.chat_at(s: State, id: str) -> Option<u64> {
@@ -617,6 +625,40 @@ fn stop(mut s: State, mut runs: Vec<Run>, at: u64) needs { std.sys.Process } {
     run.child.abort()
 }
 
+/// Picks the index of the idle agent to close first: skips working chats and `skip`,
+/// prefers chats that are not open on screen, and breaks ties by oldest `last_active`.
+fn idle_victim(s: State, entries: Vec<(str, u64)>, skip: str) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_open = true
+    let best_used: u64 = std.u64.MAX
+    for i in 0..entries.len() {
+        let (id, used) = entries[i]
+        if id == skip || s.is_working(id) { continue }
+        let is_open = id == s.lib.open
+        let worse = match best {
+            .None => true
+            .Some(_) => (!is_open && best_open) || (is_open == best_open && used < best_used)
+        }
+        if worse {
+            best = .Some(i)
+            best_open = is_open
+            best_used = used
+        }
+    }
+    best
+}
+
+/// Closes idle agents until at most `keep` agents remain running.
+/// Never closes an agent that is working, waiting for an answer, or named by `skip`.
+fn trim_idle(mut s: State, mut runs: Vec<Run>, keep: u64, skip: str) needs { std.sys.Process } {
+    while runs.len_linear() > keep {
+        let entries: Vec<(str, u64)> = []
+        for i in 0..runs.len_linear() { entries.push((runs[i].id.clone(), runs[i].last_active)) }
+        let victim = idle_victim(s, entries, skip) ?? break
+        stop(mut s, mut runs, victim)
+    }
+}
+
 /// The message as the agent gets it. Agents open files themselves and read attached chats via `read_chat`.
 fn with_files(text: str, files: Vec<str>, chats: Vec<str>) -> str {
     let out = text.clone()
@@ -644,8 +686,12 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
             link.chat_id = info.id.clone()
             link.allow_delegate = info.by.is_empty()
         }
+        // Evict idle agents before starting a new one so total RAM does not spike past the cap.
+        let keep = if s.settings.max_ready_agents > 0 { s.settings.max_ready_agents - 1 } else { 0 }
+        trim_idle(mut s, mut runs, keep, id)
         let child = try { fleet.agent.start(link)? } catch { e => return "Could not start ${info.agent.name()} in ${link.folder}: ${e}" }
-        runs.push_linear(Run { id: info.id.clone(), link, child, buf: std.bytes.Bytes.new(), rests: 0 })
+        let seq = s.next_run_seq()
+        runs.push_linear(Run { id: info.id.clone(), link, child, buf: std.bytes.Bytes.new(), rests: 0, last_active: seq })
         fresh = true
     }
     let r = run_at(runs, id) ?? return "The agent is gone"
@@ -657,6 +703,7 @@ fn deliver(mut s: State, mut runs: Vec<Run>, id: str, text: str, files: Vec<str>
         return "Could not reach ${info.agent.name()}: ${e}"
     } }
     runs[r].rests = 0
+    runs[r].last_active = s.next_run_seq()
     ""
 }
 
@@ -1187,7 +1234,7 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
                     // The chat may have left memory since its last reply.
                     if event is .Resumed | .HelperTool { .. } { let _ = bring(mut s, id) }
                     let done = event is .Done
-                    if apply(mut s, id, event) { finish(mut s, id) }
+                    if apply(mut s, id, event) { finish(mut s, id); runs[i].last_active = s.next_run_seq() }
                     if done && runs[i].link.kind is .Codex && s.lib.usage_of(.Codex) is .None {
                         let req = runs[i].link.ask_usage()
                         if !req.is_empty() && (try runs[i].child.write_all(req)).is_err() { ended = true }
@@ -1207,6 +1254,7 @@ fn pump(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
         } else { i += 1 }
     }
     flush_results(mut s, mut runs, mut jobs)
+    trim_idle(mut s, mut runs, s.settings.max_ready_agents, "")
 }
 
 /// Closes agents that have waited too long, to free their memory.
@@ -1216,6 +1264,7 @@ fn rest(mut s: State, mut runs: Vec<Run>) needs { std.sys.Process } {
         runs[i].rests = if s.is_working(runs[i].id) { 0 } else { runs[i].rests + 1 }
         if runs[i].rests >= std.num.max<u64>(s.settings.keep_ready_minutes * 2, 1) { stop(mut s, mut runs, i) } else { i += 1 }
     }
+    trim_idle(mut s, mut runs, s.settings.max_ready_agents, "")
 }
 
 fn load(mut s: State) needs { std.sys.Fs } {

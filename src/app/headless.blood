@@ -327,6 +327,10 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             let got = loaded_image_count(a.s)
             if got != n { fail stuck("Expected ${n} loaded images, got ${got}") }
         }
+        "expect-agents" => {
+            let n = numbers(rest, 1)?[0].to_u64()
+            if a.s.agents != n { fail stuck("Expected ${n} running agents, got ${a.s.agents}") }
+        }
         "make-png" => {
             let parts = rest.split(" ")
             if parts.len() != 3 { fail stuck("usage: make-png PATH W H") }
