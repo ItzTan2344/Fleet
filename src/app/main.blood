@@ -241,6 +241,9 @@ struct State {
     height: f32 = 0.0
     /// Visible-only GPU image cache keyed by resolved local file path.
     images: Map<str, CachedImage> = Map.new()
+    /// A tiny texture in the color of the main panel, and that color. See `backdrop.blood`.
+    fill: ui.ImageId = ui.ImageId.none()
+    fill_color: str = ""
     /// How many pickers and git commands are still running.
     jobs: u64 = 0
     /// How many agents are running, replying or not.

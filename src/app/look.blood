@@ -99,6 +99,11 @@ fn frame_color(t: fleet.store.Theme) -> str {
     if own.is_empty() { t.sidebar.clone() } else { own }
 }
 
+/// How the panel around the main column looks.
+fn main_panel(t: fleet.store.Theme) -> fleet.store.Part {
+    t.part("main").over(fleet.store.Part { background: t.background.clone(), border: t.input_border.clone(), radius: .Some(t.radius * 1.25) })
+}
+
 /// Height of one piece of the main column or of the message box, except the conversation.
 fn piece_height(s: State, name: str, vp_h: f32) -> f32 {
     let t = s.settings.theme

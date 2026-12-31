@@ -450,6 +450,13 @@ fn copy_label(chat: fleet.chat.Chat, i: u64, writing: bool) -> str {
 
 fn indent_of(line: fleet.chat.Line, t: fleet.store.Theme) -> f32 { line.indent.to_f32() * t.font_size * CHAR_WIDTH }
 
+/// How far up the conversation is on this frame, on its way to `s.up`. `most` is how far it can go.
+fn glide(s: State, most: f32, mut v: ui.View<Msg>) -> f32 {
+    // Another chat, or a tool opened in this one, is another number, so it starts in place and does not glide there.
+    let place = ui.key("window").child("up ${s.lib.open} ${s.changes_open} ${s.jumps}")
+    v.springs.at(place, std.num.min<f32>(s.up, most), WHEEL, s.pace.moment(v.now_ns))
+}
+
 fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let row = t.line_height
@@ -472,10 +479,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let count = chat.lines.len()
     let total = chat_total_height(s, chat, folder, w, t)
     let most = std.num.max<f32>(total - h, 0.0)
-    // Another chat, or a tool opened in this one, is another number, so it starts in place and does not glide there.
-    let place = v.scope_id().child("up ${s.lib.open} ${s.changes_open} ${s.jumps}")
-    let up = v.springs.at(place, std.num.min<f32>(s.up, most), WHEEL, s.pace.moment(v.now_ns))
-    let y = most - std.num.clamp<f32>(up, 0.0, most)
+    let y = most - std.num.clamp<f32>(glide(s, most, mut v), 0.0, most)
     let (first, end, first_y) = visible_window(s, chat, folder, w, h, total, y, t)
     let range: Option<(u64, u64, u64, u64)> = if s.picked is .Some(p) { picked_range(mut v, chat, p, t) } else { .None }
     let held = if s.picked is .Some(p) { p.held } else { false }
@@ -1129,7 +1133,9 @@ fn welcome(project: str, info: fleet.store.ChatInfo, w: f32, h: f32, t: fleet.st
 fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "main")
-    let style = box_style(mut v, t.part("main"), fleet.store.Part { background: t.background.clone(), border: t.input_border.clone(), radius: .Some(t.radius * 1.25) }, ui.Insets.xy(x, y), true, false)
+    // While the conversation glides, `backdrop` has drawn the panel already.
+    let panel = if is_backed(s, w, h, mut v) { fleet.store.Part { radius: main_panel(t).radius } } else { main_panel(t) }
+    let style = box_style(mut v, panel, fleet.store.Part {}, ui.Insets.xy(x, y), true, false)
     v.col("main", ui.Box { h: .Fill, gap: gap_of(t, "main"), align: .Center, style }) { mut v =>
         if s.open_chat() is .Some((p, _, at)) {
             arrange(s, "main", w, h, mut v)
@@ -1189,10 +1195,12 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let (x, y) = pads(t, "window")
-    let root = v.style(ui.Style { bg: .Some(color(frame_color(t))), pad: ui.Insets.xy(x, y) })
     let w = chat_width(t, v.vp().w)
     let h = v.vp().h
+    let backed = is_backed(s, w, h, mut v)
+    let root = v.style(ui.Style { bg: if backed { .None } else { .Some(color(frame_color(t))) }, pad: ui.Insets.xy(x, y) })
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        if backed { backdrop(s, mut v) }
         v.row("root", ui.Box { h: .Fill, gap: gap_of(t, "window"), style: root }) { mut v => arrange(s, "window", w, h, mut v) }
         if s.picker && s.lib.find(s.lib.open) is .Some((p, c)) { picker(s, s.lib.projects[p].chats[c], mut v) }
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }

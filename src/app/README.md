@@ -30,6 +30,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | Title, rename, delete | `piece` in `look.blood`; `header_asks` in `draw.blood` asks before deleting |
 | Message box and its buttons | `composer`, `draft_box`, `draft_key`, `context_meter` |
 | Agent, model and effort pop-up | `picker`, `effort_bar` |
+| The backgrounds of the window and the main column | `draw` and `main_column` in `draw.blood`; while the conversation glides, `backdrop.blood` |
 | Where the big parts sit | `draw`, and `chat_view_height` in `look.blood` when the height around the chat changes |
 | Text editing in the message box | `draft.blood` |
 | Mentioning project files with `@` | `mention.blood` (`sync_mention`, `pick_mention`, `mention_picker` in `draw.blood`) |

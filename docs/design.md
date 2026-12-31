@@ -132,6 +132,12 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   turns it off. Lists beside the chat use the glide of Blood's own scroll area.
   Each frame is drawn for the moment the screen shows it (`Pace` in `main.blood`), not for the clock: the wheel makes Blood draw between
   two frames, and by the clock the chat would stop and jump at every notch.
+- **The panel is no box while the conversation glides.** Drawing takes Fleet under a millisecond, but on built-in graphics the
+  boxes behind the window and the main column took so long that most frames missed a refresh. `backdrop.blood` then puts a stretched
+  texture behind the conversation, and small boxes behind what stands still. The price is that Blood smooths gliding text in
+  gray instead of with ClearType, so the usual backgrounds come back 8 points before the end, while the text still moves. At
+  rest nothing is different. A look that moves the panel or lets something shine through keeps the usual ones. So: no new large backgrounds.
+- **One picture is read per frame.** A large screenshot takes about 30 ms, and several at once would add up.
 
 - **One file, applied while Fleet runs.** `look\look.json` in the data folder holds only what differs from normal, over the
   theme in `settings.json`. `{}` is Fleet as it comes. Agents edit it with the file tools they already have.
