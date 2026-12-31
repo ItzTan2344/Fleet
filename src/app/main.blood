@@ -283,6 +283,10 @@ struct State {
     anchor: Anchor = Anchor {}
     /// Stands in for the system clipboard in a headless run, which must not touch what the user copied.
     own_clipboard: Option<str> = .None
+    /// Stands in for clipboard files/images in a headless run, pasted on Ctrl+V when text is empty.
+    own_clipboard_files: Vec<str> = []
+    /// External targets (links, folders, pages) requested to open during a headless run.
+    opened: Vec<str> = []
 }
 
 /// A running agent that belongs to one chat.
@@ -528,7 +532,7 @@ fn remove_project(mut s: State, mut runs: Vec<Run>, p: u64) needs { std.sys.Proc
 }
 
 fn copy_out(mut s: State, host: u64, text: str) -> bool needs { ui.WindowHost } {
-    if s.own_clipboard is .Some(_) { s.own_clipboard = .Some(text.clone()); return true }
+    if s.own_clipboard is .Some(_) { s.own_clipboard = .Some(text.clone()); s.own_clipboard_files.clear(); return true }
     ui.engine.host_clipboard_write(host, text)
 }
 
@@ -563,7 +567,9 @@ fn edit_draft(mut s: State, mut jobs: Vec<Job>, host: u64, key: ui.KeyIn, mods: 
         }
         .Paste => {
             let text = paste_in(s, host) ?? ""
-            if !text.is_empty() { s.draft.paste(text) } else if s.own_clipboard is .None { paste_files(mut s, mut jobs) }
+            if !text.is_empty() { s.draft.paste(text) }
+            else if s.own_clipboard is .None { paste_files(mut s, mut jobs) }
+            else { for path in s.own_clipboard_files { attach(mut s, path) } }
         }
         _ => { let wrap = s.wrap(); s.draft.key(key, mods, wrap) }
     }
@@ -1116,6 +1122,7 @@ fn open_page_task(mut s: State, mut jobs: Vec<Job>, req: fleet.store.TaskRequest
     if !(std.sys.Fs.exists(path) ?? false) { task_err(s.dir, req.id, "Page not found: ${path}"); return }
     if s.own_clipboard is .Some(_) {
         s.note = "A headless run does not open pages: ${path}"
+        s.opened.push("page:${path}")
         let _ = try fleet.store.write_task_reply(s.dir, req.id, fleet.store.TaskReply { ok: true, status: "headless" })
         return
     }
