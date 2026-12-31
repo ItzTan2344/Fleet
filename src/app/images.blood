@@ -175,10 +175,20 @@ fn visible_image_paths(s: State) -> Vec<str> {
 
 /// Loads textures for images on screen and releases textures for images that scrolled away.
 /// Keeps them while the chat is `gliding`, since they may still be passing by.
-/// Returns whether any texture or dimension changed (so the caller should redraw).
+/// Returns whether any texture or dimension changed, so the caller should redraw and call this again.
 fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { std.sys.Fs, ui.WindowHost } {
     let want = visible_image_paths(s)
     let changed = false
+    let back = main_panel(s.settings.theme).background
+    if s.fill_color != back {
+        if !s.fill.is_none() { sh.release_image(s.fill) }
+        let (rgb, _) = fleet.store.parse_color(back) ?? (0u32, 1.0)
+        let pixels: Vec<u8> = []
+        for _ in 0..16 { for b in [rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff, 255u32] { pixels.push(b.to_u8()) } }
+        s.fill = sh.upload_image(pixels, 4, 4)
+        s.fill_color = back
+        changed = true
+    }
     // Release any uploaded texture that is no longer on screen.
     let release_keys: Vec<str> = []
     for k in s.images.keys_view() {
@@ -220,7 +230,8 @@ fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { s
         }
         let id = sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64())
         s.images.insert(path.clone(), CachedImage { id, w: nat_w, h: nat_h, failed: false })
-        changed = true
+        // A large one takes two frames, so the next waits for its own turn instead of making this one longer.
+        return true
     }
     changed
 }

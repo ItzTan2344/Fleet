@@ -31,6 +31,12 @@ v.vp() -> Size                      v.measure_text(text, font) -> f32         wi
 - `bg`, `hover_bg`, `border`, `color`: `Option<ui.Color>`, so `.Some(color(t.input))`. `border` also needs `border_w`.
 - A `bg` on a text style is not drawn: put it on a box around the text. `radii` rounds single corners, `shadow_blur`, `shadow_dy` and
   `shadow_alpha` lift a box.
+- **A box as large as the window is slow on built-in graphics**, and one with only a border costs as much as a filled one, since its
+  shader runs over the whole area. `v.image` with a texture of one color is cheap. See `backdrop.blood`.
+- Text gets ClearType only where an opaque box is behind all of it, not on an image or the bare window.
+- A border on a box without a `radius` is rounded to whole pixels; with one it is blended. At 125% that shows.
+- `v.image_styled` does not round its image when the style has only a `radius`.
+- A `radius` is limited to half the height of its box.
 - `radius`, `pad`, `font`, `clip_children`, `overlay`. An overlay blocks clicks and keys behind it.
 - `ui.Font.sized(size, face)`, with `ui.FACE_REGULAR`, `FACE_MEDIUM`, `FACE_SEMIBOLD`, `FACE_BOLD` or `FACE_MONO`. Own fonts start at
   `ui.FACE_USER` and are registered twice: `r.font` in `main`, and `g.sh.font` in `headless`.

@@ -25,6 +25,7 @@ One command per line, # starts a comment:
   fill COUNT              put sample messages in the open chat
   look JSON               change the look, as an agent editing look\look.json would
   expect-order A | B | C  each of these is right of or below the one before it
+  timing NAME             print how long each input, drawing each frame and the graphics card took since the last timing
   show                    print everything on screen with its place
   shot FILE.png           a picture of the window
 Window size, colors and models come from settings.json in the data folder.

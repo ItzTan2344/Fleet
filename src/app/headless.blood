@@ -28,6 +28,10 @@ linear struct App {
 struct Stage {
     w: ui.Scene<Msg>
     sh: ui.Window
+    /// How long each input, drawing each frame and handing it to the graphics card took since the last `timing`, in nanoseconds.
+    inputs: Vec<u64> = []
+    draws: Vec<u64> = []
+    presents: Vec<u64> = []
 }
 
 fn App.close(move a: App) needs { std.sys.Process } {
@@ -44,19 +48,31 @@ fn whole(folder: str, path: str) -> str {
 fn stuck(why: str) -> Stuck { Stuck { why: why.clone() } }
 
 /// Draws the current state offscreen, loading any visible images and releasing off-screen ones first.
-fn paint(mut s: State, mut g: Stage) needs { std.sys.Fs, ui.WindowHost } {
+fn paint(mut s: State, mut g: Stage) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let _ = sync_images(mut s, mut g.sh, false)
     // Text is measured while drawing, so a changed layout can need more than one pass.
     for _ in 0..3 {
+        let start = std.sys.Clock.now()
+        g.w.invalidate()
+        let kind = g.w.step_host_with(s, mut g.sh, draw)
+        let drawn = std.sys.Clock.now()
+        let _ = g.sh.present_offscreen(mut g.w, kind, false)
+        g.draws.push(drawn - start)
+        g.presents.push(std.sys.Clock.now() - drawn)
+    }
+    while sync_images(mut s, mut g.sh, false) {
         g.w.invalidate()
         let kind = g.w.step_host_with(s, mut g.sh, draw)
         let _ = g.sh.present_offscreen(mut g.w, kind, false)
     }
-    if sync_images(mut s, mut g.sh, false) {
-        g.w.invalidate()
-        let kind = g.w.step_host_with(s, mut g.sh, draw)
-        let _ = g.sh.present_offscreen(mut g.w, kind, false)
-    }
+}
+
+/// The middle and the slowest of `times`, in microseconds.
+fn spread(times: Vec<u64>) -> str {
+    if times.is_empty() { return "none" }
+    let sorted = times.clone()
+    sorted.sort()
+    "${sorted[sorted.len() / 2] / 10000 * 10} us, slowest ${sorted[sorted.len() - 1] / 10000 * 10} us (${sorted.len()})"
 }
 
 fn seen(g: Stage) -> Vec<Seen> {
@@ -106,6 +122,7 @@ fn shot(g: Stage, path: str) needs { ui.WindowHost, std.sys.Fs } fails { Stuck }
 /// Hands one input to the app, as the window would.
 fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowHost } {
     // `Scene.input_with` written out, because its callback may not hold running programs.
+    let start = std.sys.Clock.now()
     let (steps, next) = ui.engine.InputDriver.begin_input(mut g.w, ev, 0)
     loop {
         match move next {
@@ -127,6 +144,7 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
             }
         }
     }
+    g.inputs.push(std.sys.Clock.now() - start)
     paint(mut a.s, mut g)
 }
 
@@ -339,6 +357,12 @@ fn follow(mut a: App, mut g: Stage, line: str) needs { std.sys.Host, ui.WindowHo
             paint(mut a.s, mut g)
         }
         "show" => try { std.sys.Stdio.write_out(screen(g))? } catch { e => fail stuck("Could not print: ${e}") }
+        "timing" => {
+            try { std.sys.Stdio.write_out("${rest}: input ${spread(g.inputs)}, draw ${spread(g.draws)}, present ${spread(g.presents)}\n")? } catch { e => fail stuck("Could not print: ${e}") }
+            g.inputs = []
+            g.draws = []
+            g.presents = []
+        }
         "shot" => shot(g, whole(a.s.dir, rest))?
         _ => fail stuck("Unknown command: ${line}")
     }

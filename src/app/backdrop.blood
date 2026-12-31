@@ -1,0 +1,100 @@
+/// The window's backgrounds while the conversation glides.
+///
+/// A box costs the graphics card its whole area even if it only has a border, and on a laptop's built-in graphics the one
+/// behind the main column is enough to miss every other refresh. A stretched texture is cheap, but Blood draws ClearType
+/// text only on a box and smooths it in gray elsewhere. So the texture goes only behind the conversation, and only while
+/// it moves too fast to tell. Everything that stands still keeps a box behind it and looks the same throughout.
+namespace fleet.app
+
+priv fn is_solid(hex: str) -> bool { fleet.store.parse_color(hex) is .Some((_, a)) && a >= 1.0 }
+
+/// Whether `backdrop` can stand in for the usual backgrounds. Where a look moves the panel or lets something shine
+/// through, it cannot.
+fn backdrop_fits(t: fleet.store.Theme) -> bool {
+    let names = t.pieces("window").filter { n => !t.part(n).hidden }
+    (names == ["sidebar", "main"] || names == ["main"]) && t.pieces("main").contains("conversation") && is_solid(frame_color(t)) && is_solid(main_panel(t).background)
+}
+
+/// Points before the end of a glide where the usual backgrounds come back. The text still moves there, which hides the
+/// switch, and the slow rest needs no high frame rate.
+const LANDING: f32 = 8.0
+
+/// Whether this frame has `backdrop` in place of the usual backgrounds: the conversation is on its way somewhere.
+fn is_backed(s: State, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
+    if s.fill.is_none() || s.fill_color != main_panel(s.settings.theme).background || !backdrop_fits(s.settings.theme) { return false }
+    let (p, c, at) = s.open_chat() ?? return false
+    let chat = if s.changes_open { s.changes.view } else { s.chats[at].chat }
+    let t = s.settings.theme
+    let total = chat_total_height(s, chat, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]), w, t)
+    let most = std.num.max<f32>(total - chat_view_height(s, h), 0.0)
+    (glide(s, most, mut v) - std.num.min<f32>(s.up, most)).abs() > LANDING
+}
+
+/// A place in the window, from its top left corner.
+priv fn block(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.StyleId) {
+    if w <= 0.0 || h <= 0.0 { return }
+    v.row(key, ui.Box { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("on", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) }
+}
+
+fn backdrop(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let p = main_panel(t)
+    let (w, h) = (v.vp().w, v.vp().h)
+    let (px, py) = pads(t, "window")
+    // The panel, and what is in it from top to bottom.
+    let x = side_width(t) - px
+    let (wide, low) = (w - px - x, h - py)
+    let gap = gap_of(t, "main")
+    let (y, top, end) = (py + pads(t, "main").1, py, low)
+    // Lines of text between the conversation and the last card. A card has a box of its own.
+    let bars: Vec<(f32, f32)> = []
+    let below = false
+    for n in t.pieces("main") {
+        if n == "space" || !is_shown(s, n) { continue }
+        let high = if n == "conversation" { chat_view_height(s, h) } else { piece_height(s, n, h) }
+        if n == "conversation" {
+            top = y
+            end = y + high
+            below = true
+        }
+        else if n == "composer" || n == "question" || n == "plan" { end = y + high }
+        else if below { bars.push((y, high)) }
+        y += high + gap
+    }
+    let edge = if p.border.is_empty() { 0.0 } else { p.border_width ?? 1.0 }
+    let r = std.num.min<f32>(p.radius ?? 0.0, std.num.min<f32>(wide, low - py) / 2.0)
+    // Blood limits a corner to half the height of its box.
+    top = std.num.max<f32>(top, py + r * 2.0)
+    end = std.num.min<f32>(end, low - r * 2.0)
+
+    // The frame goes around the panel. One point is under it, whose edge lets a little through off whole pixels.
+    let frame = v.style(ui.Style { bg: .Some(color(frame_color(t))) })
+    block(mut v, "side", 0.0, 0.0, x + 1.0, h, frame)
+    block(mut v, "right", w - px - 1.0, 0.0, px + 1.0, h, frame)
+    block(mut v, "top", x, 0.0, wide, py + 1.0, frame)
+    block(mut v, "bottom", x, low - 1.0, wide, py + 1.0, frame)
+    for (key, cx, cy) in [("tl", x, py), ("tr", x + wide - r, py), ("bl", x, low - r), ("br", x + wide - r, low - r)] { block(mut v, key, cx, cy, r, r, frame) }
+
+    // The panel is a box above the conversation, one below the last card, and two narrow ones beside them. The texture covers the borders
+    // where they meet.
+    let bg: Option<ui.Color> = .Some(color(p.background))
+    let border: Option<ui.Color> = if edge > 0.0 { .Some(color(p.border)) } else { .None }
+    let above = v.style(ui.Style { bg, border, border_w: edge, radii: .Some(ui.CornerRadii { tl: r, tr: r, br: 0.0, bl: 0.0 }) })
+    let under = v.style(ui.Style { bg, border, border_w: edge, radii: .Some(ui.CornerRadii { tl: 0.0, tr: 0.0, br: r, bl: r }) })
+    // Without a radius Blood would round a border of 1.25 pixels up.
+    let beside = v.style(ui.Style { bg, border, border_w: edge, radius: 1.0 })
+    let (from, to) = (top - edge - 1.0, end + edge + 1.0)
+    block(mut v, "above", x, py, wide, top - py, above)
+    block(mut v, "below", x, end, wide, low - end, under)
+    block(mut v, "left", x, from, edge + 4.0, to - from, beside)
+    block(mut v, "right side", x + wide - edge - 4.0, from, edge + 4.0, to - from, beside)
+    v.row("middle", ui.Box { pad: ui.Insets { left: x + edge, top: from, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.image("on", ui.Size { w: wide - edge * 2.0, h: to - from }, s.fill)
+        v.decorative()
+    }
+    let plain = v.style(ui.Style { bg })
+    for i in 0..bars.len() {
+        let (at, high) = bars[i]
+        if at < end { block(mut v, "bar ${i}", x + edge, at, wide - edge * 2.0, high, plain) }
+    }
+}

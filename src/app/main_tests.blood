@@ -544,6 +544,19 @@ test "a Plan event replaces the chat's to-do list and saves it" {
     }
 }
 
+test "the backdrop steps aside for looks it cannot stand in for" {
+    let t = fleet.store.Theme {}
+    assert backdrop_fits(t)
+    t.parts.insert("sidebar", fleet.store.Part { hidden: true })
+    assert backdrop_fits(t)
+    let _ = t.parts.remove("sidebar")
+    t.layout.insert("window", ["main", "sidebar"])
+    assert !backdrop_fits(t)
+    let _ = t.layout.remove("window")
+    t.parts.insert("main", fleet.store.Part { background: "#10121680" })
+    assert !backdrop_fits(t)
+}
+
 test "image paths resolve safely and scale down without enlarging" {
     assert resolve_image_path("out/a.png", "C:\\proj") == .Some("C:\\proj\\out\\a.png")
     assert resolve_image_path("file:///D:/my%20shots/pic.jpg", "C:\\proj") == .Some("D:\\my shots\\pic.jpg")

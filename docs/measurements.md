@@ -203,3 +203,16 @@ The same steps on the same code, the tests from two empty stores each. Memory co
 
 So no real change in memory. The very first run took 65 s, while Blood compiled its own libraries again. Do not compare the times
 with the tables above. The compiler was slower for both versions in this session.
+
+## Frames while scrolling, 2026-12-31
+
+The real window with a chat of 1,000 messages, 70 wheel notches 60 ms apart, on built-in Intel graphics and a 144 Hz screen.
+Time from one turn of the main loop to the next while something moves, in runs that alternate between the two builds:
+
+| | Middle | Slowest tenth above | Over 16.7 ms (60 a second), counted from 17.5 |
+|---|---|---|---|
+| Before | 13.9 to 14.2 ms | 21 to 23 ms | 24 to 27% |
+| With `backdrop.blood` | 7.4 to 8.4 ms | 17 to 18 ms | 10% |
+
+Without the usual backgrounds until the very end of a glide it is 6 to 8%, but then the text switches back to ClearType as it comes to rest. With no large box
+at all it is 2 to 3%, so that is the floor on this machine. Idle CPU stays at 0% and memory at 96 MB, 1 MB more than before.
