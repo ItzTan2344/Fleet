@@ -1344,7 +1344,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .PointEnd => s.draft.held = false
         .DraftScroll(down) => { let wrap = s.wrap(); s.draft.scroll(down, wrap) }
         .Send => { send(mut s, mut runs, mut jobs); save_drafts(mut s) }
-        .Stop => stop_reply(mut s, mut runs)
+        .Stop => { stop_reply(mut s, mut runs); cmds.focus(draft_id()) }
         .Choose(i) => { choose(mut s, mut runs, mut jobs, i); cmds.focus(draft_id()) }
         .Toggle { at, view_h } => toggle(mut s, at, view_h)
         .TogglePlan => if s.chat_at(s.lib.open) is .Some(at) { s.chats[at].plan_open = !s.chats[at].plan_open }
@@ -1403,7 +1403,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Close => s.quit = true
         .StayOpen => { s.closing = false; cmds.focus(draft_id()) }
         .Panel(on, changes) => {
-            if !on { close_panel(mut s) }
+            if !on { close_panel(mut s); cmds.focus(draft_id()) }
             else {
                 let opening = !s.panel.open
                 s.panel.open = true
