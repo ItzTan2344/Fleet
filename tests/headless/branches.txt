@@ -1,0 +1,26 @@
+# Two chats in one project folder. The agent of the second goes on in a git worktree it made itself.
+repo box
+project-in-data box
+wait
+say litter here
+wait
+expect-not feat/side
+click New chat in
+say elsewhere
+wait
+expect · feat/side
+click Changes
+wait
+expect side.txt
+expect-not litter.txt
+shot branches.png
+
+# Each chat shows its own changes.
+click litter here
+wait
+expect-not · feat/side
+click Changes
+wait
+expect litter.txt
+expect-not side.txt
+expect-order litter here | feat/side

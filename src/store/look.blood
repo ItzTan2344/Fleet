@@ -73,6 +73,7 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "stop", kind: .Button, about: "while the agent works; Escape does the same", hides: true, labels: true }
         PartInfo { name: "file", kind: .Button, about: "an attached file or chat above the message" }
         PartInfo { name: "chat_row", kind: .Row, about: "a chat in the sidebar" }
+        PartInfo { name: "chat_branch", kind: .Text, about: "the git branch below a chat in the sidebar", hides: true }
         PartInfo { name: "settled_row", kind: .Row, about: "settled chats in the sidebar and the line that opens them" }
         PartInfo { name: "choice_row", kind: .Row, about: "an agent, model, chat, file or skill in a pop-up" }
         PartInfo { name: "project_name", kind: .Text, about: "a project in the sidebar" }

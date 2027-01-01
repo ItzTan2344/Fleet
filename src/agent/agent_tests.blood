@@ -40,8 +40,8 @@ test "Codex: commands, edits and failures" {
     let _ = l.read(r##"{"id":2,"result":{"thread":{"id":"t"}}}"##)
     let _ = l.send("hi", [])
     let _ = l.read(r##"{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"ok"}}"##)
-    assert l.read(r##"{"method":"item/started","params":{"threadId":"t","item":{"type":"commandExecution","id":"c","command":"\"C:\\powershell.exe\" -Command 'cat a.txt'","commandActions":[{"type":"unknown","command":"cat a.txt"}]}}}"##).events
-        == [.Tool { id: "c", name: "Run", input: "cat a.txt" }]
+    assert l.read(r##"{"method":"item/started","params":{"threadId":"t","item":{"type":"commandExecution","id":"c","command":"\"C:\\powershell.exe\" -Command 'cat a.txt'","cwd":"C:\\side","commandActions":[{"type":"unknown","command":"cat a.txt"}]}}}"##).events
+        == [.At("C:\\side"), .Tool { id: "c", name: "Run", input: "cat a.txt" }]
     assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"commandExecution","id":"c","status":"failed","aggregatedOutput":"no\r\n","exitCode":1}}}"##).events
         == [.ToolDone { id: "c", failed: true, output: "no", added: 0, removed: 0 }]
     assert l.read(r##"{"method":"item/completed","params":{"threadId":"t","item":{"type":"fileChange","id":"e","status":"completed","changes":[{"path":"a.txt","kind":{"type":"update","move_path":null},"diff":"@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"}]}}}"##).events

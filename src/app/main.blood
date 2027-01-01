@@ -283,6 +283,8 @@ struct State {
     changes_open: bool = false
     /// Whether git has to be asked again.
     changes_due: bool = false
+    /// The git branch of each chat, by the chat's ID.
+    branches: Map<str, str> = Map.new()
     /// The settings and the look as last read, when that was, and the note about a mistake in them.
     look_text: str = ""
     look_sec: u64 = 0
@@ -1047,6 +1049,7 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
         .Tool { id: tool, name, input } => {
             let text = s.step(id, name, input)
             s.chats[at].chat.tool(tool, text, input)
+            track_work(mut s, id, name, input)
             false
         }
         .HelperTool { by, id: tool, name, input } => {
@@ -1057,6 +1060,8 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
         .Resumed => { s.chats[at].busy = true; false }
         .ToolDone { id: tool, failed, output, added, removed } => {
             s.chats[at].chat.tool_done(tool, failed, output, added, removed)
+            // It may have switched branches.
+            read_branches(mut s)
             false
         }
         .Compacted { before, after } => {
@@ -1085,6 +1090,7 @@ fn apply(mut s: State, id: str, event: fleet.agent.Event) -> bool needs { std.sy
             s.chats[at].chat.say(if s.chats[at].stopping { "[Stopped]" } else { "[${why}]" })
             true
         }
+        .At(folder) => { track_work(mut s, id, "Run", folder); false }
         .Done => true
     }
 }
@@ -1436,7 +1442,7 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .Toggle { at, view_h } => toggle(mut s, at, view_h)
         .TogglePlan => if s.chat_at(s.lib.open) is .Some(at) { s.chats[at].plan_open = !s.chats[at].plan_open }
         .Tick => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); poll_jobs(mut s, mut runs, mut jobs) }
-        .Rest => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); rest(mut s, mut runs); save_drafts(mut s) }
+        .Rest => { s.now_sec = now_unix(); pump(mut s, mut runs, mut jobs); rest(mut s, mut runs); read_branches(mut s); save_drafts(mut s) }
         .Resized(w, h) => {
             s.width = w
             s.height = h

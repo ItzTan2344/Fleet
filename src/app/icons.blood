@@ -45,6 +45,8 @@ struct Sign {
     glyph: str = ""
     /// Empty takes the color of the words.
     hex: str = ""
+    /// A second, smaller line below the words.
+    under: str = ""
 }
 
 fn agent_color(k: fleet.agent.Kind, t: fleet.store.Theme) -> str {

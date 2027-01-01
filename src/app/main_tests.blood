@@ -944,3 +944,41 @@ test "pick_mention with IME composing, leave_chat mention reset, and file viewer
     assert f.view.lines[0].look is .Image
     assert f.view.lines[0].path == "C:\\proj\\1) chart.png"
 }
+
+test "a chat follows its agent into a worktree, and back when it edits at home or the worktree is gone" {
+    provide { std.sys.MemFs } {
+        for dir in ["d/chats", "D:/app/.git/worktrees/side", "D:/app/.git/worktrees/in", "D:/app-side", "D:/app/build/trees/in"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("D:/app/.git/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("D:/app/.git/worktrees/side/HEAD", "ref: refs/heads/feat/side\n")?
+        std.sys.write_text("D:/app/.git/worktrees/side/gitdir", "D:/app-side/.git\n")?
+        std.sys.write_text("D:/app-side/.git", "gitdir: D:/app/.git/worktrees/side\n")?
+        std.sys.write_text("D:/app/.git/worktrees/in/HEAD", "0123456789abcdef\n")?
+        std.sys.write_text("D:/app/.git/worktrees/in/gitdir", "D:/app/build/trees/in/.git\n")?
+        std.sys.write_text("D:/app/build/trees/in/.git", "gitdir: D:/app/.git/worktrees/in\n")?
+        let s = sample()
+        s.lib.projects[0].path = "D:\\app"
+        read_branches(mut s)
+        assert s.branch(s.lib.projects[0].chats[0]) == "main"
+        let id = s.lib.projects[0].chats[0].id.clone()
+        for (name, input, work, branch) in [
+            ("Bash", "cd /d/app-side && ls", "D:\\app-side", "feat/side")
+            // Commands name the project for many reasons, and reading moves nothing.
+            ("Bash", "git -C D:/app log", "D:\\app-side", "feat/side")
+            ("Read", "D:\\app\\build\\trees\\in\\a.txt", "D:\\app-side", "feat/side")
+            ("Edit", "D:\\app\\a.txt", "", "main")
+            ("Edit", "D:\\app-sideways\\a.txt", "", "main")
+            ("PowerShell", "Set-Location ..\\app-side", "D:\\app-side", "feat/side")
+            ("Write", "D:\\app\\build\\trees\\in\\a.txt", "D:\\app\\build\\trees\\in", "at 0123456")
+            ("Run", "git diff D:/app-side; cd build/trees/in", "D:\\app\\build\\trees\\in", "at 0123456")
+        ] {
+            track_work(mut s, id, name, input)
+            assert s.lib.projects[0].chats[0].work == work
+            assert s.branch(s.lib.projects[0].chats[0]) == branch
+        }
+        assert !apply(mut s, id, .At("D:\\app-side"))
+        assert s.lib.projects[0].chats[0].work == "D:\\app-side" && s.changes_due
+        std.sys.Fs.remove("D:/app-side/.git")?
+        read_branches(mut s)
+        assert s.lib.projects[0].chats[0].work.is_empty() && s.branch(s.lib.projects[0].chats[0]) == "main"
+    }
+}

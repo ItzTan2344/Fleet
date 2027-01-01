@@ -43,6 +43,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | Trying a failed reply again | `try_again`, `last_said`, `failed` on `ChatInfo` |
 | Opening the chat's folder, editor or terminal | `opener` in `draw.blood`, `open_folder` in `window.blood` |
 | Settled chats | `settle`, `restore`, `delete_settled` in `settled.blood`; `settled_list` in `draw.blood` draws them, `src/store/settled.blood` keeps them |
+| Which worktree and branch a chat is on | `branches.blood` |
 | The view of all changes | `changes.blood`; `changes_button` in `draw.blood` opens it, and `conversation` draws it |
 | Script commands for headless runs | `follow` in `headless.blood`, listed at the top of `scripts/drive.ps1` |
 

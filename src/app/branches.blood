@@ -1,0 +1,130 @@
+/// Which working tree and branch each chat is on. Agents often make a git worktree themselves, and only their tool calls tell.
+/// Branches are read from git's own files, so nothing has to be started.
+namespace fleet.app
+
+/// The most characters of a branch beside the chat's name.
+const BRANCH_MOST: u64 = 32
+
+/// A path as git writes it, with forward slashes only.
+fn slashed(path: str) -> str { path.replace("\\", "/").replace("//", "/") }
+
+/// The top of the working tree around `folder`, and the folder with its `HEAD`.
+fn tree_of(folder: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let top = slashed(folder)
+    loop {
+        let dot = "${top}/.git"
+        if std.sys.Fs.exists("${dot}/HEAD") ?? false { return .Some((top, dot)) }
+        // In a worktree `.git` is a file that names the folder.
+        let said = std.sys.Fs.read_text(dot) ?? ""
+        if said.starts_with("gitdir: ") {
+            let dir = slashed(said["gitdir: ".len()..said.len()].trim())
+            return .Some((top.clone(), if dir.contains(":") || dir.starts_with("/") { dir } else { "${top}/${dir}" }))
+        }
+        let end = top.rfind("/") ?? return .None
+        top = top[0..end].clone()
+    }
+}
+
+/// The branch checked out in `folder`, a short commit when there is none, or empty outside git.
+fn branch_at(folder: str) -> str needs { std.sys.Fs } {
+    let (_, dir) = tree_of(folder) ?? return ""
+    let head = std.sys.Fs.read_text("${dir}/HEAD") ?? return ""
+    let name = head.trim().clone()
+    if name.starts_with("ref: refs/heads/") { return name["ref: refs/heads/".len()..name.len()].clone() }
+    "at ${name[0..std.num.min<u64>(name.len(), 7)]}"
+}
+
+/// The tops of all working trees that share the repository at `dir`, the main one first.
+fn trees(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let common = dir[0..dir.find("/.git/worktrees/") ?? { dir.len() - "/.git".len() }].clone()
+    let out = [common.clone()]
+    for entry in std.sys.Fs.list("${common}/.git/worktrees") ?? [] {
+        let file = slashed((std.sys.Fs.read_text("${common}/.git/worktrees/${entry.name}/gitdir") ?? "").trim())
+        if file.ends_with("/.git") { out.push(file[0..file.len() - "/.git".len()].clone()) }
+    }
+    out
+}
+
+/// Where `text` last names `path` itself or something in it, as the end of that name. 0 when it does not.
+fn last_named(text: str, path: str) -> u64 {
+    let found: u64 = 0
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(path, from) ?? return found
+        from = at + path.len()
+        // `app` is not named by `app-two`.
+        let more = from < text.len() && (text.byte(from) >= 128 || text.byte(from) == '-' || text.byte(from) == '_' || text.byte(from) == '.' || std.text.is_ascii_alnum(text.byte(from)))
+        if !more { found = from }
+    }
+}
+
+/// The working tree that a tool's input names last, out of `all`. `home` is the one the agent was started in.
+/// Only an edit leads back home: commands name the project for all kinds of reasons.
+fn tree_named(all: Vec<str>, home: str, input: str, edit: bool) -> Option<str> {
+    let text = std.text.ascii_lower_str(slashed(input))
+    let base = std.text.ascii_lower_str(home)
+    let best: Option<str> = .None
+    let best_at: u64 = 0
+    for tree in all {
+        let low = std.text.ascii_lower_str(tree)
+        if low == base && !edit { continue }
+        let at = last_named(text, low)
+        // Git Bash writes `D:/app` as `/d/app`.
+        if low.len() > 2 && low.byte(1) == ':' { at = std.num.max<u64>(at, last_named(text, "/${low[0..1]}${low[2..low.len()]}")) }
+        if low.starts_with("${base}/") {
+            let inner = low[base.len() + 1..low.len()].clone()
+            // A single word could mean anything.
+            if inner.contains("/") { at = std.num.max<u64>(at, last_named(text, inner)) }
+        } else {
+            let (a, b) = (low.rfind("/") ?? 0, base.rfind("/") ?? 0)
+            if low[0..a] == base[0..b] { at = std.num.max<u64>(at, last_named(text, "..${low[a..low.len()]}")) }
+        }
+        // A tree inside another ends later, so it wins.
+        if at > best_at { best_at = at; best = .Some(tree.clone()) }
+    }
+    best
+}
+
+/// Notes where a chat's agent works, going by what it just ran or edited.
+fn track_work(mut s: State, id: str, name: str, input: str) needs { std.sys.Fs } {
+    let edit = name is "Edit" | "Write" | "MultiEdit" | "NotebookEdit"
+    if !edit && !(name is "Bash" | "PowerShell" | "Run") { return }
+    let (p, c) = s.lib.find(id) ?? return
+    let (home, dir) = tree_of(folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])) ?? return
+    let tree = tree_named(trees(dir), home, input, edit) ?? return
+    let work = if std.text.ascii_lower_str(tree) == std.text.ascii_lower_str(home) { "" } else { tree.replace("/", "\\") }
+    if s.lib.projects[p].chats[c].work == work { return }
+    s.lib.projects[p].chats[c].work = work
+    save_library(mut s)
+    if id == s.lib.open { s.changes_due = true }
+    read_branches(mut s)
+}
+
+/// The folder whose changes and branch belong to a chat. Its agent still starts in `folder_of`, where its session is.
+fn work_of(project: fleet.store.Project, info: fleet.store.ChatInfo) -> str {
+    if info.work.is_empty() { folder_of(project, info) } else { info.work.clone() }
+}
+
+/// Reads the branch of every chat in the sidebar, and forgets worktrees that are gone.
+fn read_branches(mut s: State) needs { std.sys.Fs } {
+    let known: Map<str, str> = Map.new()
+    let gone = false
+    for p in 0..s.lib.projects.len() {
+        if s.lib.projects[p].hidden { continue }
+        for c in 0..s.lib.projects[p].chats.len() {
+            let work = s.lib.projects[p].chats[c].work.clone()
+            if !work.is_empty() && !(std.sys.Fs.exists("${work}\\.git") ?? false) { s.lib.projects[p].chats[c].work = ""; gone = true }
+            let folder = work_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+            if !known.contains(folder) { known.insert(folder.clone(), branch_at(folder)) }
+            s.branches.insert(s.lib.projects[p].chats[c].id.clone(), known.get_cloned(folder) ?? "")
+        }
+    }
+    if gone { save_library(mut s) }
+}
+
+/// The branch a chat is on, empty outside git.
+fn State.branch(s: State, info: fleet.store.ChatInfo) -> str {
+    // The copy is made with the first message.
+    if info.own_copy && info.folder.is_empty() { return fleet.store.branch_of(info.id) }
+    s.branches.lookup(info.id) ?? ""
+}

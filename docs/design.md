@@ -230,6 +230,13 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   is deleted.
 - **Dropped files come from Windows directly.** Blood does not pass them on, so `drop.blood` listens in on the window's
   messages, takes only that one, and hands the paths to `update`. Remove it once Blood reports drops itself.
+- **A chat follows its agent into a worktree the agent made itself.** Chats in one project folder would otherwise all show the
+  same changes. The last worktree named by a command, by an edited path, or by the folder Codex reports for a command counts.
+  Commands that only name the project do not lead back, since agents do that for many reasons; an edit there does, and so
+  does removing the worktree. Reads never count. Only the changes and the branch follow: the agent still starts in the
+  project folder, where its session is, and Files still lists that folder.
+- **Branches are read from git's own files,** `HEAD` and `.git/worktrees`, without starting git: when Fleet asks for changes,
+  when a tool ends, and on the 30-second timer. Without a branch the sidebar shows the short commit.
 - **An own copy is a git worktree** on a new branch, `fleet/` and the end of the chat's ID, kept in Fleet's data folder.
   It starts from the last commit, so changes not committed yet, and ignored files such as `.env`, are not in it.
   Bring back in Changes asks the chat's agent to commit the task's changes and merge the copy's branch into the

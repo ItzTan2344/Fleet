@@ -5,7 +5,7 @@
 /// `stream` writes for ten seconds, `snippet` shows a code block, `fail` ends in an error, `crash` ends the program, `where` names the folder it works
 /// in, `helper` has a helper agent run a command, `later` leaves work running and goes on by itself five seconds after the
 /// reply, `litter` leaves a file there, `commit` commits in it, and `delegate TEXT` asks Fleet to start another chat with TEXT, when Fleet offers
-/// that. `call TOOL JSON` uses one of Fleet's tools, and `settleothers` settles every listed chat but its own. A message starting with `question` asks the user two things and says what came back. `effort` names the effort it was given. Anything else is repeated back.
+/// that. `elsewhere` makes a git worktree beside the project and works there. `call TOOL JSON` uses one of Fleet's tools, and `settleothers` settles every listed chat but its own. A message starting with `question` asks the user two things and says what came back. `effort` names the effort it was given. Anything else is repeated back.
 namespace fleet.fake
 
 /// Which program this stands in for, going by how Fleet starts it.
@@ -333,6 +333,14 @@ priv fn reply(k: fleet.agent.Kind, id: str, text: str, mcp_cmd: str, mcp_args: V
     }
     if text.contains("where") { put(text_line(k, "Working in ${std.sys.cwd()?}. "))? }
     if text.contains("effort") { put(text_line(k, "Effort is ${effort}. "))? }
+    if text.contains("elsewhere") {
+        let side = "${std.sys.cwd()?.replace("\\", "/")}-side"
+        let cmd = std.sys.command("git")
+        for a in ["worktree", "add", "--quiet", "-b", "feat/side", side.clone()] { std.sys.arg(mut cmd, a) }
+        let _ = std.sys.Process.run(cmd) ?? { put(text_line(k, "Could not make a worktree. "))?; return false }
+        std.sys.write_text("${side}/side.txt", "on the side")?
+        put(tool_lines(k).replace("git status", "git -C ${side} status"))?
+    }
     if text.contains("litter") { std.sys.write_text("litter.txt", "work in progress")? }
     if text.contains("commit") {
         let cmd = std.sys.command("git")

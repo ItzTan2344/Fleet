@@ -76,7 +76,11 @@ priv fn began(item: std.json.Value) -> Vec<fleet.agent.Event> {
         "commandExecution" => {
             // Without the shell that Codex wraps around it.
             let parts = [fleet.agent.text_at(a, "command") for a in fleet.agent.items(fleet.agent.at(item, "commandActions"))]
-            [.Tool { id, name: "Run", input: if parts.is_empty() { fleet.agent.text_at(item, "command") } else { std.text.join(parts, "; ") } }]
+            let out: Vec<fleet.agent.Event> = []
+            let cwd = fleet.agent.text_at(item, "cwd")
+            if !cwd.is_empty() { out.push(.At(cwd)) }
+            out.push(.Tool { id, name: "Run", input: if parts.is_empty() { fleet.agent.text_at(item, "command") } else { std.text.join(parts, "; ") } })
+            out
         }
         "fileChange" => {
             let files = fleet.agent.items(fleet.agent.at(item, "changes"))
