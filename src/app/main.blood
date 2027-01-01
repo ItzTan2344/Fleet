@@ -1360,6 +1360,8 @@ fn load(mut s: State) needs { std.sys.Fs } {
     if s.lib.find(id) is .Some(_) { open(mut s, id) }
     try { load_drafts(mut s)? } catch { e => if trouble.is_empty() { trouble = "Could not read the unsent messages: ${e}" } }
     refresh_settled(mut s)
+    // Before the first frame, or the rows would grow under the pointer.
+    read_branches(mut s)
     if !trouble.is_empty() { s.note = trouble }
 }
 
