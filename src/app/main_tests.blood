@@ -616,11 +616,11 @@ test "image paths resolve safely and scale down without enlarging" {
     assert resolve_image_path("\\\\server\\share\\a.png", "C:\\proj") is .None
     assert resolve_image_path("C:\\proj\\notes.txt", "C:\\proj") is .None
 
-    let (w1, h1) = image_box(200u32, 100u32, 700.0)
+    let (w1, h1) = image_box(200u32, 100u32, 700.0, IMAGE_MAX_H)
     assert w1 == 200.0 && h1 == 100.0
-    let (w2, h2) = image_box(1600u32, 800u32, 600.0)
+    let (w2, h2) = image_box(1600u32, 800u32, 600.0, IMAGE_MAX_H)
     assert w2 == 600.0 && h2 == 300.0
-    let (w3, h3) = image_box(400u32, 1000u32, 600.0)
+    let (w3, h3) = image_box(400u32, 1000u32, 600.0, IMAGE_MAX_H)
     assert h3 == IMAGE_MAX_H && w3 < 200.0
 }
 

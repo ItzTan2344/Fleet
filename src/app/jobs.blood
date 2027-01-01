@@ -173,6 +173,13 @@ fn opens_in_browser(place: str) -> bool {
     place.starts_with("http://") || place.starts_with("https://") || is_html_file(place)
 }
 
+/// The picture on this computer a link in a reply leads to, which Fleet shows itself.
+fn linked_picture(s: State, target: str) -> Option<str> {
+    let (p, c) = s.lib.find(s.lib.open) ?? return .None
+    let place = link_place(target, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])) ?? return .None
+    resolve_image_path(place, "")
+}
+
 /// Opens a web page or local `.html`/`.htm` file in the browser, or shows any other file in its folder.
 /// An agent wrote the link, so other files are never opened: they could be programs.
 fn open_link(mut s: State, mut jobs: Vec<Job>, target: str) needs { std.sys.Process, std.sys.Fs } {

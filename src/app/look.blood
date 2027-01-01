@@ -128,7 +128,7 @@ fn piece_height(s: State, name: str, vp_h: f32) -> f32 {
             h
         }
         "draft" => s.draft.height(s.wrap()).to_f32() * t.line_height
-        "files" => t.height_of("file")
+        "files" => files_height(s)
         "plan" => if s.open_chat() is .Some((p, c, at)) { plan_height(s, s.lib.projects[p].chats[c], s.chats[at], vp_h) } else { 0.0 }
         "question" => if s.open_chat() is .Some((_, _, at)) { question_height(s, s.chats[at], vp_h) } else { 0.0 }
         "title" | "project" | "note" | "context" => std.num.max<f32>((t.part(name).font_size ?? 0.0) * 1.4, t.sidebar_row_height)

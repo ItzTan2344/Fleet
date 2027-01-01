@@ -269,7 +269,12 @@ fn feed(mut a: App, mut g: Stage, ev: ui.Input) needs { std.sys.Host, ui.WindowH
                         cmds.focus(draft_id())
                     } else { a.s.note = "A headless run cannot open the file picker. Use: attach FILE" }
                 }
-                else if msg is .OpenLink(target) {
+                else if msg is .Reveal(target) {
+                    a.s.viewing = ""
+                    a.s.opened.push("link:${target}")
+                    a.s.note = "A headless run does not open links: ${target}"
+                }
+                else if msg is .OpenLink(target) && linked_picture(a.s, target).is_none() {
                     a.s.opened.push("link:${target}")
                     a.s.note = "A headless run does not open links: ${target}"
                 }
