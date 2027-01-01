@@ -4,6 +4,7 @@ type /
 expect Agent skills
 type bloo
 expect /blood
+expect Write, test and ship Blood code
 key Enter
 expect-not Agent skills
 type inspect the draft
@@ -19,6 +20,7 @@ click Codex
 click GPT-6 Luna
 type /bloo
 expect Agent skills
+expect Write, test and ship Blood code
 click /blood
 type inspect the draft
 key Ctrl+a
@@ -33,6 +35,7 @@ click Antigravity
 click Gemini Carbon
 type /blood
 expect Agent skills
+expect Write, test and ship Blood code
 key Tab
 type inspect the draft
 key Ctrl+a

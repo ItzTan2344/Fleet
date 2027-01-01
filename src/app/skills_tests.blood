@@ -7,8 +7,20 @@ test "slash skill discovery accepts only named skill folders, and deduplicates t
             if !path.ends_with("empty") { std.sys.write_text("${path}\\SKILL.md", "# Skill")? }
         }
         std.sys.Fs.make_dir_all("local\\directory\\SKILL.md")?
-        assert scan_skills(["local", "user", "missing"]) == ["deploy", "review"]
+        std.sys.write_text("local\\review\\SKILL.md", "---\nname: review\ndescription: Review local changes\n---\n")?
+        std.sys.write_text("user\\review\\SKILL.md", "---\ndescription: Other description\n---\n")?
+        let skills = scan_skills(["local", "user", "missing"])
+        assert skills.len() == 2
+        assert skills.lookup("deploy") == .Some("")
+        assert skills.lookup("review") == .Some("Review local changes")
     }
+}
+
+test "slash skill descriptions read front matter and fold it into one line" {
+    assert skill_description("\u{feff}---\r\ndescription: \"Review changes: code and tests.\"\r\n---\r\n") == "Review changes: code and tests."
+    assert skill_description("---\ndescription: >-\n  Review changes\n  before shipping.\nmetadata:\n  description: Nested value\n---\n") == "Review changes before shipping."
+    assert skill_description("---\nname: review\n---\ndescription: Markdown body\n") == ""
+    assert skill_description("---\ndescription: No closing delimiter\n") == ""
 }
 
 test "slash skill query recognizes the leading command without capturing paths or /usage" {
