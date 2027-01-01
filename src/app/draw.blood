@@ -543,8 +543,8 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
                         if line.indent > 0 { v.spacer("indent", .Fixed(indent_of(line, t)), .Fill) }
                         let resolved = resolve_image_path(line.path, folder) ?? ""
                         if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && !entry.id.is_none() && entry.w > 0 && entry.h > 0 {
-                            let (dw, dh) = image_box(entry.w, entry.h, max_img_w)
-                            v.on_click(.OpenLink(resolved))
+                            let (dw, dh) = image_box(entry.w, entry.h, max_img_w, IMAGE_MAX_H)
+                            v.on_click(.View(resolved))
                             v.image_styled("img", ui.Size { w: dw, h: dh }, entry.id, img_frame)
                             v.describe_image(line.text)
                         } else if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && entry.failed {
@@ -1060,16 +1060,68 @@ fn question_card(s: State, chat: OpenChat, agent: str, w: f32, h: f32, mut v: ui
     }
 }
 
+/// How high the attached files are, with room for a small picture above the names when there is one.
+fn files_height(s: State) -> f32 {
+    s.settings.theme.height_of("file") + if draft_pictures(s).is_empty() { 0.0 } else { THUMB_H + 4.0 }
+}
+
+/// A small picture of an attached file. A click shows it whole.
+fn thumbnail(s: State, path: str, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let entry = s.images.lookup(path) ?? CachedImage {}
+    if entry.id.is_none() {
+        v.text("none", if entry.failed { "No preview" } else { "Loading..." }, ink(mut v, t.muted, t.small_font_size, false))
+        return
+    }
+    let (w, h) = image_box(entry.w, entry.h, THUMB_W, THUMB_H)
+    v.row("thumb", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.on_click(.View(path.clone()))
+        v.describe_label("View ${fleet.store.name_of(path)}")
+        v.image("img", ui.Size { w, h }, entry.id)
+    }
+}
+
+/// One picture over the whole window. A click anywhere or Escape closes it.
+fn viewer(s: State, mut v: ui.View<Msg>) {
+    let t = s.settings.theme
+    let entry = s.images.lookup(s.viewing) ?? CachedImage {}
+    let max_w = std.num.max<f32>(v.vp().w - 64.0, 60.0)
+    let (w, h) = image_box(entry.w, entry.h, max_w, std.num.max<f32>(v.vp().h - t.sidebar_row_height - 74.0, 60.0))
+    let over = v.style(ui.Style { overlay: true, bg: .Some(color("#000000").with_alpha(0.6)) })
+    let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(12.0))
+    v.col("viewer", ui.Box { h: .Fill, align: .Center, justify: .Center, style: over }) { mut v =>
+        v.on_click(.View(""))
+        v.key(.Escape, ui.Mods {}, .View(""))
+        v.col("panel", ui.Box { w: .Fixed(std.num.min<f32>(std.num.max<f32>(w, PICKER_WIDTH), max_w) + 26.0), gap: 10.0, align: .Center, style: panel }) { mut v =>
+            if entry.id.is_none() {
+                v.text("none", if entry.failed { "Image unavailable" } else { "Loading..." }, ink(mut v, t.muted, t.font_size, false))
+            } else {
+                v.image("img", ui.Size { w, h }, entry.id)
+                v.describe_image("Picture ${fleet.store.name_of(s.viewing)}")
+            }
+            v.row("about", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("name", fleet.store.short(fleet.store.name_of(s.viewing), 34), ink(mut v, t.text, t.small_font_size, false))
+                v.space()
+                item(mut v, "reveal", "Show in folder", t, false, .Hug, t.padding, .Reveal(s.viewing.clone()))
+                item(mut v, "done", "Close", t, true, .Hug, t.padding, .View(""))
+            }
+        }
+    }
+}
+
 /// The files and chats attached to the message.
 fn files_row(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let files = s.draft.files
     let chats = s.draft.chats
-    v.row("files", ui.Box { h: .Fixed(t.height_of("file")), gap: 4.0, align: .Center }) { mut v =>
+    v.row("files", ui.Box { h: .Fixed(files_height(s)), gap: 4.0, align: .End }) { mut v =>
         let shown: u64 = 0
         for i in 0..files.len() {
             if shown >= FILES_SHOWN { break }
-            item_as(mut v, "file", "file${i}", "${fleet.store.short(fleet.store.name_of(files[i]), 20)}  ×", t, true, fleet.store.Part { color: t.text.clone() }, .Hug, 0.0, .Detach(i))
+            v.col_at("attached", i, ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                if resolve_image_path(files[i], "") is .Some(path) { thumbnail(s, path, mut v) }
+                item_as(mut v, "file", "file", "${fleet.store.short(fleet.store.name_of(files[i]), 20)}  ×", t, true, fleet.store.Part { color: t.text.clone() }, .Hug, 0.0, .Detach(i))
+            }
             shown += 1
         }
         for i in 0..chats.len() {
@@ -1197,7 +1249,7 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
     let main_inner = std.num.max<f32>(content_width(s, v.vp().w) - side_width(t) - pads(t, "main").0 * 2.0, w)
     let composer_x = main_x + pads(t, "main").0 + (main_inner - w) / 2.0
     let left = std.num.max<f32>(std.num.min<f32>(composer_x, v.vp().w - pw - 8.0), 8.0)
-    let files_h = if !s.draft.files.is_empty() || !s.draft.chats.is_empty() { t.height_of("file") + gap_of(t, "composer") } else { 0.0 }
+    let files_h = if !s.draft.files.is_empty() || !s.draft.chats.is_empty() { files_height(s) + gap_of(t, "composer") } else { 0.0 }
     let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + files_h + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
     let rows = std.num.max<u64>(s.mention.shown.len(), 1)
     let list_h = std.num.min<f32>(rows.to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
@@ -1251,6 +1303,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.chat_picker && s.lib.find(s.lib.open) is .Some(_) { chat_picker(s, mut v) }
         if s.opener && s.lib.find(s.lib.open) is .Some(_) { opener(s, mut v) }
         if s.mention.open && s.lib.find(s.lib.open) is .Some(_) { mention_picker(s, mut v) }
+        if !s.viewing.is_empty() { viewer(s, mut v) }
         if s.closing { close_question(s, mut v) }
     }
 }
