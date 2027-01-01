@@ -112,6 +112,8 @@ pub enum Event {
     HelperTool { by: str, id: str, name: str, input: str }
     /// The agent goes on by itself after its reply ended, for example because work it left running is done.
     Resumed
+    /// The folder the next command runs in, from agents that say so.
+    At(str)
     /// A tool ended. For file edits `output` is the changed lines, marked with + and -.
     ToolDone { id: str, failed: bool, output: str, added: u64, removed: u64 }
     /// The agent asked Fleet to start another chat, by default with the same agent.
@@ -318,7 +320,7 @@ pub fn Link.read(mut l: Link, line: str) -> Heard {
     }
     if l.replying || !l.ready { return heard }
     // A tool that ends, a helper at work, or a status report does not mean that the agent itself goes on.
-    if heard.events.find_index({ e => !(e is .Read(_) | .Started(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Title(_) | .Unask(_)) }) is .None { return heard }
+    if heard.events.find_index({ e => !(e is .Read(_) | .Started(_) | .At(_) | .ToolDone { .. } | .HelperTool { .. } | .Start { .. } | .Compacted { .. } | .Context { .. } | .Usage(_) | .Plan(_) | .Title(_) | .Unask(_)) }) is .None { return heard }
     l.replying = true
     l.alone = true
     // Its text is not part of what the last reply said.

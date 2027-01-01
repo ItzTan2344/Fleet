@@ -29,7 +29,8 @@ fn read_changes(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.s
     if jobs.find_index({ j => j.task is .Changes { .. } }) is .Some(_) { return }
     s.changes_due = false
     let (p, c) = s.lib.find(s.lib.open) ?? return
-    let folder = folder_of(s.lib.projects[p], s.lib.projects[p].chats[c])
+    read_branches(mut s)
+    let folder = work_of(s.lib.projects[p], s.lib.projects[p].chats[c])
     if !(std.sys.Fs.exists(folder) ?? false) { changes_read(mut s, true, ""); return }
     let args: Vec<str> = ["-c", "core.quotePath=false", "-c", "alias.fleet-changes=${READ_CHANGES}", "fleet-changes"]
     args.push(if s.changes_open { "${DIFF_MOST}" } else { "0" })

@@ -22,6 +22,8 @@ pub struct ChatInfo {
     pub own_copy: bool = false
     /// Where it works in that copy, empty until the copy is made.
     pub folder: str = ""
+    /// Another git worktree its agent went on to work in by itself, empty for none.
+    pub work: str = ""
     /// The chat whose agent started this one, empty when the user did.
     pub by: str = ""
     /// Whether this chat's reply returns to the chat that delegated it (`by`).
