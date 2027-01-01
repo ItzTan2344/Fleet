@@ -1,6 +1,6 @@
 # Blood window library, as Fleet uses it
 
-Checked against Blood 0.0.28. Read this instead of the library's source. For anything missing, `blood show ui.NAME`
+Checked against Blood 0.0.30. Read this instead of the library's source. For anything missing, `blood show ui.NAME`
 prints one definition with its fields, and `blood show --docs ui.View.NAME` explains one function.
 
 ## Layout
@@ -94,7 +94,7 @@ Inputs: `.Move { x, y }`, `.Down { x, y }`, `.Up { x, y }`, `.Wheel { x, y, dy }
 
 Already looked into, so do not search for these again:
 
-- `v.field` drops line breaks, and the larger editor takes no keys. Fleet's own message box is `draft.blood` and `draft_box`.
+- `v.field` drops line breaks, and up to 0.0.28 the larger editor took no keys (0.0.29 added them, not tried here yet). Fleet's own message box is `draft.blood` and `draft_box`.
 - No dropped files (`drop.blood` does it), and its folder picker is broken (`jobs.blood` uses a PowerShell one, see
   [the Blood issue](https://github.com/anomalyco/blood/issues/214)).
 - Text is measured while drawing, so a changed layout can need more than one pass offscreen. `paint` in `headless.blood` does three.
