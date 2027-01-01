@@ -221,8 +221,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 ## Bigger tools
 
 - **A leading `/` in the message box opens the active agent's installed skills.** Fleet scans conventional local skill folders in
-  the chat's working directory and the user's agent directories when the menu opens. The list uses folder names and refreshes on
-  reopening. Plugin inventories and custom skill registries are outside this scan. Choosing a skill inserts its reference in the
+  the chat's working directory and the user's agent directories when the menu opens. Each row uses the folder name and shows
+  the description from `SKILL.md` front matter when present, shortened to one line. The list refreshes on reopening.
+  Plugin inventories and custom skill registries are outside this scan. Choosing a skill inserts its reference in the
   draft (`$name` for Codex, `/name` for Claude and Antigravity), so the user can add instructions before sending.
 
 - **Files go to agents by path.** All three open files and pictures themselves, so Fleet adds the paths to the message
