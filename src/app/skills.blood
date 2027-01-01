@@ -1,0 +1,63 @@
+/// Discover local skills when the composer opens its slash menu.
+namespace fleet.app
+
+fn skill_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+fn slash_query(text: str, caret: u64) -> Option<str> {
+    if caret == 0 || !text.starts_with("/") || text.trim() == "/usage" { return .None }
+    for i in 1..caret { if !skill_char(text.byte(i)) { return .None } }
+    if caret < text.len() && !is_mention_boundary(text.byte(caret)) { return .None }
+    .Some(text[1..caret].clone())
+}
+
+fn skill_names(kind: fleet.agent.Kind, folder: str, home: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let roots: Vec<str> = match kind {
+        .Claude => {
+            let config = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${home}\\.claude"
+            ["${folder}\\.claude\\skills", "${config}\\skills"]
+        }
+        .Codex => {
+            let config = std.sys.Env.var("CODEX_HOME") ?? "${home}\\.codex"
+            ["${folder}\\.agents\\skills", "${home}\\.agents\\skills", "${config}\\skills", "${config}\\skills\\.system"]
+        }
+        .Antigravity => ["${folder}\\.agents\\skills", "${home}\\.gemini\\config\\skills", "${home}\\.gemini\\antigravity-cli\\skills", "${home}\\.gemini\\skills", "${home}\\.gemini\\antigravity\\skills"]
+    }
+    scan_skills(roots)
+}
+
+fn scan_skills(roots: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    // shortcut: use the folder name, read agent metadata if skill names can differ from their folder.
+    let names: Vec<str> = []
+    let seen = std.Set.new<str>()
+    for root in roots {
+        let entries = std.sys.Fs.list(root) ?? continue
+        for e in entries {
+            // Windows skill folders can be junctions or symlinks. Check the entry's manifest directly.
+            let name = e.name
+            if name.is_empty() || std.text.lower(name) == "usage" { continue }
+            let valid = true
+            for i in 0..name.len() { if !skill_char(name.byte(i)) { valid = false; break } }
+            if !valid { continue }
+            let manifest = std.sys.Fs.lstat("${root}\\${name}\\SKILL.md") ?? continue
+            if manifest.kind is (.File | .Symlink) && seen.insert(std.text.lower(name)) {
+                names.push(name.clone())
+            }
+        }
+    }
+    names.sort()
+    names
+}
+
+fn pick_skill(mut s: State, name: str) {
+    let (p, c) = s.lib.find(s.lib.open) ?? return
+    let caret = s.draft.sel.caret
+    let prefix = if s.lib.projects[p].chats[c].agent is .Codex { "$" } else { "/" }
+    let space = if caret == s.draft.doc.len() { " " } else { "" }
+    s.draft.sel = ui.doc.Selection { anchor: 0, caret }
+    s.draft.put("${prefix}${name}${space}")
+    let wrap = s.wrap()
+    s.draft.reveal(wrap)
+    s.mention.open = false
+}

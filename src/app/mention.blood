@@ -6,6 +6,8 @@ const MENTION_WALK_CAP: u64 = 3000
 
 struct Mention {
     open: bool = false
+    slash: bool = false
+    skills: Vec<str> = []
     /// Project (or own-copy) folder `files` came from.
     folder: str = ""
     /// Relative file paths using `/` separators.
@@ -106,9 +108,38 @@ fn clear_mention(mut s: State) {
     s.mention = Mention {}
 }
 
-fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Fs } {
-    if s.lib.find(s.lib.open).is_none() { clear_mention(mut s); return }
+fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (p, c) = s.lib.find(s.lib.open) ?? { clear_mention(mut s); return }
     let (text, caret) = s.draft.shown()
+    if s.draft.composing.is_empty() && s.draft.sel.is_empty() && slash_query(text, caret) is .Some(query) {
+        if s.mention.slash && s.mention.dismissed.is_some() { return }
+        if !s.mention.open || !s.mention.slash {
+            let home = std.sys.home_dir() ?? "."
+            s.mention.skills = skill_names(s.lib.projects[p].chats[c].agent, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]), home)
+            s.mention.at = 0
+        }
+        if !s.mention.slash || s.mention.query != query {
+            s.mention.at = 0
+            s.mention.query = query.clone()
+        }
+        s.mention.slash = true
+        s.mention.open = true
+        s.mention.start = 0
+        s.mention.dismissed = .None
+        let q = std.text.lower(query)
+        s.mention.shown = s.mention.skills.filter { name => std.text.lower(name).contains(q) }
+        s.picker = false
+        s.chat_picker = false
+        s.opener = false
+        return
+    }
+    if s.mention.slash {
+        s.mention.slash = false
+        s.mention.open = false
+        s.mention.dismissed = .None
+        s.mention.skills = []
+        s.mention.at = 0
+    }
     let (start, query) = mention_token(text, caret) ?? {
         s.mention.open = false
         s.mention.dismissed = .None
@@ -148,6 +179,7 @@ fn load_files(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.sys
 }
 
 fn filter_files(mut s: State) {
+    if s.mention.slash { return }
     s.mention.shown = rank_mentions(s.mention.files, s.mention.query)
     if s.mention.shown.is_empty() { s.mention.at = 0 }
     else if s.mention.at >= s.mention.shown.len() { s.mention.at = s.mention.shown.len() - 1 }
@@ -178,6 +210,7 @@ fn move_mention(mut s: State, down: bool) {
 }
 
 fn pick_mention(mut s: State, rel: str) {
+    if s.mention.slash { pick_skill(mut s, rel); return }
     let doc_len = s.draft.doc.text().len()
     let caret = std.num.min<u64>(s.draft.sel.end(), doc_len)
     let from = std.num.min<u64>(s.mention.start, std.num.min<u64>(s.draft.sel.start(), doc_len))

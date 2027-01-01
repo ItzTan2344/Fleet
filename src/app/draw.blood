@@ -1186,7 +1186,15 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     }
 }
 
-/// The pop-up above the message box when typing `@` to mention a project file.
+fn mention_rows(s: State, first: u64, end: u64, mut v: ui.View<Msg>) {
+    for i in first..end {
+        let path = s.mention.shown[i]
+        let label = if s.mention.slash { "/${path}" } else { fleet.store.short(path, 48) }
+        row_item(mut v, "choice_row", "m${i}", label, s.settings.theme, i == s.mention.at, 0.0, .MentionPick(path.clone()))
+    }
+}
+
+/// The pop-up above the message box for a file mention or an agent skill.
 fn mention_picker(s: State, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let panel = card_style(mut v, t, "popup", t.input_border, t.radius * 1.5, ui.Insets.all(PICKER_PAD))
@@ -1199,23 +1207,34 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
     let left = std.num.max<f32>(std.num.min<f32>(composer_x, v.vp().w - pw - 8.0), 8.0)
     let files_h = if !s.draft.files.is_empty() || !s.draft.chats.is_empty() { t.height_of("file") + gap_of(t, "composer") } else { 0.0 }
     let below = std.num.clamp<f32>(s.draft.height(s.wrap()).to_f32() * t.line_height + t.height_of("toolbar") + files_h + 52.0, 88.0, std.num.max<f32>(v.vp().h - 140.0, 88.0))
-    let rows = std.num.max<u64>(s.mention.shown.len(), 1)
-    let list_h = std.num.min<f32>(rows.to_f32() * t.height_of("choice_row"), 8.0 * t.height_of("choice_row"))
+    let rows = s.mention.shown.len()
+    let visible = std.num.min<u64>(rows, 8)
+    let list_h = visible.to_f32() * t.height_of("choice_row")
     // Drawn without `overlay: true` so the message box keeps taking typed characters and navigation keys.
     v.row("mention_picker", ui.Box { h: .Fill }) { mut v =>
         v.spacer("left", .Fixed(left), .Fill)
         v.col("place", ui.Box { w: .Fixed(pw), h: .Fill }) { mut v =>
             v.space()
             v.col("panel", ui.Box { gap: 6.0, style: panel }) { mut v =>
-                v.text("heading", if s.mention.loading { "Loading files..." } else { "Mention a file" }, muted)
+                v.text("heading", if s.mention.slash { "Agent skills" } else if s.mention.loading { "Loading files..." } else { "Mention a file" }, muted)
                 if s.mention.shown.is_empty() {
-                    v.text("none", if s.mention.loading { "Scanning project..." } else { "No matching files." }, muted)
+                    v.text("none", if s.mention.slash { "No matching skills." } else if s.mention.loading { "Scanning project..." } else { "No matching files." }, muted)
+                } else if s.mention.slash {
+                    let first = std.num.min<u64>(s.mention.at / visible * visible, rows - visible)
+                    let end = first + visible
+                    let at = ui.ListAt { first, end, anchor: first, top: 0.0, sticky: .None, count: rows }
+                    v.list("skills", ui.Box { h: .Fixed(list_h) }, at) { mut v =>
+                        mention_rows(s, first, end, mut v)
+                    }
+                    v.on_input { move e =>
+                        match e.kind {
+                            .Wheel { dy, .. } if dy != 0.0 => .Send(.MentionMove(dy > 0.0))
+                            _ => .Pass
+                        }
+                    }
                 } else {
                     v.scroll("files", ui.Box { h: .Fixed(list_h) }) { mut v =>
-                        for i in 0..s.mention.shown.len() {
-                            let path = s.mention.shown[i]
-                            row_item(mut v, "choice_row", "m${i}", fleet.store.short(path, 48), t, i == s.mention.at, 0.0, .MentionPick(path.clone()))
-                        }
+                        mention_rows(s, 0, rows, mut v)
                     }
                 }
             }
