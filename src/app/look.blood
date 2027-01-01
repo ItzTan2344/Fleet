@@ -259,11 +259,16 @@ fn piece(s: State, name: str, holder: str, w: f32, h: f32, mut v: ui.View<Msg>) 
         }
         "project" => {
             let branch = fleet.store.short(s.branch(info), BRANCH_MOST)
-            let place = if branch.is_empty() { "" } else { " · ${branch}" }
             v.row("project", ui.Box { w: .Hug, gap: 7.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                 dot(mut v, "agent", agent_color(info.agent, t), 7.0)
                 // A narrow header has room for the agent's dot only.
-                if holder != "header" || w >= NARROW { v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}${place}", text_ink(mut v, t, "project", t.muted, t.small_font_size, "regular")) }
+                if holder != "header" || w >= NARROW { v.text("project", "${fleet.store.short(project.name(), 24)} · ${info.agent.name()}", text_ink(mut v, t, "project", t.muted, t.small_font_size, "regular")) }
+                if !branch.is_empty() && (holder != "header" || w >= NARROW) {
+                    v.row("branch", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                        v.describe_label("Branch ${branch}")
+                        v.text("t", branch, text_ink(mut v, t, "chat_branch", t.added, t.small_font_size, "regular"))
+                    }
+                }
             }
         }
         "explore" => button(mut v, "explore", Sign { glyph: ICON_FOLDER }, "Files", w >= 760.0, t, false, wide, .Panel(true, false))

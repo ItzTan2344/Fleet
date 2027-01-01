@@ -168,7 +168,7 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
     let bare = !words && !own
     let below = t.part("chat_branch")
     let below_size = below.font_size ?? std.num.max<f32>(t.small_font_size - 1.0, 8.0)
-    let high = (p.height ?? t.sidebar_row_height) + if sign_of.under.is_empty() { 0.0 } else { below_size + 5.0 }
+    let high = (p.height ?? t.sidebar_row_height) + if sign_of.under.is_empty() { 0.0 } else { below_size + 8.0 }
     let pad = p.padding ?? if bare { 0.0 } else { t.padding }
     let back = if selected { if p.selected.is_empty() { t.selected } else { p.selected } } else { p.background }
     let box = v.style(ui.Style {
@@ -193,9 +193,9 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
         if words { sign(mut v, sign_of, hex, size + 1.0) }
         if !signed { state_mark(mut v, lead, hex, size, t) }
         if !sign_of.under.is_empty() {
-            v.col("words", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+            v.col("words", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
                 v.text("label", shown, text)
-                v.text("under", sign_of.under, text_ink(mut v, t, "chat_branch", t.muted, below_size, "regular"))
+                v.text("under", sign_of.under, text_ink(mut v, t, "chat_branch", t.added, below_size, "regular"))
             }
         } else if !shown.is_empty() { v.text("label", shown, text) }
         if signed && !lead.is_empty() {
