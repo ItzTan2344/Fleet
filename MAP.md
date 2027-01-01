@@ -48,7 +48,7 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 - [x] Attach images and files
 - [x] Git worktrees: a chat works on its own copy of the project
 - [x] Agents starting other chats
-- [ ] Find the active agent's installed skills by typing `/` in the composer
+- [x] Find the active agent's installed skills by typing `/` in the composer
 
 ## Small fixes, any time
 
