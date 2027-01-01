@@ -139,7 +139,8 @@ What is done and what comes next is in [MAP.md](../MAP.md).
 - **Marks stay in the labels.** `✓`, `?`, `•`, `▾` and the like are drawn as icons but stay in the accessible name, so a screen reader
   and a headless run still tell the states apart. `unmarked` in `draw.blood` splits them.
 - **Cards in the chat are drawn line by line.** Your message, a code block, a table and a tool's output each share one background,
-  rounded at its first and last line. `row_height` in `images.blood` is the only place that knows how high a line is.
+  rounded at its first and last line. User bubbles are right-aligned and sized to hug their widest line, with the Sent/Read
+  receipt sitting compactly underneath outside the card. `row_height` in `images.blood` is the only place that knows how high a line is.
   `HeightCache` in `images.blood` caches `f64` prefix sums of `row_height` for the active conversation (updated incrementally from
   the earliest modified line while streaming), so total height is O(1) and `visible_window` uses O(log N) binary search instead of
   scanning every line on each frame. Hot-path readers pass `s.chats[at].chat`, `s.changes.view`, and `s.file_view.view` directly as

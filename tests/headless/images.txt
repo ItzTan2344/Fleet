@@ -11,6 +11,12 @@ expect Screenshot
 expect-images 2
 shot images.png
 
+# A picture you sent opens whole too.
+click attached.png
+expect Picture attached.png
+key Escape
+expect-not Picture attached.png
+
 # The view of all changes covers the pictures, so they are released until it closes.
 click Changes
 wait
