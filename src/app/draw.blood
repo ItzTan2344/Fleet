@@ -460,6 +460,36 @@ fn glide(s: State, most: f32, mut v: ui.View<Msg>) -> f32 {
     v.springs.at(place, std.num.min<f32>(s.up, most), WHEEL, s.pace.moment(v.now_ns))
 }
 
+/// Measured width of the user message bubble containing line `i`, sized to hug its widest line.
+fn user_bubble_width(mut v: ui.View<Msg>, s: State, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    let at = chat.lines[i].at
+    let pad_x = user_bubble_pad(t)
+    let start = i
+    while start > 0 && card_of(chat, start - 1) == 1 && chat.lines[start - 1].at == at { start -= 1 }
+    let stop = i + 1
+    while stop < chat.lines.len() && card_of(chat, stop) == 1 && chat.lines[stop].at == at { stop += 1 }
+    let max_img_w = std.num.max<f32>(w - pad_x * 2.0, 60.0)
+    let regular = ui.Font.sized(t.font_size, ui.FACE_REGULAR)
+    let content: f32 = 0.0
+    for k in start..stop {
+        let l = chat.lines[k]
+        if l.look is .Image {
+            let resolved = resolve_image_path(l.path, folder) ?? ""
+            if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && !entry.id.is_none() && entry.w > 0 && entry.h > 0 {
+                let (dw, _) = image_box(entry.w, entry.h, max_img_w)
+                content = std.num.max<f32>(content, dw + indent_of(l, t))
+            } else {
+                let msg = if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && entry.failed { "Image unavailable: ${l.text}" } else { "Image: ${l.text}" }
+                content = std.num.max<f32>(content, v.measure_text(msg, regular) + indent_of(l, t))
+            }
+        } else {
+            let pieces = pieces_of(mut v, l, t)
+            content = std.num.max<f32>(content, reach(mut v, pieces, l.text.len()) + indent_of(l, t))
+        }
+    }
+    std.num.clamp<f32>(content + pad_x * 2.0 + 2.0, pad_x * 2.0 + 24.0, w)
+}
+
 fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let t = s.settings.theme
     let row = t.line_height
@@ -468,7 +498,8 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let code_bg = t.part("code").background
     let tool = v.style(ui.Style { hover_bg: .Some(color(t.hover)), radius: t.radius, pad: ui.Insets.xy(t.padding, 0.0) })
     let agent = v.style(ui.Style { bg: if agent_bg.is_empty() { .None } else { .Some(color(agent_bg)) }, pad: ui.Insets { left: t.padding, right: t.padding, top: 0.0, bottom: 0.0 } })
-        let img_frame = v.style(ui.Style { radius: t.radius, border_w: 1.0, border: .Some(color(t.input_border)), clip_children: true })
+    let receipt_row = v.style(ui.Style { pad: ui.Insets { left: t.padding, right: 6.0, top: 3.0, bottom: 0.0 } })
+    let img_frame = v.style(ui.Style { radius: t.radius, border_w: 1.0, border: .Some(color(t.input_border)), clip_children: true })
     let muted = ink(mut v, t.muted, t.font_size, false)
     let notice_ink = ink(mut v, t.muted, t.small_font_size, false)
     let notice_rule = v.style(ui.Style { bg: .Some(color(t.input_border)) })
@@ -487,31 +518,88 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     let range: Option<(u64, u64, u64, u64)> = if s.picked is .Some(p) { picked_range(mut v, chat, p, t) } else { .None }
     let held = if s.picked is .Some(p) { p.held } else { false }
     let max_img_w = std.num.max<f32>(w - t.padding * 2.0, 60.0)
-    // Visible row bounds relative to the list viewport top, for exact variable-height hit-testing.
-    let bounds: Vec<(u64, f32, f32)> = []
+    let user_pad = user_bubble_pad(t)
+    let max_user_img_w = std.num.max<f32>(w - user_pad * 2.0, 60.0)
+    // Visible row bounds (line, y0, y1, user_bubble_w, text_left_x) for exact variable-height hit-testing and bubbles.
+    let bounds: Vec<(u64, f32, f32, f32, f32)> = []
     let cursor_y = first_y - y
+    let cached_at: Option<u64> = .None
+    let cached_bw: f32 = 0.0
     for i in first..end {
         let rh = cached_row_height(s, chat, i, folder, w, t)
-        bounds.push((i, cursor_y, cursor_y + rh))
+        let card = card_of(chat, i)
+        let (bw, left_x): (f32, f32) = if card == 1 {
+            let msg_at = chat.lines[i].at
+            if !(cached_at is .Some(prev) && prev == msg_at) {
+                cached_at = .Some(msg_at)
+                cached_bw = user_bubble_width(mut v, s, chat, i, folder, w, t)
+            }
+            (cached_bw, w - cached_bw + user_pad)
+        } else {
+            (0.0, t.padding)
+        }
+        bounds.push((i, cursor_y, cursor_y + rh, bw, left_x))
         cursor_y += rh
     }
     let at = ui.ListAt { first, end, anchor: first, top: first_y - y, sticky: .None, count }
     v.list("chat", ui.Box { w: .Fixed(w), h: .Fixed(h) }, at) { mut v =>
         for i in first..end {
             let line = chat.lines[i]
-            let rh = bounds[i - first].2 - bounds[i - first].1
+            let b = bounds[i - first]
+            let rh = b.2 - b.1
+            let bw = b.3
             let card = card_of(chat, i)
+            if card == 1 {
+                let (first_line, last_line) = card_ends(chat, i)
+                let (top, low) = (if first_line { t.radius * 1.5 } else { 0.0 }, if last_line { t.radius * 1.5 } else { 0.0 })
+                let back = if your_bg.is_empty() { t.your_message } else { your_bg }
+                let bubble_style = v.style(ui.Style {
+                    bg: .Some(color(back)), radii: .Some(ui.CornerRadii { tl: top, tr: top, br: low, bl: low })
+                    pad: ui.Insets { left: user_pad, right: user_pad, top: if first_line { CARD_PAD } else { 0.0 }, bottom: if last_line { CARD_PAD } else { 0.0 } }
+                })
+                v.row_ix(i, ui.Box { h: .Fixed(rh), justify: .End }) { mut v =>
+                    v.row("bubble", ui.Box { w: .Fixed(bw), h: .Fixed(rh), gap: 8.0, align: .Center, style: bubble_style }) { mut v =>
+                        if line.look is .Image {
+                            if line.indent > 0 { v.spacer("indent", .Fixed(indent_of(line, t)), .Fill) }
+                            let resolved = resolve_image_path(line.path, folder) ?? ""
+                            if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && !entry.id.is_none() && entry.w > 0 && entry.h > 0 {
+                                let (dw, dh) = image_box(entry.w, entry.h, max_user_img_w)
+                                v.on_click(.OpenLink(resolved))
+                                v.image_styled("img", ui.Size { w: dw, h: dh }, entry.id, img_frame)
+                                v.describe_image(line.text)
+                            } else if !resolved.is_empty() && s.images.get_view(resolved) is .Some(entry) && entry.failed {
+                                v.text("missing", "Image unavailable: ${line.text}", muted)
+                            } else {
+                                v.text("loading", "Image: ${line.text}", muted)
+                            }
+                        } else {
+                            let pieces = pieces_of(mut v, line, t)
+                            let mark: Option<(f32, f32)> = match range {
+                                .Some((a, from, b_end, to)) if i >= a && i <= b_end => .Some((
+                                    if i == a { reach(mut v, pieces, from) } else { 0.0 },
+                                    reach(mut v, pieces, if i == b_end { to } else { line.text.len() })
+                                ))
+                                _ => .None
+                            }
+                            if line.indent > 0 { v.spacer("indent", .Fixed(std.num.max<f32>(indent_of(line, t) - 8.0, 0.0)), .Fill) }
+                            text_line(mut v, pieces, row, mark, .None, t)
+                        }
+                    }
+                }
+                continue
+            }
             let row_style = if card > 0 {
                 // The lines of a card share one background, with round corners at its ends.
                 let (first, last) = card_ends(chat, i)
                 let (top, low) = (if first { t.radius * 1.25 } else { 0.0 }, if last { t.radius * 1.25 } else { 0.0 })
-                let back = if card == 1 { if your_bg.is_empty() { t.your_message } else { your_bg } } else if card == 4 || code_bg.is_empty() { t.input } else { code_bg }
+                let back = if card == 4 || code_bg.is_empty() { t.input } else { code_bg }
                 v.style(ui.Style {
                     bg: .Some(color(back)), radii: .Some(ui.CornerRadii { tl: top, tr: top, br: low, bl: low })
                     pad: ui.Insets { left: t.padding, right: t.padding, top: if first { CARD_PAD } else { 0.0 }, bottom: if last { CARD_PAD } else { 0.0 } }
                 })
-            } else if line.look is .Tool { tool } else { agent }
-            v.row_ix(i, ui.Box { h: .Fixed(rh), gap: 8.0, align: .Center, style: row_style }) { mut v =>
+            } else if line.look is .Tool { tool } else if line.look is .Receipt { receipt_row } else { agent }
+            let row_align: ui.Align = if line.look is .Receipt { .Start } else { .Center }
+            v.row_ix(i, ui.Box { h: .Fixed(rh), gap: 8.0, align: row_align, style: row_style }) { mut v =>
                 match line.look {
                     .Tool => {
                         let m = chat.messages[line.at]
@@ -530,7 +618,7 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
                         let read = chat.messages[line.at].receipt is .Read
                         let part = if read { "read_receipt" } else { "sent_receipt" }
                         let label = t.part(part).label
-                        let style = text_ink(mut v, t, part, t.muted, t.small_font_size, "regular")
+                        let style = text_ink(mut v, t, part, t.muted, t.small_font_size - 1.0, "regular")
                         v.space()
                         v.text("receipt", if !label.is_empty() { label } else if read { "Read" } else { "Sent" }, style)
                     }
@@ -556,9 +644,9 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
                     _ => {
                         let pieces = pieces_of(mut v, line, t)
                         let mark: Option<(f32, f32)> = match range {
-                            .Some((a, from, b, to)) if i >= a && i <= b => .Some((
+                            .Some((a, from, b_end, to)) if i >= a && i <= b_end => .Some((
                                 if i == a { reach(mut v, pieces, from) } else { 0.0 },
-                                reach(mut v, pieces, if i == b { to } else { line.text.len() })
+                                reach(mut v, pieces, if i == b_end { to } else { line.text.len() })
                             ))
                             _ => .None
                         }
@@ -576,17 +664,17 @@ fn conversation(s: State, chat: fleet.chat.Chat, folder: str, w: f32, h: f32, mu
     }
     // Attaches to the list just closed; inside the list it would do nothing.
     v.on_input { move e =>
-        let line: u64 = if bounds.is_empty() { 0 } else if e.y < bounds[0].1 { bounds[0].0 } else {
-            let hit = bounds[bounds.len() - 1].0
+        let (line, left_x): (u64, f32) = if bounds.is_empty() { (0, t.padding) } else if e.y < bounds[0].1 { (bounds[0].0, bounds[0].4) } else {
+            let hit = bounds[bounds.len() - 1]
             for b in bounds {
-                if e.y >= b.1 && e.y < b.2 { hit = b.0; break }
+                if e.y >= b.1 && e.y < b.2 { hit = b; break }
             }
-            hit
+            (hit.0, hit.4)
         }
-        let spot = Spot { line, x: e.x - t.padding }
+        let spot = Spot { line, x: e.x - left_x }
         match e.kind {
             .Wheel { dy, .. } => .Send(.Wheel { dy, most })
-            .Down { button, clicks } => if button is .Left && count > 0 && !(chat.lines[line].look is .Tool | .Image) { .Send(.Pick(spot, clicks == 2)) } else { .Pass }
+            .Down { button, clicks } => if button is .Left && count > 0 && !(chat.lines[line].look is .Tool | .Image | .Receipt) { .Send(.Pick(spot, clicks == 2)) } else { .Pass }
             .Move => if held { .Send(.PickTo { to: spot, push: if e.y < 0.0 { 0.0 - row } else if e.y > h { row } else { 0.0 }, most }) } else { .Pass }
             .Up { .. } => if held { .Send(.PickEnd) } else { .Pass }
             .Cancel => if held { .Send(.PickEnd) } else { .Pass }

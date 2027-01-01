@@ -79,7 +79,7 @@ fn image_box(w: u32, h: u32, max_w: f32) -> (f32, f32) {
 /// Which card a conversation line is part of, 0 for none: your message, code, a table, or what a tool did.
 fn card_of(chat: fleet.chat.Chat, i: u64) -> u64 {
     match chat.lines[i].look {
-        .You | .Receipt => 1
+        .You => 1
         .Image => if chat.messages[chat.lines[i].at].who is .You { 1 } else { 0 }
         .Code => 2
         .TableHead | .TableRule | .Table => 3
@@ -99,6 +99,9 @@ priv fn same_card(chat: fleet.chat.Chat, a: u64, b: u64) -> bool { chat.lines[a]
 /// Room inside a card above its first line and below its last.
 const CARD_PAD: f32 = 8.0
 
+/// Horizontal padding inside the user's chat bubble.
+fn user_bubble_pad(t: fleet.store.Theme) -> f32 { t.padding + 4.0 }
+
 /// Cached prefix sums of `row_height` for the active conversation, so scrolling and layout stay O(1) / O(log N)
 /// instead of summing every line on every frame.
 struct HeightCache {
@@ -112,6 +115,7 @@ struct HeightCache {
     folder: str = ""
     w: f32 = 0.0
     line_height: f32 = 0.0
+    small_font_size: f32 = 0.0
     padding: f32 = 0.0
     /// `prefix[0] == 0.0`, `prefix[i + 1] == prefix[i] + row_height(i)`.
     prefix: Vec<f64> = []
@@ -134,6 +138,7 @@ priv fn HeightCache.matches(h: HeightCache, s: State, chat: fleet.chat.Chat, fol
         && h.folder == folder
         && h.w == w
         && h.line_height == t.line_height
+        && h.small_font_size == t.small_font_size
         && h.padding == t.padding
         && h.prefix.len() == chat.lines.len() + 1
 }
@@ -147,19 +152,22 @@ priv fn row_height_with(images: Map<str, CachedImage>, chat: fleet.chat.Chat, i:
     let (first, last) = card_ends(chat, i)
     let ends = (if first { CARD_PAD } else { 0.0 }) + if last { CARD_PAD } else { 0.0 }
     ends + match chat.lines[i].look {
-        .Image => image_height(images, chat.lines[i], folder, w, t)
+        .Image => image_height(images, chat, i, folder, w, t)
         // Between two messages. Above a reply it has room for the copy button.
         .Blank => if chat.messages[chat.lines[i].at].who is .Agent { t.line_height } else { t.line_height * 0.7 }
+        .Receipt => t.small_font_size + 8.0
         .Tool => t.line_height + 4.0
         .Heading => t.line_height * 1.35
         _ => t.line_height
     }
 }
 
-priv fn image_height(images: Map<str, CachedImage>, line: fleet.chat.Line, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+priv fn image_height(images: Map<str, CachedImage>, chat: fleet.chat.Chat, i: u64, folder: str, w: f32, t: fleet.store.Theme) -> f32 {
+    let line = chat.lines[i]
     let path = resolve_image_path(line.path, folder) ?? return t.line_height
     if images.get_view(path) is .Some(entry) && entry.w > 0 && entry.h > 0 {
-        let (_, dh) = image_box(entry.w, entry.h, std.num.max<f32>(w - t.padding * 2.0, 60.0))
+        let pad = if card_of(chat, i) == 1 { user_bubble_pad(t) } else { t.padding }
+        let (_, dh) = image_box(entry.w, entry.h, std.num.max<f32>(w - pad * 2.0, 60.0))
         return dh + IMAGE_PAD
     }
     t.line_height
@@ -196,6 +204,7 @@ fn sync_heights(mut s: State) {
         && s.heights.folder == folder
         && s.heights.w == w
         && s.heights.line_height == t.line_height
+        && s.heights.small_font_size == t.small_font_size
         && s.heights.padding == t.padding
     if same_key && s.heights.chat_rev == chat_rev && s.heights.prefix.len() == count + 1 { return }
     let prefix = std.mem.take(mut s.heights.prefix)
@@ -214,7 +223,7 @@ fn sync_heights(mut s: State) {
     else { fill_prefix(s.images, s.chats[at].chat, folder, w, t, start, mut prefix) }
     s.heights = HeightCache {
         valid: true, source, source_rev, id, chat_rev, images_rev: s.images_rev,
-        folder, w, line_height: t.line_height, padding: t.padding, prefix: move prefix
+        folder, w, line_height: t.line_height, small_font_size: t.small_font_size, padding: t.padding, prefix: move prefix
     }
     if source == 2u8 { s.file_view.view.dirty_from = count }
     else if source == 1u8 { s.changes.view.dirty_from = count }
