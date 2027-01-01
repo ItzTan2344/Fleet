@@ -840,6 +840,7 @@ fn send(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>) needs { std.sys.Pr
         refresh_usage(mut s, mut jobs, false)
         let _ = s.drafts.remove(id)
         s.draft = Draft { focused: s.draft.focused, ..Draft.new("") }
+        clear_mention(mut s)
         return
     }
     let at = s.chat_at(id) ?? return

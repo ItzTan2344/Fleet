@@ -74,7 +74,7 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "file", kind: .Button, about: "an attached file or chat above the message" }
         PartInfo { name: "chat_row", kind: .Row, about: "a chat in the sidebar" }
         PartInfo { name: "settled_row", kind: .Row, about: "settled chats in the sidebar and the line that opens them" }
-        PartInfo { name: "choice_row", kind: .Row, about: "an agent, model or chat in a pop-up" }
+        PartInfo { name: "choice_row", kind: .Row, about: "an agent, model, chat, file or skill in a pop-up" }
         PartInfo { name: "project_name", kind: .Text, about: "a project in the sidebar" }
         PartInfo { name: "title", kind: .Text, about: "the chat's name", hides: true }
         PartInfo { name: "project", kind: .Text, about: "project, agent and branch beside the chat's name", hides: true }
@@ -83,7 +83,7 @@ pub fn parts() -> Vec<PartInfo> {
         PartInfo { name: "plan", kind: .Card, about: "the agent's to-do list", hides: true }
         PartInfo { name: "question", kind: .Card, about: "a question from the agent" }
         PartInfo { name: "usage_panel", kind: .Card, about: "the open usage panel" }
-        PartInfo { name: "popup", kind: .Card, about: "the pop-ups for models and chats" }
+        PartInfo { name: "popup", kind: .Card, about: "the pop-ups for models, chats, files and skills" }
         PartInfo { name: "sent_receipt", kind: .Text, about: "status of a message awaiting confirmation", labels: true }
         PartInfo { name: "read_receipt", kind: .Text, about: "status of a message the agent confirmed", labels: true }
         PartInfo { name: "your_message", kind: .Line, about: "lines you wrote" }

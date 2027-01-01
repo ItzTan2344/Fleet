@@ -237,3 +237,10 @@ over 10 seconds. Separate runs showed all three banners with the test thread tit
 |---|---|---|---|---|
 | Before (Blood 0.0.28 baseline) | 2.8-2.9 s | 85 MB | — | — |
 | After (`HeightCache` + borrowed `Chat`) | 0.4-0.5 s | 81-82 MB | 210-240 us | 260-310 us |
+
+## Slash skill picker, 2027-01-01
+
+| Run | Private memory | CPU |
+|---|---|---|
+| Windows app, idle with isolated data, 10 seconds | 97 MB | 0.0% of one core |
+| Headless skill picker across three agents | 72 MB peak | 0.2 s |
