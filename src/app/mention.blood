@@ -7,7 +7,7 @@ const MENTION_WALK_CAP: u64 = 3000
 struct Mention {
     open: bool = false
     slash: bool = false
-    skills: Vec<str> = []
+    skills: Map<str, str> = Map.new<str, str>()
     /// Project (or own-copy) folder `files` came from.
     folder: str = ""
     /// Relative file paths using `/` separators.
@@ -115,7 +115,7 @@ fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.s
         if s.mention.slash && s.mention.dismissed.is_some() { return }
         if !s.mention.open || !s.mention.slash {
             let home = std.sys.home_dir() ?? "."
-            s.mention.skills = skill_names(s.lib.projects[p].chats[c].agent, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]), home)
+            s.mention.skills = installed_skills(s.lib.projects[p].chats[c].agent, folder_of(s.lib.projects[p], s.lib.projects[p].chats[c]), home)
             s.mention.at = 0
         }
         if !s.mention.slash || s.mention.query != query {
@@ -127,7 +127,12 @@ fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.s
         s.mention.start = 0
         s.mention.dismissed = .None
         let q = std.text.lower(query)
-        s.mention.shown = s.mention.skills.filter { name => std.text.lower(name).contains(q) }
+        let shown: Vec<str> = []
+        for name in s.mention.skills.keys_view() {
+            if std.text.lower(name).contains(q) { shown.push(name.clone()) }
+        }
+        shown.sort()
+        s.mention.shown = shown
         s.picker = false
         s.chat_picker = false
         s.opener = false
@@ -137,7 +142,7 @@ fn sync_mention(mut s: State, mut jobs: Vec<Job>) needs { std.sys.Process, std.s
         s.mention.slash = false
         s.mention.open = false
         s.mention.dismissed = .None
-        s.mention.skills = []
+        s.mention.skills.clear()
         s.mention.at = 0
     }
     let (start, query) = mention_token(text, caret) ?? {

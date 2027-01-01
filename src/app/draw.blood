@@ -161,7 +161,7 @@ fn unmarked(label: str) -> (str, str, str) {
     (lead, words, tail)
 }
 
-fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str, words: bool, t: fleet.store.Theme, selected: bool, base: fleet.store.Part, w: ui.Sizing, indent: f32, move msg: Msg) {
+fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str, words: bool, t: fleet.store.Theme, selected: bool, base: fleet.store.Part, w: ui.Sizing, indent: f32, move msg: Msg, detail: str = "", room: f32 = 0.0) {
     let p = t.part(part).over(base)
     // Words from a look take the place of an icon.
     let own = !p.label.is_empty()
@@ -178,7 +178,8 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
     })
     let hex = if p.color.is_empty() { t.muted.clone() } else { p.color.clone() }
     let size = p.font_size ?? t.small_font_size + 1.0
-    let text = v.style(ui.Style { color: .Some(color(hex)), font: ui.Font.sized(size, face(p.font)) })
+    let font = ui.Font.sized(size, face(p.font))
+    let text = v.style(ui.Style { color: .Some(color(hex)), font })
     let justify: ui.Justify = match p.align { "left" => .Start, "center" => .Center, "right" => .End, _ => if bare || p.width is .Some(_) { .Center } else { .Start } }
     let width: ui.Sizing = if p.width is .Some(set) { .Fixed(set) } else if bare { .Fixed(high) } else { w }
     let (lead, shown, tail) = if own { ("", p.label.clone(), "") } else { unmarked(label) }
@@ -191,6 +192,15 @@ fn clickable(mut v: ui.View<Msg>, part: str, key: str, sign_of: Sign, label: str
         if words { sign(mut v, sign_of, hex, size + 1.0) }
         if !signed { state_mark(mut v, lead, hex, size, t) }
         if !shown.is_empty() { v.text("label", shown, text) }
+        if !detail.is_empty() {
+            let available = (p.width ?? room) - pad * 2.0 - indent - 8.0 - v.measure_text(shown, font)
+            let small = ui.Font.sized(t.small_font_size, ui.FACE_REGULAR)
+            let caption = fit_caption(mut v, detail, small, available)
+            if !caption.is_empty() {
+                let secondary = ink(mut v, t.muted, t.small_font_size, false)
+                v.text("description", caption, secondary)
+            }
+        }
         if signed && !lead.is_empty() {
             if w is .Fill { v.space() }
             state_mark(mut v, lead, hex, size, t)
@@ -1326,11 +1336,32 @@ fn main_column(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn mention_rows(s: State, first: u64, end: u64, mut v: ui.View<Msg>) {
+fn fit_caption(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    if width <= 0.0 { return "" }
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let dots = v.measure_text("…", font)
+    if dots >= width { return "" }
+    let low: u64 = 0
+    let high = text.len()
+    while low + 1 < high {
+        let mid = low + (high - low) / 2
+        if v.measure_text(text[0..text.floor_char_boundary(mid)], font) + dots <= width { low = mid }
+        else { high = mid }
+    }
+    "${text[0..text.floor_char_boundary(low)].trim()}…"
+}
+
+fn mention_rows(s: State, first: u64, end: u64, mut v: ui.View<Msg>, width: f32) {
+    let t = s.settings.theme
     for i in first..end {
         let path = s.mention.shown[i]
-        let label = if s.mention.slash { "/${path}" } else { fleet.store.short(path, 48) }
-        row_item(mut v, "choice_row", "m${i}", label, s.settings.theme, i == s.mention.at, 0.0, .MentionPick(path.clone()))
+        let selected = i == s.mention.at
+        if s.mention.slash {
+            let description = s.mention.skills.lookup(path) ?? ""
+            clickable(mut v, "choice_row", "m${i}", Sign {}, "/${path}", true, t, selected, fleet.store.Part { color: t.text.clone() }, .Fill, 0.0, .MentionPick(path.clone()), description, width)
+        } else {
+            row_item(mut v, "choice_row", "m${i}", fleet.store.short(path, 48), t, selected, 0.0, .MentionPick(path.clone()))
+        }
     }
 }
 
@@ -1364,7 +1395,7 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
                     let end = first + visible
                     let at = ui.ListAt { first, end, anchor: first, top: 0.0, sticky: .None, count: rows }
                     v.list("skills", ui.Box { h: .Fixed(list_h) }, at) { mut v =>
-                        mention_rows(s, first, end, mut v)
+                        mention_rows(s, first, end, mut v, pw - PICKER_PAD * 2.0)
                     }
                     v.on_input { move e =>
                         match e.kind {
@@ -1374,7 +1405,7 @@ fn mention_picker(s: State, mut v: ui.View<Msg>) {
                     }
                 } else {
                     v.scroll("files", ui.Box { h: .Fixed(list_h) }) { mut v =>
-                        mention_rows(s, 0, rows, mut v)
+                        mention_rows(s, 0, rows, mut v, pw - PICKER_PAD * 2.0)
                     }
                 }
             }

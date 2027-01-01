@@ -12,7 +12,7 @@ fn slash_query(text: str, caret: u64) -> Option<str> {
     .Some(text[1..caret].clone())
 }
 
-fn skill_names(kind: fleet.agent.Kind, folder: str, home: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+fn installed_skills(kind: fleet.agent.Kind, folder: str, home: str) -> Map<str, str> needs { std.sys.Env, std.sys.Fs } {
     let roots: Vec<str> = match kind {
         .Claude => {
             let config = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${home}\\.claude"
@@ -27,9 +27,39 @@ fn skill_names(kind: fleet.agent.Kind, folder: str, home: str) -> Vec<str> needs
     scan_skills(roots)
 }
 
-fn scan_skills(roots: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+fn skill_description(text: str) -> str {
+    let lines = (std.text.strip_prefix(text, "\u{feff}") ?? text).lines()
+    if lines.is_empty() || lines[0].trim() != "---" { return "" }
+    let found = false
+    let description = ""
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let value = line.trim()
+        if value == "---" || value == "..." {
+            let one_line = std.text.join(std.text.split_whitespace(description), " ")
+            let n = one_line.len()
+            if n >= 2 && ((one_line.starts_with("\"") && one_line.ends_with("\"")) || (one_line.starts_with("'") && one_line.ends_with("'"))) {
+                return one_line[1..n - 1].clone()
+            }
+            return one_line
+        }
+        // shortcut: handles plain, quoted and block descriptions; use YAML if escape or tag support is needed.
+        if found {
+            if value.is_empty() { continue }
+            if line.starts_with(" ") { description.push(" ${value}") }
+            else { found = false }
+        } else if line.starts_with("description:") {
+            let initial = line["description:".len()..line.len()].trim()
+            description = if initial.starts_with(">") || initial.starts_with("|") { "" } else { initial.clone() }
+            found = true
+        }
+    }
+    ""
+}
+
+fn scan_skills(roots: Vec<str>) -> Map<str, str> needs { std.sys.Fs } {
     // shortcut: use the folder name, read agent metadata if skill names can differ from their folder.
-    let names: Vec<str> = []
+    let skills = Map.new<str, str>()
     let seen = std.Set.new<str>()
     for root in roots {
         let entries = std.sys.Fs.list(root) ?? continue
@@ -40,14 +70,15 @@ fn scan_skills(roots: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
             let valid = true
             for i in 0..name.len() { if !skill_char(name.byte(i)) { valid = false; break } }
             if !valid { continue }
-            let manifest = std.sys.Fs.lstat("${root}\\${name}\\SKILL.md") ?? continue
+            let path = "${root}\\${name}\\SKILL.md"
+            let manifest = std.sys.Fs.lstat(path) ?? continue
             if manifest.kind is (.File | .Symlink) && seen.insert(std.text.lower(name)) {
-                names.push(name.clone())
+                let contents = std.sys.Fs.read_regular_bounded(path, 256 * 1024) ?? std.bytes.Bytes.new()
+                skills.insert(name.clone(), skill_description(contents.to_str() ?? ""))
             }
         }
     }
-    names.sort()
-    names
+    skills
 }
 
 fn pick_skill(mut s: State, name: str) {
