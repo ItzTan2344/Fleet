@@ -7,6 +7,11 @@ const IMAGE_MAX_H: f32 = 320.0
 const IMAGE_PAD: f32 = 8.0
 /// Longest side in pixels for uploaded textures, so 4K screenshots stay small in memory.
 const IMAGE_MAX_TEX: u32 = 1280u32
+/// The same for the one picture opened in the viewer, so the text in a screenshot stays sharp.
+const VIEW_MAX_TEX: u32 = 3840u32
+/// The most room a picture attached to the message takes above its name.
+const THUMB_W: f32 = 120.0
+const THUMB_H: f32 = 56.0
 /// Skip files larger than 20 MB to protect Fleet's memory budget.
 const IMAGE_MAX_BYTES: u64 = 20 * 1024 * 1024
 
@@ -19,6 +24,8 @@ struct CachedImage {
     w: u32 = 0
     h: u32 = 0
     failed: bool = false
+    /// Uploaded for the viewer, at up to `VIEW_MAX_TEX`.
+    sharp: bool = false
 }
 
 priv fn hex_val(b: u8) -> Option<u8> {
@@ -65,14 +72,14 @@ fn resolve_image_path(raw: str, folder: str) -> Option<str> {
     .Some("${folder}\\${norm}")
 }
 
-/// Display size in points for an image of natural dimensions `(w, h)` inside `max_w`.
-fn image_box(w: u32, h: u32, max_w: f32) -> (f32, f32) {
+/// Display size in points for an image of natural dimensions `(w, h)` inside `max_w` and `max_h`, never enlarged.
+fn image_box(w: u32, h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
     if w == 0 || h == 0 { return (0.0, 0.0) }
     let nw = w.to_f32()
     let nh = h.to_f32()
     let scale: f32 = 1.0
     if nw > max_w { scale = std.num.min<f32>(scale, max_w / nw) }
-    if nh > IMAGE_MAX_H { scale = std.num.min<f32>(scale, IMAGE_MAX_H / nh) }
+    if nh > max_h { scale = std.num.min<f32>(scale, max_h / nh) }
     (std.num.max<f32>(nw * scale, 1.0), std.num.max<f32>(nh * scale, 1.0))
 }
 
@@ -167,7 +174,7 @@ priv fn image_height(images: Map<str, CachedImage>, chat: fleet.chat.Chat, i: u6
     let path = resolve_image_path(line.path, folder) ?? return t.line_height
     if images.get_view(path) is .Some(entry) && entry.w > 0 && entry.h > 0 {
         let pad = if card_of(chat, i) == 1 { user_bubble_pad(t) } else { t.padding }
-        let (_, dh) = image_box(entry.w, entry.h, std.num.max<f32>(w - pad * 2.0, 60.0))
+        let (_, dh) = image_box(entry.w, entry.h, std.num.max<f32>(w - pad * 2.0, 60.0), IMAGE_MAX_H)
         return dh + IMAGE_PAD
     }
     t.line_height
@@ -327,12 +334,24 @@ fn visible_image_paths(s: State) -> Vec<str> {
     else { visible_image_paths_in(s, s.chats[at].chat, folder, w, h, t) }
 }
 
+/// The paths of the attached pictures shown above the message.
+fn draft_pictures(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if !is_shown(s, "files") { return out }
+    for i in 0..std.num.min<u64>(s.draft.files.len(), FILES_SHOWN) {
+        if resolve_image_path(s.draft.files[i], "") is .Some(path) { out.push(path) }
+    }
+    out
+}
+
 /// Loads textures for images on screen and releases textures for images that scrolled away.
 /// Keeps them while the chat is `gliding`, since they may still be passing by.
 /// Returns whether any texture or dimension changed, so the caller should redraw and call this again.
 fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { std.sys.Fs, ui.WindowHost } {
     sync_heights(mut s)
-    let want = visible_image_paths(s)
+    let want: Vec<str> = if s.viewing.is_empty() { [] } else { [s.viewing.clone()] }
+    for path in draft_pictures(s) { if !want.contains(path) { want.push(path.clone()) } }
+    for path in visible_image_paths(s) { if !want.contains(path) { want.push(path.clone()) } }
     let changed = false
     let back = main_panel(s.settings.theme).background
     if s.fill_color != back {
@@ -347,8 +366,10 @@ fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { s
     // Release any uploaded texture that is no longer on screen.
     let release_keys: Vec<str> = []
     for k in s.images.keys_view() {
-        if !gliding && !want.contains(k) {
-            if s.images.get_view(k) is .Some(entry) && !entry.id.is_none() { release_keys.push(k.clone()) }
+        if s.images.get_view(k) is .Some(entry) && !entry.id.is_none() {
+            // One that opens in the viewer or leaves it is loaded again at its other size, below.
+            let resized = entry.sharp != (k == s.viewing) && (entry.w > IMAGE_MAX_TEX || entry.h > IMAGE_MAX_TEX)
+            if resized || (!gliding && !want.contains(k)) { release_keys.push(k.clone()) }
         }
     }
     for k in release_keys {
@@ -377,15 +398,17 @@ fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { s
         }
         let nat_w = img.w
         let nat_h = img.h
-        if img.w > IMAGE_MAX_TEX || img.h > IMAGE_MAX_TEX {
-            let scale = std.num.min<f32>(IMAGE_MAX_TEX.to_f32() / img.w.to_f32(), IMAGE_MAX_TEX.to_f32() / img.h.to_f32())
+        let sharp = path == s.viewing
+        let most = if sharp { VIEW_MAX_TEX } else { IMAGE_MAX_TEX }
+        if img.w > most || img.h > most {
+            let scale = std.num.min<f32>(most.to_f32() / img.w.to_f32(), most.to_f32() / img.h.to_f32())
             let tw = std.num.max<u32>((img.w.to_f32() * scale).to_u32(), 1u32)
             let th = std.num.max<u32>((img.h.to_f32() * scale).to_u32(), 1u32)
             if (try image.resize(img, tw, th)) is .Ok(resized) { img = resized }
         }
         let prev_dims = if s.images.get_view(path) is .Some(e) { (e.w, e.h) } else { (0u32, 0u32) }
         let id = sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64())
-        s.images.insert(path.clone(), CachedImage { id, w: nat_w, h: nat_h, failed: false })
+        s.images.insert(path.clone(), CachedImage { id, w: nat_w, h: nat_h, failed: false, sharp })
         if prev_dims.0 != nat_w || prev_dims.1 != nat_h {
             s.images_rev += 1
             sync_heights(mut s)
@@ -394,6 +417,13 @@ fn sync_images(mut s: State, mut sh: ui.Window, gliding: bool) -> bool needs { s
         return true
     }
     changed
+}
+
+/// Shows the picture at `path` over the window, or none when it is empty.
+fn view_picture(mut s: State, path: str) {
+    s.viewing = path.clone()
+    // It may have been written since it last failed to load.
+    if s.images.get_view(path) is .Some(entry) && entry.failed { let _ = s.images.remove(path) }
 }
 
 /// Counts how many image textures are currently uploaded on the GPU (for tests).

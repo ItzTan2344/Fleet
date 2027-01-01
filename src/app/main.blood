@@ -68,6 +68,10 @@ enum Msg {
     Copy { from_line: u64, from: u64, to_line: u64, to: u64 }
     /// Open what a link in a reply leads to.
     OpenLink(str)
+    /// Show this picture over the window, or close it when empty.
+    View(str)
+    /// Show this file in its folder.
+    Reveal(str)
     /// Keep what has arrived of replies still running.
     Save
     AskRename
@@ -213,6 +217,8 @@ struct State {
     drafts_saved: Vec<fleet.store.SavedDraft> = []
     /// Whether the question about closing with work unfinished is on screen.
     closing: bool = false
+    /// The picture shown over the window, empty for none.
+    viewing: str = ""
     /// Whether Fleet should end.
     quit: bool = false
     picked: Option<Picked> = .None
@@ -1454,8 +1460,12 @@ fn update(mut s: State, mut runs: Vec<Run>, mut jobs: Vec<Job>, host: u64, move 
         .OpenLink(target) => {
             // Selecting text that ends on a link does not open it.
             let dragged = if s.picked is .Some(p) { p.from.line != p.to.line || p.from.x - p.to.x > 3.0 || p.to.x - p.from.x > 3.0 } else { false }
-            if !dragged { open_link(mut s, mut jobs, target) }
+            if !dragged {
+                if linked_picture(s, target) is .Some(path) { view_picture(mut s, path) } else { open_link(mut s, mut jobs, target) }
+            }
         }
+        .View(path) => { view_picture(mut s, path); if path.is_empty() { cmds.focus(draft_id()) } }
+        .Reveal(path) => { s.viewing = ""; open_link(mut s, mut jobs, path) }
         .Save => save_replies(mut s)
         .AskRename => if s.lib.find(s.lib.open) is .Some((p, c)) {
             s.header = .Renaming(s.lib.projects[p].chats[c].title.clone())

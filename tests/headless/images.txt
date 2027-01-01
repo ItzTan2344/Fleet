@@ -11,6 +11,12 @@ expect Screenshot
 expect-images 2
 shot images.png
 
+# A picture you sent opens whole too.
+click attached.png
+expect Picture attached.png
+key Escape
+expect-not Picture attached.png
+
 # The view of all changes covers the pictures, so they are released until it closes.
 click Changes
 wait
@@ -22,3 +28,45 @@ expect-images 2
 # Scrolling the pictures off screen releases their GPU textures.
 fill 40
 expect-images 0
+
+# An attached picture shows above its name before it is sent, and a click shows it whole.
+click New chat in
+make-png wide.png 1920 1080
+attach-in-data wide.png
+attach MAP.md
+expect View wide.png
+expect-not View MAP.md
+expect-images 1
+shot preview.png
+click View wide.png
+expect Picture wide.png
+shot viewer.png
+key Escape
+expect-not Picture wide.png
+expect wide.png  ×
+click wide.png  ×
+expect-not View wide.png
+expect-images 0
+
+# A picture in a reply, or a link to one, opens in Fleet too. Its folder is one more click away.
+say picture reply.png
+wait 10
+click Screenshot
+expect Picture reply.png
+click Show in folder
+expect-opened reply.png
+expect-not Picture reply.png
+say look at [the shot](reply.png)
+wait 10
+click the shot
+expect Picture reply.png
+click Close
+expect-not Picture reply.png
+
+# A link to a picture that is not there says so.
+say look at [the lost one](gone.png)
+wait 10
+click the lost one
+expect Image unavailable
+key Escape
+expect-not Image unavailable

@@ -55,6 +55,7 @@ Measure again after each one and add the result to [docs/measurements.md](docs/m
 - [x] Steps taken by a helper agent, except Antigravity's, which does not report them
 - [x] Work left running after a reply shows as working, and what follows arrives at once
 - [x] Links in replies
+- [x] Small previews of attached pictures, and a click shows a picture whole
 - [x] Own app icon
 - [x] Drop files on the window
 - [x] Sent and Read receipts for messages, including follow-ups

@@ -13,6 +13,7 @@ Find the row, then print just that function with `blood show fleet.app.NAME`. `m
 | An agent's questions and their answers | `choose` and `answer`; `question_card` in `draw.blood` draws them |
 | An agent's to-do list | `plan` on `ChatInfo`, `TogglePlan`, `plan_card` in `draw.blood` |
 | Pictures inside the chat | `images.blood` (visible-only texture cache and eviction), `.Image` arm in `conversation` |
+| Pictures attached to the message, and one shown whole | `thumbnail` and `viewer` in `draw.blood`, `view_picture` in `images.blood`, `linked_picture` in `jobs.blood` |
 | What an agent's output does to a chat | `pump` reads it, `apply` handles each event, `finish` ends the reply |
 | How a tool is named in the chat | `describe`, `State.step` |
 | Timers, startup, command-line options | `main` |

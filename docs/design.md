@@ -81,6 +81,9 @@ What is done and what comes next is in [MAP.md](../MAP.md).
   inside the conversation, scaled to fit without enlarging. Uploaded textures are capped at 1280 px on the longest side,
   and released as soon as they scroll off screen while keeping their natural dimensions so scrolling does not jump. Remote
   URLs and network shares are never loaded.
+- **Attached pictures show before they are sent,** small and above their names, so a wrong choice is seen in time.
+- **A click on a picture, or on a link to one, shows it inside Fleet** instead of in its folder, which is a button there.
+  Only the open picture is uploaded at up to 3840 px, so text in a screenshot is sharp, and it goes back to 1280 px on closing.
 - **One place for the agent's to-do list.** Updates from Claude (`TodoWrite`), Codex (`turn/plan/updated`), and Antigravity
   (`plan` / `update_steps`) replace a single collapsible card above the message box and are saved with the chat list.
 - **A link never runs anything.** An agent wrote it, so files are shown in their folder instead of opened: they could be
