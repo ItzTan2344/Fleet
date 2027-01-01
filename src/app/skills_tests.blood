@@ -1,0 +1,21 @@
+namespace fleet.app
+
+test "slash skill discovery accepts only named skill folders, and deduplicates them" {
+    provide { std.sys.MemFs } {
+        for path in ["local\\review", "local\\sp ace", "local\\empty", "local\\usage", "user\\review", "user\\deploy"] {
+            std.sys.Fs.make_dir_all(path)?
+            if !path.ends_with("empty") { std.sys.write_text("${path}\\SKILL.md", "# Skill")? }
+        }
+        std.sys.Fs.make_dir_all("local\\directory\\SKILL.md")?
+        assert scan_skills(["local", "user", "missing"]) == ["deploy", "review"]
+    }
+}
+
+test "slash skill query recognizes the leading command without capturing paths or /usage" {
+    assert slash_query("/", 1) == .Some("")
+    assert slash_query("/rev task", 4) == .Some("rev")
+    assert slash_query("/review", 4).is_none()
+    assert slash_query("text /rev", 9).is_none()
+    assert slash_query("/dir/file", 9).is_none()
+    assert slash_query("/usage", 6).is_none()
+}

@@ -1,0 +1,52 @@
+# Discover the project's Blood skill and insert it without sending.
+project .
+type /
+expect Agent skills
+type bloo
+expect /blood
+key Enter
+expect-not Agent skills
+type inspect the draft
+key Ctrl+a
+key Ctrl+c
+expect-clipboard /blood inspect the draft
+expect-agents 0
+
+# Codex uses its own skill reference when the same skill is selected.
+draft
+click ▾
+click Codex
+click GPT-6 Luna
+type /bloo
+expect Agent skills
+click /blood
+type inspect the draft
+key Ctrl+a
+key Ctrl+c
+expect-clipboard $blood inspect the draft
+expect-agents 0
+
+# Antigravity uses a slash reference from its workspace skills.
+draft
+click ▾
+click Antigravity
+click Gemini Carbon
+type /blood
+expect Agent skills
+key Tab
+type inspect the draft
+key Ctrl+a
+key Ctrl+c
+expect-clipboard /blood inspect the draft
+expect-agents 0
+
+# An unknown command can be dismissed and Fleet's /usage still works.
+draft
+type /no-matching-fleet-skill
+expect No matching skills.
+key Escape
+expect-not Agent skills
+draft
+type /usage
+key Enter
+expect Refresh
